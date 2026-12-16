@@ -3,11 +3,11 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import comments_downloader
-from comments_downloader import CommentsDownloader, DownloadSummary
+from regulations_public_comments import CommentsDownloader, DownloadSummary, cli
 
 
 def detail(item_id, **attributes):
@@ -36,7 +36,9 @@ class ExportTests(unittest.TestCase):
             detail("C", organization="Agency", comment="C"),
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses):
-            self.client.gather_details("comments", "ABC", csv_filename=output, insert_every_n_rows=1)
+            self.client.gather_details(
+                "comments", "ABC", csv_filename=output, insert_every_n_rows=1
+            )
         with output.open(newline="") as file:
             rows = list(csv.DictReader(file))
         self.assertEqual([row["commentId"] for row in rows], list("ABC"))
@@ -50,9 +52,11 @@ class ExportTests(unittest.TestCase):
     def test_legacy_csv_is_extended_and_header_refresh_keeps_new_rows(self):
         output = self.path / "documents.csv"
         output.write_text("title,documentId,custom\nold,A,first\nold B,B,legacy\n", encoding="utf8")
-        with patch.object(self.client, "get_request_json", return_value=listing(
-            detail("A", title="updated", agencyId="FDA", openForComment=True)
-        )):
+        with patch.object(
+            self.client,
+            "get_request_json",
+            return_value=listing(detail("A", title="updated", agencyId="FDA", openForComment=True)),
+        ):
             self.client.gather_headers("documents", {}, csv_filename=output)
         with output.open(newline="") as file:
             rows = {row["documentId"]: row for row in csv.DictReader(file)}
@@ -62,7 +66,7 @@ class ExportTests(unittest.TestCase):
 
     def test_existing_sqlite_is_migrated_and_refresh_upserts_sparse_optional_fields(self):
         db = self.path / "legacy.db"
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.executescript("""
                 CREATE TABLE documents_header (
                     documentId TEXT NOT NULL UNIQUE, title TEXT, objectId TEXT,
@@ -71,18 +75,24 @@ class ExportTests(unittest.TestCase):
                 INSERT INTO documents_header (documentId, title, objectId) VALUES ('A', 'old', 'internal');
             """)
         responses = [
-            listing(detail("A", title="updated", agencyId="FDA", openForComment=True, novel=[1, 2])),
+            listing(
+                detail("A", title="updated", agencyId="FDA", openForComment=True, novel=[1, 2])
+            ),
             listing(detail("B", title="sparse")),
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses):
             self.client.gather_headers("documents", {}, db_filename=db)
             self.client.gather_headers("documents", {}, db_filename=db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             rows = conn.execute(
                 "SELECT documentId, title, agencyId, openForComment, rawAttributes FROM documents_header ORDER BY documentId"
             ).fetchall()
-            self.assertFalse(conn.execute("SELECT name FROM sqlite_master WHERE name='tmp'").fetchone())
-        self.assertEqual([row[:4] for row in rows], [("A", "updated", "FDA", 1), ("B", "sparse", None, None)])
+            self.assertFalse(
+                conn.execute("SELECT name FROM sqlite_master WHERE name='tmp'").fetchone()
+            )
+        self.assertEqual(
+            [row[:4] for row in rows], [("A", "updated", "FDA", 1), ("B", "sparse", None, None)]
+        )
         self.assertEqual(json.loads(rows[0][4])["novel"], [1, 2])
 
     def test_database_workflow_persists_parent_context_and_attachment_metadata(self):
@@ -94,18 +104,26 @@ class ExportTests(unittest.TestCase):
             {
                 **detail("C-1", modifyDate=stamp, comment="one"),
                 "included": [
-                    {"type": "attachments", "id": "first", "attributes": {"fileFormats": [{"fileUrl": "https://example.org/a"}]}}
+                    {
+                        "type": "attachments",
+                        "id": "first",
+                        "attributes": {"fileFormats": [{"fileUrl": "https://example.org/a"}]},
+                    }
                 ],
             },
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses):
             self.client.gather_comments_by_docket("D", db_filename=db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             self.assertEqual(
-                conn.execute("SELECT docketId, commentOnDocumentId, commentOn FROM comments_header").fetchone(),
+                conn.execute(
+                    "SELECT docketId, commentOnDocumentId, commentOn FROM comments_header"
+                ).fetchone(),
                 ("D", "D-1", "parent"),
             )
-            link, attachments = conn.execute("SELECT attachmentLinks, attachments FROM comments_detail").fetchone()
+            link, attachments = conn.execute(
+                "SELECT attachmentLinks, attachments FROM comments_detail"
+            ).fetchone()
             self.assertEqual(link, "https://example.org/a")
             self.assertEqual(json.loads(attachments)[0]["id"], "first")
 
@@ -129,29 +147,40 @@ class ExportTests(unittest.TestCase):
         db = self.path / "comments.db"
         output = self.path / "comments.csv"
         responses = [
-            listing(detail("C", title="old", docketId="D", commentOn="internal", commentOnDocumentId="D-1")),
+            listing(
+                detail(
+                    "C", title="old", docketId="D", commentOn="internal", commentOnDocumentId="D-1"
+                )
+            ),
             listing(detail("C", title="middle")),
-            listing(detail("C", title="new", commentOn="other", docketId=None, commentOnDocumentId="")),
+            listing(
+                detail("C", title="new", commentOn="other", docketId=None, commentOnDocumentId="")
+            ),
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses):
             for _ in range(len(responses)):
                 self.client.gather_headers("comments", {}, db_filename=db, csv_filename=output)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             row = conn.execute(
                 "SELECT title, docketId, commentOn, commentOnDocumentId, rawAttributes FROM comments_header"
             ).fetchone()
         self.assertEqual(row[:4], ("new", "D", "other", "D-1"))
-        self.assertEqual(json.loads(row[4]), {
-            "title": "new", "commentOn": "other", "docketId": None, "commentOnDocumentId": ""
-        })
+        self.assertEqual(
+            json.loads(row[4]),
+            {"title": "new", "commentOn": "other", "docketId": None, "commentOnDocumentId": ""},
+        )
         with output.open(newline="") as file:
             row = next(csv.DictReader(file))
-        self.assertEqual(tuple(row[key] for key in ("title", "docketId", "commentOn", "commentOnDocumentId")),
-                         ("new", "D", "other", "D-1"))
+        self.assertEqual(
+            tuple(row[key] for key in ("title", "docketId", "commentOn", "commentOnDocumentId")),
+            ("new", "D", "other", "D-1"),
+        )
         self.assertIsNone(json.loads(row["rawAttributes"])["docketId"])
 
     def test_cli_flags_partial_details_with_nonzero_exit_code(self):
-        with patch("comments_downloader.CommentsDownloader") as downloader:
-            downloader.return_value.gather_comments_by_document.return_value = DownloadSummary(("A",), ("B",), ())
-            self.assertEqual(comments_downloader.main(["--key", "demo", "--document", "D"]), 1)
+        with patch("regulations_public_comments.cli.CommentsDownloader") as downloader:
+            downloader.return_value.gather_comments_by_document.return_value = DownloadSummary(
+                ("A",), ("B",), ()
+            )
+            self.assertEqual(cli.main(["--key", "demo", "--document", "D"]), 1)
             downloader.return_value.close.assert_called_once()

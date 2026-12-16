@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from comments_downloader import CommentsDownloader
+from regulations_public_comments import CommentsDownloader
 
 
 def page(*resources):
@@ -40,9 +40,10 @@ class TraversalTests(unittest.TestCase):
             summary = self.client.gather_comments_by_docket("D", csv_filename=str(self.path))
         self.assertEqual(summary.collected_ids, ("C-1", "C-2"))
         calls = request.call_args_list
-        self.assertEqual([c.args[0].split("/v4/")[-1] for c in calls], [
-            "documents", "documents/D-2", "comments", "comments/C-1", "comments", "comments/C-2"
-        ])
+        self.assertEqual(
+            [c.args[0].split("/v4/")[-1] for c in calls],
+            ["documents", "documents/D-2", "comments", "comments/C-1", "comments", "comments/C-2"],
+        )
         self.assertEqual(calls[0].kwargs["params"]["filter[docketId]"], "D")
         self.assertEqual(calls[2].kwargs["params"]["filter[commentOnId]"], "internal-1")
         self.assertEqual(calls[4].kwargs["params"]["filter[commentOnId]"], "internal-2")
@@ -66,8 +67,10 @@ class TraversalTests(unittest.TestCase):
         with patch.object(self.client, "get_request_json", side_effect=server) as request:
             summary = self.client.gather_comments_by_docket("D", csv_filename=self.path)
         self.assertTrue(summary.complete)
-        self.assertEqual([c.args[0].split("/v4/")[-1] for c in request.call_args_list],
-                         ["documents", "documents", "comments", "comments"])
+        self.assertEqual(
+            [c.args[0].split("/v4/")[-1] for c in request.call_args_list],
+            ["documents", "documents", "comments", "comments"],
+        )
 
     def test_document_entrypoint_uses_document_detail_and_parent_filter(self):
         responses = [
@@ -77,19 +80,32 @@ class TraversalTests(unittest.TestCase):
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses) as request:
             self.client.gather_comments_by_document("D-1", csv_filename=str(self.path))
-        self.assertEqual(request.call_args_list[1].kwargs["params"]["filter[commentOnId]"], "internal")
+        self.assertEqual(
+            request.call_args_list[1].kwargs["params"]["filter[commentOnId]"], "internal"
+        )
         self.assertEqual(self.rows()[0]["commentOnDocumentId"], "D-1")
         self.assertEqual(self.rows()[0]["docketId"], "D")
 
     def test_all_document_attachments_and_file_formats_are_exported(self):
         attachments = [
-            {"type": "attachments", **item("first", title="First", fileFormats=[
-                {"fileUrl": "https://example.org/first.pdf", "format": "pdf", "size": 1},
-                {"fileUrl": "https://example.org/first.txt", "format": "txt", "size": 2},
-            ])},
-            {"type": "attachments", **item("second", fileFormats=[
-                {"fileUrl": "https://example.org/second.pdf", "format": "pdf"}
-            ])},
+            {
+                "type": "attachments",
+                **item(
+                    "first",
+                    title="First",
+                    fileFormats=[
+                        {"fileUrl": "https://example.org/first.pdf", "format": "pdf", "size": 1},
+                        {"fileUrl": "https://example.org/first.txt", "format": "txt", "size": 2},
+                    ],
+                ),
+            },
+            {
+                "type": "attachments",
+                **item(
+                    "second",
+                    fileFormats=[{"fileUrl": "https://example.org/second.pdf", "format": "pdf"}],
+                ),
+            },
             {"type": "attachments", **item("restricted", fileFormats=None)},
             {"type": "documents", **item("unrelated")},
         ]
@@ -99,11 +115,18 @@ class TraversalTests(unittest.TestCase):
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses) as request:
             self.client.gather_details("documents", ["D-1", "D-2"], csv_filename=str(self.path))
-        self.assertTrue(all(c.kwargs["params"] == {"include": "attachments"} for c in request.call_args_list))
+        self.assertTrue(
+            all(c.kwargs["params"] == {"include": "attachments"} for c in request.call_args_list)
+        )
         first, second = self.rows()
-        self.assertEqual(first["attachmentLinks"].split("|"), [
-            "https://example.org/first.pdf", "https://example.org/first.txt", "https://example.org/second.pdf"
-        ])
+        self.assertEqual(
+            first["attachmentLinks"].split("|"),
+            [
+                "https://example.org/first.pdf",
+                "https://example.org/first.txt",
+                "https://example.org/second.pdf",
+            ],
+        )
         metadata = json.loads(first["attachments"])
         self.assertEqual([a["id"] for a in metadata], ["first", "second", "restricted"])
         self.assertEqual(metadata[0]["attributes"]["fileFormats"][1]["size"], 2)
