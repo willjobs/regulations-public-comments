@@ -13,7 +13,12 @@ import math
 import tempfile
 from contextlib import closing
 from functools import lru_cache
+from threading import Lock
 from argparse import ArgumentParser
+
+_CSV_READ_LOCK = Lock()
+_COMMENT_RELATIONSHIPS = ("docketId", "commentOn", "commentOnDocumentId")
+
 
 @dataclass(frozen=True)
 class DownloadSummary:
@@ -440,25 +445,20 @@ class CommentsDownloader:
         """
         # make sure the data_type is NOT plural before adding Id
         id_column = (data_type[:-1] if data_type[-1:] == "s" else data_type) + "Id"
-        id_column_index = None
         ids = []
-
-        with open(csv_filename, 'r', encoding='utf8', newline='') as f:
-            reader = csv.reader(f)
-            for row in reader:
-                if id_column_index is None:
-                    try:
-                        id_column_index = row.index(id_column)
-                    except ValueError:
-                        raise ValueError(f"Missing id column {id_column} in {csv_filename}")
-                else:
+        with open(csv_filename, encoding="utf8", newline="") as source:
+            reader = csv.reader(source)
+            columns = self._next_csv_row(reader)
+            if columns is not None:
+                if id_column not in columns:
+                    raise ValueError(f"Missing id column {id_column} in {csv_filename}")
+                id_column_index = columns.index(id_column)
+                for row in iter(lambda: self._next_csv_row(reader), None):
+                    if len(row) != len(columns):
+                        raise ValueError(f"Malformed CSV row in {csv_filename}")
                     ids.append(row[id_column_index])
 
-        if unique:
-            ids = list(set(ids))
-
-        return ids
-
+        return list(dict.fromkeys(ids)) if unique else ids
 
     def _get_database_connection(self, filename, drop_if_exists=False):
         """Open the database and transactionally add any missing export columns."""
@@ -781,9 +781,14 @@ class CommentsDownloader:
         identifier = next(iter(fields))
         column_names = ", ".join(f'"{name}"' for name in fields)
         placeholders = ", ".join("?" for _ in fields)
-        updates = ", ".join(
-            f'"{name}" = excluded."{name}"' for name in fields if name != identifier
-        )
+        updates = []
+        for name in fields:
+            if name == identifier:
+                continue
+            value = f'excluded."{name}"'
+            if table_name.startswith("comments_") and name in _COMMENT_RELATIONSHIPS:
+                value = f"""COALESCE(NULLIF({value}, ''), "{table_name}"."{name}")"""
+            updates.append(f'"{name}" = {value}')
         params = []
         for record in data:
             # Original databases have NOT NULL constraints on certain dates.
@@ -796,14 +801,25 @@ class CommentsDownloader:
         with conn:
             conn.executemany(
                 f'INSERT INTO "{table_name}" ({column_names}) VALUES ({placeholders}) '
-                f'ON CONFLICT ("{identifier}") DO UPDATE SET {updates}',
+                f'ON CONFLICT ("{identifier}") DO UPDATE SET {", ".join(updates)}',
                 params,
             )
 
     @staticmethod
-    def _read_csv_rows(csv_filename):
+    def _next_csv_row(reader):
+        # rawAttributes can combine several individually valid large API fields.
+        with _CSV_READ_LOCK:
+            previous = csv.field_size_limit()
+            csv.field_size_limit(max(previous, 2 ** 31 - 1))
+            try:
+                return next(reader, None)
+            finally:
+                csv.field_size_limit(previous)
+
+    def _read_csv_rows(self, csv_filename):
         with open(csv_filename, encoding="utf8", newline="") as source:
-            for row in csv.DictReader(source):
+            reader = csv.DictReader(source)
+            for row in iter(lambda: self._next_csv_row(reader), None):
                 if None in row or None in row.values():
                     raise ValueError(f"Malformed CSV row in {csv_filename}")
                 yield row
@@ -833,7 +849,7 @@ class CommentsDownloader:
         existing = None
         if os.path.isfile(csv_filename):
             with open(csv_filename, encoding="utf8", newline="") as source:
-                existing = next(csv.reader(source), None)
+                existing = self._next_csv_row(csv.reader(source))
         if existing is None:
             self._replace_csv(csv_filename, columns, data)
             return
@@ -865,25 +881,35 @@ class CommentsDownloader:
         if csv_filename is None or not os.path.isfile(csv_filename):
             return
         with open(csv_filename, encoding="utf8", newline="") as source:
-            columns = next(csv.reader(source), None)
+            columns = self._next_csv_row(csv.reader(source))
         if columns is None:
             return
         identifier = data_type[:-1] + "Id"
         if identifier not in columns:
             raise ValueError(f"Missing id column {identifier} in {csv_filename}")
         last_row = {}
+        relationships = {}
         duplicates = False
         for index, row in enumerate(self._read_csv_rows(csv_filename)):
             item_id = row[identifier]
             if item_id in last_row:
                 duplicates = True
             last_row[item_id] = index
+            if data_type == "comments":
+                populated = {key: row[key] for key in _COMMENT_RELATIONSHIPS if row.get(key)}
+                if populated:
+                    relationships.setdefault(item_id, {}).update(populated)
         if duplicates:
-            selected = (
-                row for index, row in enumerate(self._read_csv_rows(csv_filename))
-                if index == last_row[row[identifier]]
-            )
-            self._replace_csv(csv_filename, columns, selected)
+            def selected():
+                for index, row in enumerate(self._read_csv_rows(csv_filename)):
+                    item_id = row[identifier]
+                    if index == last_row[item_id]:
+                        for key, value in relationships.get(item_id, {}).items():
+                            if not row.get(key):
+                                row[key] = value
+                        yield row
+
+            self._replace_csv(csv_filename, columns, selected())
 
 
 def main(argv=None):

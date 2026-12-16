@@ -109,6 +109,47 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(link, "https://example.org/a")
             self.assertEqual(json.loads(attachments)[0]["id"], "first")
 
+    def test_big_raw_attributes_are_read_and_rewritten_without_global_csv_change(self):
+        output = self.path / "comments.csv"
+        large = "a" * 70000
+        responses = [
+            listing(detail("C", title="initial", firstNote=large, secondNote=large)),
+            listing(detail("C", title="refresh", firstNote=large, secondNote=large)),
+        ]
+        previous_limit = csv.field_size_limit()
+        with patch.object(self.client, "get_request_json", side_effect=responses):
+            self.client.gather_headers("comments", {}, csv_filename=output)
+            self.assertEqual(self.client.get_ids_from_csv(output, "comments"), ["C"])
+            self.client.gather_headers("comments", {}, csv_filename=output)
+        self.assertEqual(self.client.get_ids_from_csv(output, "comments"), ["C"])
+        self.assertEqual(csv.field_size_limit(), previous_limit)
+        self.assertIn("refresh", output.read_text())
+
+    def test_sparse_refresh_preserves_parent_relationships_and_updates_present_values(self):
+        db = self.path / "comments.db"
+        output = self.path / "comments.csv"
+        responses = [
+            listing(detail("C", title="old", docketId="D", commentOn="internal", commentOnDocumentId="D-1")),
+            listing(detail("C", title="middle")),
+            listing(detail("C", title="new", commentOn="other", docketId=None, commentOnDocumentId="")),
+        ]
+        with patch.object(self.client, "get_request_json", side_effect=responses):
+            for _ in range(len(responses)):
+                self.client.gather_headers("comments", {}, db_filename=db, csv_filename=output)
+        with sqlite3.connect(db) as conn:
+            row = conn.execute(
+                "SELECT title, docketId, commentOn, commentOnDocumentId, rawAttributes FROM comments_header"
+            ).fetchone()
+        self.assertEqual(row[:4], ("new", "D", "other", "D-1"))
+        self.assertEqual(json.loads(row[4]), {
+            "title": "new", "commentOn": "other", "docketId": None, "commentOnDocumentId": ""
+        })
+        with output.open(newline="") as file:
+            row = next(csv.DictReader(file))
+        self.assertEqual(tuple(row[key] for key in ("title", "docketId", "commentOn", "commentOnDocumentId")),
+                         ("new", "D", "other", "D-1"))
+        self.assertIsNone(json.loads(row["rawAttributes"])["docketId"])
+
     def test_cli_flags_partial_details_with_nonzero_exit_code(self):
         with patch("comments_downloader.CommentsDownloader") as downloader:
             downloader.return_value.gather_comments_by_document.return_value = DownloadSummary(("A",), ("B",), ())
