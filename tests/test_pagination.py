@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from comments_downloader import CommentsDownloader
+from regulations_public_comments import CommentsDownloader
 
 
 def resource(item_id, timestamp="2021-04-20T19:46:27Z"):
@@ -47,9 +47,16 @@ class PaginationTests(unittest.TestCase):
             bounds,
         )
         self.assertEqual(self.ids(), list("ABCDE"))
-        self.assertEqual(requests[0]["filter[lastModifiedDate][ge]"], bounds["filter[lastModifiedDate][ge]"])
+        self.assertEqual(
+            requests[0]["filter[lastModifiedDate][ge]"], bounds["filter[lastModifiedDate][ge]"]
+        )
         self.assertEqual(requests[2]["filter[lastModifiedDate][ge]"], "2021-04-20 15:46:27")
-        self.assertTrue(all(r["filter[lastModifiedDate][le]"] == bounds["filter[lastModifiedDate][le]"] for r in requests))
+        self.assertTrue(
+            all(
+                r["filter[lastModifiedDate][le]"] == bounds["filter[lastModifiedDate][le]"]
+                for r in requests
+            )
+        )
         self.assertTrue(all(r["sort"] == "lastModifiedDate,documentId" for r in requests))
 
     def test_max_items_is_exact_and_dockets_use_docket_id_tie_break(self):
@@ -69,10 +76,15 @@ class PaginationTests(unittest.TestCase):
 
     def test_saturated_timestamp_fails_instead_of_looping(self):
         a, b = [resource(item, "2021-01-10T10:00:00Z") for item in "AB"]
-        with patch.object(self.client, "get_request_json", side_effect=[page([a, b], 4), page([a, b], 4)]) as request:
+        with patch.object(
+            self.client, "get_request_json", side_effect=[page([a, b], 4), page([a, b], 4)]
+        ) as request:
             with self.assertRaisesRegex(RuntimeError, "Incomplete.*advance"):
                 self.client.gather_headers("comments", {}, csv_filename=str(self.path))
-        self.assertEqual(request.call_args.kwargs["params"]["filter[lastModifiedDate][ge]"], "2021-01-10 05:00:00")
+        self.assertEqual(
+            request.call_args.kwargs["params"]["filter[lastModifiedDate][ge]"],
+            "2021-01-10 05:00:00",
+        )
 
     def test_ambiguous_fall_back_cursor_reports_incomplete(self):
         for stamp in ("2021-11-07T05:30:00Z", "2021-11-07T06:30:00Z"):
@@ -82,4 +94,6 @@ class PaginationTests(unittest.TestCase):
 
     def test_unmodified_exact_filter_cannot_be_combined_with_cursor(self):
         with self.assertRaisesRegex(RuntimeError, "Incomplete.*exact"):
-            self.download([page([resource("A")], 2)], {"filter[lastModifiedDate]": "2021-04-20 15:46:27"})
+            self.download(
+                [page([resource("A")], 2)], {"filter[lastModifiedDate]": "2021-04-20 15:46:27"}
+            )

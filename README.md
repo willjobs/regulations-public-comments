@@ -3,9 +3,9 @@
 ## **Preface**
 
 About this code:
-* [Historical source documentation](documentation.html) from the original implementation. For current usage, see this README and the [source docstrings](comments_downloader.py).
-* [🏃 Quick-start guide](#quick-start-guide)
-* [✍️ Blog post](https://medium.com/@wjobs/downloading-public-comments-with-a-simple-to-use-python-wrapper-for-the-regulations-gov-api-7affe8a4dadc) about this code
+* [Historical source documentation](documentation.html) from the original implementation. For current usage, see this README and the [source docstrings](src/regulations_public_comments/downloader.py).
+* [Quick-start guide](#quick-start-guide)
+* [Blog post](https://medium.com/@wjobs/downloading-public-comments-with-a-simple-to-use-python-wrapper-for-the-regulations-gov-api-7affe8a4dadc) about this code
 
 About the official Regulations.gov API:
 * [Official Regulations.gov API documentation](https://open.gsa.gov/api/regulationsgov/)
@@ -15,17 +15,85 @@ About the official Regulations.gov API:
 ---
 ## **Quick Start Guide**
 
-Install `requests` and `python-dateutil` to run the downloader. The notebooks also use `pandas`.
+### Install with pip
 
-Use the command line to download publicly retrievable comments for a docket or document.
+Use Python 3.11 through 3.15. From a clone, create a virtual environment and install the package with pip.
 
-        # download all comments for docket FDA-2021-N-0270 (across all its documents)
-        python comments_downloader.py --key DEMO_KEY --docket FDA-2021-N-0270
+```sh
+git clone https://github.com/willjobs/regulations-public-comments.git
+cd regulations-public-comments
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+```
 
-        # download all comments for document FDA-2009-N-0501-0012
-        python comments_downloader.py --key DEMO_KEY --document FDA-2009-N-0501-0012
+On Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` in place of the `source` command.
 
-For more functionality and customization, see [Examples.ipynb](https://github.com/willjobs/regulations-public-comments/blob/master/Examples.ipynb) for example code and output for the following questions:
+Use `python -m pip install -e .` if you want Python to pick up local source changes. For a direct install from GitHub, with Git installed, run:
+
+```sh
+python -m pip install git+https://github.com/willjobs/regulations-public-comments.git
+```
+
+### Install with uv
+
+Install uv, then clone the repo and set up the project's virtual environment. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+git clone https://github.com/willjobs/regulations-public-comments.git
+cd regulations-public-comments
+uv sync
+uv run regulations-public-comments --help
+```
+
+To install the CLI directly from GitHub so you can run it outside the checkout, use:
+
+```sh
+uv tool install git+https://github.com/willjobs/regulations-public-comments.git
+regulations-public-comments --help
+```
+
+If your shell cannot find the command, run `uv tool update-shell` and open a new terminal.
+
+### Download comments
+
+[Get a Regulations.gov API key](https://open.gsa.gov/api/regulationsgov/#getting-started) for bulk downloads. `DEMO_KEY` works for small experiments.
+
+```sh
+regulations-public-comments --key DEMO_KEY --docket FDA-2021-N-0270
+regulations-public-comments --key DEMO_KEY --document FDA-2009-N-0501-0012
+python -m regulations_public_comments --help
+```
+
+The CLI writes a CSV named after the docket or document in the current directory. You can set `REGULATIONS_GOV_API_KEY` and omit `--key` to keep your key out of the command line. An explicit `--key` takes precedence.
+
+Copy [`.env.example`](.env.example) to `.env` to try the public `DEMO_KEY`. Replace it with your own key for bulk downloads. Git ignores `.env`. The CLI reads its process environment, so use `--env-file` to load the file with uv.
+
+```sh
+uv run --env-file .env regulations-public-comments --docket FDA-2021-N-0270
+```
+
+Use the Python API if you want to choose the output path, write to SQLite, or inspect the download summary.
+
+```python
+import os
+
+from regulations_public_comments import CommentsDownloader
+
+downloader = CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"])
+try:
+    summary = downloader.gather_comments_by_document(
+        "FDA-2009-N-0501-0012",
+        csv_filename="comments.csv",
+    )
+    print(len(summary.collected_ids), summary.complete)
+finally:
+    downloader.close()
+```
+
+After installing the package, existing source checkouts can still use `from comments_downloader import CommentsDownloader` or run `python comments_downloader.py` from the checkout. Use the package import and installed command in new code.
+
+For more functionality and customization, see [the examples notebook](examples/Examples.ipynb) for example code for the following questions:
 
 * How do I download all comments associated with a docket?
 * How do I download all comments associated with *multiple* dockets?
@@ -251,10 +319,18 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         rawAttributes       TEXT,
         sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
-## Tests
+## Development
 
-Run the recorded-response tests without an API key.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from a clone.
 
 ```sh
-python -m unittest discover -s tests
+uv sync --locked
+uv run ruff check .
+uv run ruff format .
+uv run pytest
+uv run pytest --cov=regulations_public_comments
 ```
+
+The test suite uses mock responses and needs no API key. To build a wheel and source distribution locally, run `uv build --no-sources`.
+
+The [notebooks](examples/) are optional. To run them, install Jupyter and pandas in an environment that also has the package installed. The historical [API experiments](examples/Tests.ipynb) make real API requests and can use substantial quota.
