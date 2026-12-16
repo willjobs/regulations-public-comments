@@ -1,0 +1,61 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/dockets/fixture-dockets-1",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-remaining": [
+                        "885"
+                    ],
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":{\"id\":\"fixture-dockets-1\",\"type\":\"dockets\",\"attributes\":{\"modifyDate\":\"2024-11-27T09:26:40Z\",\"dkAbstract\":\"Synthetic 1: bridge glade glade\",\"agencyId\":\"Synthetic 1: bridge glade glade\",\"shortTitle\":null,\"title\":\"Synthetic 1: bridge glade glade\",\"docketType\":\"Rulemaking\",\"organization\":null,\"effectiveDate\":null,\"objectId\":\"fixture-objects-1\"}}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/dockets?filter%5BsearchTerm%5D=fixture-dockets-1&page%5Bsize%5D=5",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-remaining": [
+                        "884"
+                    ],
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[{\"id\":\"fixture-dockets-1\",\"type\":\"dockets\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-1\",\"docketId\":\"fixture-dockets-1\",\"docketType\":\"Rulemaking\",\"title\":\"Synthetic 1: bridge glade glade\",\"lastModifiedDate\":\"2024-11-27T09:26:40Z\"}}],\"meta\":{\"totalElements\":1,\"totalPages\":1,\"pageNumber\":1,\"pageSize\":5,\"numberOfElements\":1,\"hasNextPage\":false,\"hasPreviousPage\":false,\"firstPage\":true,\"lastPage\":true}}"
+                }
+            }
+        }
+    ]
+}

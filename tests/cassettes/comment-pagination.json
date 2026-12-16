@@ -1,0 +1,37 @@
+{
+  "expected": {
+    "rows": [
+      [
+        "fixture-comments-2",
+        "Synthetic 3: bridge elm cedar"
+      ],
+      [
+        "fixture-comments-6",
+        "Synthetic 6: glade glade delta"
+      ],
+      [
+        "fixture-comments-5",
+        "Synthetic 5: elm fountain glade"
+      ],
+      [
+        "fixture-comments-1",
+        "Synthetic 2: harbor harbor amber"
+      ],
+      [
+        "fixture-comments-4",
+        "Synthetic 4: bridge amber delta"
+      ],
+      [
+        "fixture-comments-3",
+        "Synthetic 4: bridge amber delta"
+      ],
+      [
+        "fixture-comments-7",
+        "Synthetic 7: cedar bridge fountain"
+      ]
+    ]
+  },
+  "input_id": "fixture-documents-1",
+  "item_budget": 8,
+  "request_count": 4
+}

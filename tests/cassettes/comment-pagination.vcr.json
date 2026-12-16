@@ -1,0 +1,117 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/documents/fixture-documents-1",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "813"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":{\"id\":\"fixture-documents-1\",\"type\":\"documents\",\"attributes\":{\"allowLateComments\":false,\"authorDate\":null,\"authors\":null,\"commentEndDate\":\"2023-10-18T03:59:59Z\",\"commentStartDate\":\"2023-09-27T04:00:00Z\",\"effectiveDate\":null,\"frDocNum\":\"Synthetic 1: bridge glade glade\",\"implementationDate\":null,\"paperLength\":0,\"paperWidth\":0,\"agencyId\":\"Synthetic 1: bridge glade glade\",\"city\":null,\"comment\":null,\"country\":null,\"docAbstract\":null,\"docketId\":\"fixture-dockets-1\",\"documentType\":\"Notice\",\"email\":null,\"fileFormats\":[{\"format\":\"pdf\",\"size\":198750,\"fileUrl\":\"https://example.com/fixture-files-1\"},{\"format\":\"htm\",\"size\":4755,\"fileUrl\":\"https://example.com/fixture-files-2\"}],\"firstName\":null,\"objectId\":\"fixture-objects-1\",\"lastName\":null,\"modifyDate\":\"2023-10-24T01:02:28Z\",\"organization\":null,\"originalDocumentId\":\"fixture-documents-2\",\"pageCount\":2,\"phone\":null,\"postedDate\":\"2023-09-27T04:00:00Z\",\"postmarkDate\":null,\"receiveDate\":\"2023-09-27T04:00:00Z\",\"stateProvinceRegion\":null,\"subtype\":\"Synthetic 1: bridge glade glade\",\"title\":\"Synthetic 1: bridge glade glade\",\"withdrawn\":false,\"zip\":null,\"withinCommentPeriod\":false,\"openForComment\":false}}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/comments?filter%5BcommentOnId%5D=fixture-objects-1&page%5Bsize%5D=5",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "813"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[{\"id\":\"fixture-comments-1\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-2\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T20:42:04Z\",\"title\":\"Synthetic 2: harbor harbor amber\"}},{\"id\":\"fixture-comments-2\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-3\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T14:52:05Z\",\"title\":\"Synthetic 3: bridge elm cedar\"}},{\"id\":\"fixture-comments-3\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-4\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-18T04:00:00Z\",\"lastModifiedDate\":\"2023-10-18T13:29:37Z\",\"title\":\"Synthetic 4: bridge amber delta\"}},{\"id\":\"fixture-comments-4\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-5\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-18T04:00:00Z\",\"lastModifiedDate\":\"2023-10-18T13:29:37Z\",\"title\":\"Synthetic 4: bridge amber delta\"}},{\"id\":\"fixture-comments-5\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-6\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T16:44:10Z\",\"title\":\"Synthetic 5: elm fountain glade\"}}],\"meta\":{\"hasNextPage\":true,\"hasPreviousPage\":false,\"numberOfElements\":5,\"pageNumber\":1,\"pageSize\":5,\"totalElements\":7,\"totalPages\":2,\"firstPage\":true,\"lastPage\":false}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/comments?filter%5BcommentOnId%5D=fixture-objects-1&page%5Bnumber%5D=1&page%5Bsize%5D=5&sort=lastModifiedDate%2CdocumentId",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "813"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[{\"id\":\"fixture-comments-2\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-3\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T14:52:05Z\",\"title\":\"Synthetic 3: bridge elm cedar\"}},{\"id\":\"fixture-comments-6\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-7\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T14:52:06Z\",\"title\":\"Synthetic 6: glade glade delta\"}},{\"id\":\"fixture-comments-5\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-6\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T16:44:10Z\",\"title\":\"Synthetic 5: elm fountain glade\"}},{\"id\":\"fixture-comments-1\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-2\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-17T04:00:00Z\",\"lastModifiedDate\":\"2023-10-17T20:42:04Z\",\"title\":\"Synthetic 2: harbor harbor amber\"}},{\"id\":\"fixture-comments-4\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-5\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-18T04:00:00Z\",\"lastModifiedDate\":\"2023-10-18T13:29:37Z\",\"title\":\"Synthetic 4: bridge amber delta\"}}],\"meta\":{\"hasNextPage\":true,\"hasPreviousPage\":false,\"numberOfElements\":5,\"pageNumber\":1,\"pageSize\":5,\"totalElements\":7,\"totalPages\":2,\"firstPage\":true,\"lastPage\":false}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/comments?filter%5BcommentOnId%5D=fixture-objects-1&page%5Bnumber%5D=2&page%5Bsize%5D=5&sort=lastModifiedDate%2CdocumentId",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "812"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[{\"id\":\"fixture-comments-3\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-4\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-18T04:00:00Z\",\"lastModifiedDate\":\"2023-10-18T13:29:37Z\",\"title\":\"Synthetic 4: bridge amber delta\"}},{\"id\":\"fixture-comments-7\",\"type\":\"comments\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-8\",\"documentType\":\"Public Submission\",\"withdrawn\":false,\"postedDate\":\"2023-10-23T04:00:00Z\",\"lastModifiedDate\":\"2023-10-23T15:21:07Z\",\"title\":\"Synthetic 7: cedar bridge fountain\"}}],\"meta\":{\"hasNextPage\":false,\"hasPreviousPage\":true,\"numberOfElements\":2,\"pageNumber\":2,\"pageSize\":5,\"totalElements\":7,\"totalPages\":2,\"firstPage\":false,\"lastPage\":true}}"
+                }
+            }
+        }
+    ]
+}

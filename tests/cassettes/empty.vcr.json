@@ -1,0 +1,61 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/documents?filter%5BdocketId%5D=fixture-dockets-1&page%5Bsize%5D=5",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "902"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[],\"meta\":{\"hasNextPage\":false,\"hasPreviousPage\":false,\"numberOfElements\":0,\"pageNumber\":1,\"pageSize\":5,\"totalElements\":0,\"totalPages\":0,\"firstPage\":true,\"lastPage\":true}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/documents?filter%5BdocketId%5D=fixture-dockets-1&page%5Bnumber%5D=1&page%5Bsize%5D=5&sort=lastModifiedDate%2CdocumentId",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "902"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[],\"meta\":{\"hasNextPage\":false,\"hasPreviousPage\":false,\"numberOfElements\":0,\"pageNumber\":1,\"pageSize\":5,\"totalElements\":0,\"totalPages\":0,\"firstPage\":true,\"lastPage\":true}}"
+                }
+            }
+        }
+    ]
+}

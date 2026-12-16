@@ -1,0 +1,61 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/documents?filter%5BdocketId%5D=fixture-dockets-1&page%5Bsize%5D=8",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "903"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":[{\"id\":\"fixture-documents-1\",\"type\":\"documents\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-1\",\"frDocNum\":\"Synthetic 1: bridge glade glade\",\"documentType\":\"Rule\",\"withdrawn\":false,\"commentEndDate\":null,\"commentStartDate\":\"2023-10-02T04:00:00Z\",\"lastModifiedDate\":\"2023-10-02T13:55:22Z\",\"openForComment\":false,\"withinCommentPeriod\":false,\"postedDate\":\"2023-10-02T04:00:00Z\",\"title\":\"Synthetic 1: bridge glade glade\",\"docketId\":\"fixture-dockets-1\",\"subtype\":\"Synthetic 1: bridge glade glade\",\"allowLateComments\":false}},{\"id\":\"fixture-documents-2\",\"type\":\"documents\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-2\",\"frDocNum\":null,\"documentType\":\"Supporting & Related Material\",\"withdrawn\":false,\"commentEndDate\":null,\"commentStartDate\":null,\"lastModifiedDate\":\"2022-06-30T13:14:15Z\",\"openForComment\":false,\"withinCommentPeriod\":false,\"postedDate\":\"2022-06-30T04:00:00Z\",\"title\":\"Synthetic 2: harbor harbor amber\",\"docketId\":\"fixture-dockets-1\",\"subtype\":\"Synthetic 2: harbor harbor amber\",\"allowLateComments\":false}},{\"id\":\"fixture-documents-3\",\"type\":\"documents\",\"attributes\":{\"agencyId\":\"Synthetic 1: bridge glade glade\",\"objectId\":\"fixture-objects-3\",\"frDocNum\":\"Synthetic 2: harbor harbor amber\",\"documentType\":\"Proposed Rule\",\"withdrawn\":false,\"commentEndDate\":\"2022-08-16T03:59:59Z\",\"commentStartDate\":\"2022-06-29T04:00:00Z\",\"lastModifiedDate\":\"2025-11-01T10:42:58Z\",\"openForComment\":true,\"withinCommentPeriod\":false,\"postedDate\":\"2022-06-29T04:00:00Z\",\"title\":\"Synthetic 1: bridge glade glade\",\"docketId\":\"fixture-dockets-1\",\"subtype\":\"Synthetic 3: bridge elm cedar\",\"allowLateComments\":true}}],\"meta\":{\"hasNextPage\":false,\"hasPreviousPage\":false,\"numberOfElements\":3,\"pageNumber\":1,\"pageSize\":8,\"totalElements\":3,\"totalPages\":1,\"firstPage\":true,\"lastPage\":true}}"
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://api.regulations.gov/v4/documents/fixture-documents-1?include=attachments",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ratelimit-limit": [
+                        "1000"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "901"
+                    ],
+                    "content-type": [
+                        "application/json"
+                    ]
+                },
+                "body": {
+                    "string": "{\"data\":{\"id\":\"fixture-documents-1\",\"type\":\"documents\",\"attributes\":{\"allowLateComments\":false,\"authorDate\":null,\"authors\":null,\"commentEndDate\":null,\"commentStartDate\":\"2023-10-02T04:00:00Z\",\"effectiveDate\":null,\"frDocNum\":\"Synthetic 1: bridge glade glade\",\"implementationDate\":null,\"paperLength\":0,\"paperWidth\":0,\"agencyId\":\"Synthetic 1: bridge glade glade\",\"city\":null,\"comment\":null,\"country\":null,\"docAbstract\":null,\"docketId\":\"fixture-dockets-1\",\"documentType\":\"Rule\",\"email\":null,\"fileFormats\":[{\"format\":\"pdf\",\"size\":294813,\"fileUrl\":\"https://example.com/fixture-files-1\"},{\"format\":\"htm\",\"size\":25700,\"fileUrl\":\"https://example.com/fixture-files-2\"}],\"firstName\":null,\"objectId\":\"fixture-objects-1\",\"lastName\":null,\"modifyDate\":\"2023-10-02T13:55:22Z\",\"organization\":null,\"originalDocumentId\":\"fixture-documents-4\",\"pageCount\":5,\"phone\":null,\"postedDate\":\"2023-10-02T04:00:00Z\",\"postmarkDate\":null,\"receiveDate\":\"2023-10-02T04:00:00Z\",\"stateProvinceRegion\":null,\"subtype\":\"Synthetic 1: bridge glade glade\",\"title\":\"Synthetic 1: bridge glade glade\",\"withdrawn\":false,\"zip\":null,\"withinCommentPeriod\":false,\"openForComment\":false},\"relationships\":{\"attachments\":{\"data\":[]}}}}"
+                }
+            }
+        }
+    ]
+}
