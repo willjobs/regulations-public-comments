@@ -2,7 +2,6 @@ import sys
 import os
 import requests
 import sqlite3
-import pandas as pd
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -10,6 +9,9 @@ from dateutil import tz
 import time
 import csv
 import json
+import tempfile
+from contextlib import closing
+from functools import lru_cache
 from argparse import ArgumentParser
 
 @dataclass(frozen=True)
@@ -452,44 +454,33 @@ class CommentsDownloader:
 
 
     def _get_database_connection(self, filename, drop_if_exists=False):
-        """Get a connection to the database in the file at filename. If the database does not
-        exist it will be created with the necessary tables. If it does exist, tables are kept as-is
-        unless drop_if_exists is specified, in which case existing tables are dropped before creating
-        the necessary tables.
-
-        Args:
-            filename (str): Filename of database, optionally including path.
-            drop_if_exists (bool, optional): Whether to drop the necessary tables if they exist.
-                Defaults to False, in which case if the tables exist, they will be left as-is and
-                new data will be appended.
-
-        Returns:
-            sqlite.Connection: open connection to the database
-        """
-        # If the database exists already, this just ensures all the necessary tables exist
-        self._setup_database(filename, drop_if_exists=drop_if_exists)
-        return sqlite3.connect(filename)
-
+        """Open the database and transactionally add any missing export columns."""
+        os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)
+        conn = sqlite3.connect(filename)
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                self._create_tables(conn, drop_if_exists)
+                for table_name, fields in self._export_schema().items():
+                    columns = self._table_fields(conn, table_name)
+                    for name, sql_type in fields.items():
+                        if name not in columns:
+                            conn.execute(f'ALTER TABLE "{table_name}" ADD COLUMN "{name}" {sql_type}')
+        except BaseException:
+            conn.close()
+            raise
+        return conn
 
     def _setup_database(self, filename=None, drop_if_exists=False):
-        """Set up a sqlite database with the tables and columns necessary for the data returned
-        by the Regulations.gov API.
-
-        Args:
-            filename (str): Filename, optionally including path.
-            drop_if_exists (bool, optional): Whether to drop the six tables used here if they already exist.
-                Defaults to False so that we don't delete any information.
-        """
+        """Create or migrate the output database and close the connection."""
         if filename is None:
-            filename = 'regulations.gov_' + datetime.now().strftime('%Y%m%d') + ".db"
+            filename = "regulations.gov_" + datetime.now().strftime("%Y%m%d") + ".db"
+        with closing(self._get_database_connection(filename, drop_if_exists)):
+            pass
 
-        # make the path if necessary
-        if len(os.path.dirname(filename)) > 0:
-            os.makedirs(os.path.dirname(filename), exist_ok=True)
-
-        conn = sqlite3.connect(filename)
+    @staticmethod
+    def _create_tables(conn, drop_if_exists=False):
         cur = conn.cursor()
-
         if drop_if_exists:
             cur.execute('drop table if exists dockets_header')
             cur.execute('drop table if exists dockets_detail')
@@ -504,8 +495,9 @@ class CommentsDownloader:
             agencyId            TEXT,
             docketType          TEXT,
             title               TEXT,
-            lastModifiedDate    TEXT NOT NULL,
+            lastModifiedDate    TEXT,
             objectId            TEXT,
+            rawAttributes       TEXT,
             sqltime             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
@@ -523,7 +515,7 @@ class CommentsDownloader:
             generic         TEXT,
             keywords        TEXT,
             legacyId        TEXT,
-            modifyDate      TEXT NOT NULL,
+            modifyDate      TEXT,
             objectId        TEXT,
             organization    TEXT,
             petitionNbr     TEXT,
@@ -533,23 +525,29 @@ class CommentsDownloader:
             subType         TEXT,
             subType2        TEXT,
             title           TEXT,
+            rawAttributes       TEXT,
             sqltime         TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
         cur.execute("""
         CREATE TABLE IF NOT EXISTS documents_header (
             documentId          TEXT    NOT NULL UNIQUE,
+            agencyId            TEXT,
+            allowLateComments   INTEGER,
+            openForComment      INTEGER,
+            withinCommentPeriod INTEGER,
             commentEndDate      TEXT,
             commentStartDate    TEXT,
             docketId            TEXT,
             documentType        TEXT,
             frDocNum            TEXT,
-            lastModifiedDate    TEXT NOT NULL,
+            lastModifiedDate    TEXT,
             objectId            TEXT,
             postedDate          TEXT,
             subtype             TEXT,
             title               TEXT,
             withdrawn           INTEGER,
+            rawAttributes       TEXT,
             sqltime             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
@@ -585,7 +583,7 @@ class CommentsDownloader:
             lastName                TEXT,
             legacyId                TEXT,
             media                   TEXT,
-            modifyDate              TEXT NOT NULL,
+            modifyDate              TEXT,
             objectId                TEXT,
             ombApproval             TEXT,
             openForComment          INTEGER,
@@ -613,6 +611,9 @@ class CommentsDownloader:
             trackingNbr             TEXT,
             withdrawn               INTEGER,
             zip                     TEXT,
+            attachmentLinks         TEXT,
+            attachments             TEXT,
+            rawAttributes       TEXT,
             sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
@@ -620,12 +621,16 @@ class CommentsDownloader:
         CREATE TABLE IF NOT EXISTS comments_header (
             commentId               TEXT    NOT NULL UNIQUE,
             agencyId                TEXT,
+            docketId                TEXT,
+            commentOn               TEXT,
+            commentOnDocumentId     TEXT,
             documentType            TEXT,
-            lastModifiedDate        TEXT NOT NULL,
+            lastModifiedDate        TEXT,
             objectId                TEXT,
             postedDate              TEXT,
             title                   TEXT,
             withdrawn               INTEGER,
+            rawAttributes       TEXT,
             sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
         )""")
 
@@ -650,7 +655,7 @@ class CommentsDownloader:
             govAgencyType           TEXT,
             lastName                TEXT,
             legacyId                TEXT,
-            modifyDate              TEXT NOT NULL,
+            modifyDate              TEXT,
             objectId                TEXT,
             openForComment          INTEGER,
             organization            TEXT,
@@ -671,23 +676,37 @@ class CommentsDownloader:
             withdrawn               INTEGER,
             zip                     TEXT,
             attachmentLinks         TEXT,
+            attachments             TEXT,
+            rawAttributes       TEXT,
             sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
-        conn.close()
 
 
-    def _close_database_connection(self, conn):
-        """Close a database connection
 
-        Args:
-            conn (sqlite3.Connection): Try to close the connection. If there are any errors, ignore them.
-        """
-        try:
+    @staticmethod
+    def _close_database_connection(conn):
+        if conn is not None:
             conn.close()
-        except:
-            pass
 
+    @staticmethod
+    def _table_fields(conn, table_name):
+        return {row[1]: row for row in conn.execute(f'PRAGMA table_info("{table_name}")')}
+
+    @classmethod
+    @lru_cache(maxsize=1)
+    def _export_schema(cls):
+        """Use the same column definitions for CSV exports and SQLite migrations."""
+        with closing(sqlite3.connect(":memory:")) as template:
+            cls._create_tables(template)
+            return {
+                table_name: {
+                    name: column[2] for name, column in cls._table_fields(template, table_name).items()
+                    if name != "sqltime"
+                }
+                for kind in ("dockets", "documents", "comments")
+                for table_name in (kind + "_header", kind + "_detail")
+            }
 
     @staticmethod
     def _is_duplicated_on_server(response_json):
@@ -701,45 +720,6 @@ class CommentsDownloader:
             and str(error.get("detail")).startswith("Incorrect result size")
             for error in errors
         )
-
-
-    def _get_item_count(self, data_type, csv_filename=None, db_filename=None, filter_column=None, filter_value=None):
-        """Simple helper function used to get the number of items retrieved, as stored in either
-        a CSV file or a sqlite database.
-
-        Args:
-            data_type (str): One of "dockets", "documents", or "comments".
-            csv_filename (str): File name (optionally with path) where items are stored. Defaults to 
-                None, in which case a db_filename should be specified.
-            db_filename (str): File name (optionally with path) where database, containing comments, is located.
-                Defaults to None, in which case a csv_filename should be specified.
-            filter_column (str): Identifies the column used to filter the database to get the count. Defaults to 
-                None for the case when we are using a CSV or don't want to use a filter.
-            filter_value (str): The value used in filter_column to filter the database to get the count. Defaults to 
-                None for the case when we are using a CSV or don't want to use a filter.
-
-        Returns:
-            int: Number of items stored in either the detail table (contained in the database db_filename) or the CSV
-        """
-        if csv_filename is None and db_filename is None:
-            raise ValueError("Must specify either a csv_filename or a db_filename")
-
-        # make sure the data_type is plural
-        data_type = data_type if data_type[-1:] == "s" else data_type + "s"
-
-        if db_filename is not None:
-            conn = sqlite3.connect(db_filename)
-            cur = conn.cursor()
-            if filter_column is not None and filter_value is not None:
-                n_items = cur.execute(f"select count(*) from {data_type}_detail where {filter_column}=?", (filter_value,)).fetchone()[0]
-            else:
-                n_items = cur.execute(f"select count(*) from {data_type}_detail").fetchone()[0]
-
-            conn.close()
-        else:
-            n_items = len(self.get_ids_from_csv(csv_filename, data_type, unique=True))
-        
-        return n_items
 
 
     def _get_processed_data(self, data, id_col, attachments=None):
@@ -757,12 +737,18 @@ class CommentsDownloader:
             list of dict: processed dataset, ready for input into sqlite or output to CSV
         """
         output = []
-        cols = [x for x in data[0]['attributes'].keys() if x not in \
-                    ['id', 'displayProperties', 'highlightedContent', 'fileFormats']]
-
         for idx, item in enumerate(data):
-            # get just the dict of columns we want, and if one of the values is a list, flatten it
-            out = {k:(' '.join(v) if type(v) == list else v) for (k,v) in item['attributes'].items() if k in cols}
+            attributes = item["attributes"]
+            out = {}
+            for key, value in attributes.items():
+                if key in (id_col, "id", "sqltime", "displayProperties", "highlightedContent", "fileFormats"):
+                    continue
+                if isinstance(value, list) and all(isinstance(element, str) for element in value):
+                    value = " ".join(value)
+                elif isinstance(value, (list, dict)):
+                    value = json.dumps(value, ensure_ascii=False)
+                out[key] = value
+            out["rawAttributes"] = json.dumps(attributes, ensure_ascii=False)
 
             if attachments is not None:
                 included = attachments[idx]
@@ -781,160 +767,138 @@ class CommentsDownloader:
         return output
 
 
-    def _insert_data(self, data, table_name, conn, cur=None):
-        """Add data to a specified sqlite table
+    def _insert_data(self, data, table_name, conn):
+        """Upsert a batch by the public resource ID."""
+        fields = self._export_schema()[table_name]
+        columns = self._table_fields(conn, table_name)
+        identifier = next(iter(fields))
+        column_names = ", ".join(f'"{name}"' for name in fields)
+        placeholders = ", ".join("?" for _ in fields)
+        updates = ", ".join(
+            f'"{name}" = excluded."{name}"' for name in fields if name != identifier
+        )
+        params = []
+        for record in data:
+            # Original databases have NOT NULL constraints on certain dates.
+            # Keep their constraints and preserve missing/null values in rawAttributes.
+            params.append(tuple(
+                "" if record.get(name) is None and columns[name][3] and name != identifier
+                else record.get(name)
+                for name in fields
+            ))
+        with conn:
+            conn.executemany(
+                f'INSERT INTO "{table_name}" ({column_names}) VALUES ({placeholders}) '
+                f'ON CONFLICT ("{identifier}") DO UPDATE SET {updates}',
+                params,
+            )
 
-        Args:
-            data (list of dict): Data to be inserted into database
-            table_name (str): specifies table to insert into (one of: "dockets_header", "dockets_detail",
-                "documents_header", "documents_detail", "comments_header", or "comments_detail")
-            conn (sqlite3.Connection): Open connection to database
-            cur (sqlite3.Cursor): Open cursor into the database
-        """
-        # upload into staging table, then insert, skipping any rows that violate key constraints
-        if conn is None:
-            raise ValueError("conn cannot be None")
-        if table_name is None:
-            raise ValueError("Need to specify table_name")
-        if cur is None:
-            cur = conn.cursor()
+    @staticmethod
+    def _read_csv_rows(csv_filename):
+        with open(csv_filename, encoding="utf8", newline="") as source:
+            for row in csv.DictReader(source):
+                if None in row or None in row.values():
+                    raise ValueError(f"Malformed CSV row in {csv_filename}")
+                yield row
 
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        cols = [x for x in pd.read_sql_query(f'select * from {table_name} limit 1', conn).columns if x != "sqltime"]
+    @staticmethod
+    def _replace_csv(csv_filename, columns, rows):
+        """Write a complete replacement next to the destination before swapping it in."""
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=os.path.dirname(csv_filename) or ".", encoding="utf8", newline="", delete=False
+            ) as destination:
+                temp_path = destination.name
+                writer = csv.DictWriter(destination, columns, quoting=csv.QUOTE_ALL, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(rows)
+            os.replace(temp_path, csv_filename)
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                os.unlink(temp_path)
 
-        print(f"{the_time}: Inserting {len(data)} records into database...", flush=True)
-        pd.DataFrame(data).to_sql("tmp", conn, if_exists="replace", index=False)
-        cur.execute(f"INSERT OR IGNORE INTO {table_name} ({','.join(cols)}) SELECT {','.join(cols)} FROM tmp")
-        conn.commit()
+    def _write_to_csv(self, data, csv_filename, table_name):
+        """Append rows under stable columns, extending a valid older header if necessary."""
+        columns = list(self._export_schema()[table_name])
+        os.makedirs(os.path.dirname(csv_filename) or ".", exist_ok=True)
+        existing = None
+        if os.path.isfile(csv_filename):
+            with open(csv_filename, encoding="utf8", newline="") as source:
+                existing = next(csv.reader(source), None)
+        if existing is None:
+            self._replace_csv(csv_filename, columns, data)
+            return
+        if columns[0] not in existing or len(set(existing)) != len(existing) or "" in existing:
+            raise ValueError(f"Invalid CSV header for {table_name} in {csv_filename}")
+        expanded = list(dict.fromkeys([*existing, *columns]))
+        with open(csv_filename, "rb") as source:
+            source.seek(-1, os.SEEK_END)
+            ends_with_newline = source.read(1) in (b"\n", b"\r")
+        if expanded != existing or not ends_with_newline:
+            def rows():
+                yield from self._read_csv_rows(csv_filename)
+                yield from data
 
+            self._replace_csv(csv_filename, expanded, rows())
+            return
+        with open(csv_filename, "a", encoding="utf8", newline="") as destination:
+            writer = csv.DictWriter(destination, existing, quoting=csv.QUOTE_ALL, extrasaction="ignore")
+            writer.writerows(data)
 
-    def _write_to_csv(self, data, csv_filename):
-        """Write out data to a CSV file. Data will be appended to an existing file, or if the file does
-        not exist, the file will be created with headers. Subsequent appends do not include the header row.
-
-        Args:
-            data (list of dict): Data to write out
-            csv_filename (str): Name (optionally with path) of the CSV file to write to
-        """
-        if csv_filename is None:
-            raise ValueError("csv_filename cannot be None")
-
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f"{the_time}: Writing {len(data)} records to {csv_filename}...", end="", flush=True)
-
-        df = pd.DataFrame(data)
-
-        # remove line breaks in each field so that the rows of the CSV correspond to one record
-        df.replace(r"\r\n|\n", " ", regex=True, inplace=True)
-
-        # make the path if necessary
-        if len(os.path.dirname(csv_filename)) > 0:
-            os.makedirs(os.path.dirname(csv_filename), exist_ok=True)
-
-        df.to_csv(csv_filename, index=False, mode='a', quoting=csv.QUOTE_ALL,
-                  header=(not os.path.isfile(csv_filename)))
-
-        print("Done", flush=True)
-
-
-    def _output_data(self, data, table_name=None, conn=None, cur=None, csv_filename=None):
-        """Routes the output call to either database or the CSV, depending on parameters
-
-        Args:
-            data (list of dict): Data to write out
-            table_name (str): For sqlite database, specifies table to insert into (one of: "dockets_header", "dockets_detail",
-                "documents_header", "documents_detail", "comments_header", or "comments_detail"). Can be None if using CSV.
-            conn (sqlite3.Connection): Open connection to database. Can be None, in which case a CSV should be specified.
-                Can be None if using a CSV.
-            cur (sqlite3.Cursor): Open cursor into the database. Can be None, in which case a CSV should be specified.
-                Can be None if using a CSV.
-            csv_filename (str): Name (optionally with path) of the CSV file to write to. Can be None, in which
-                case a database file should be specified.
-        """
-        if conn is None and csv_filename is None:
-            raise ValueError("Need to specify either conn or csv_filename")
-
+    def _output_data(self, data, table_name, conn=None, csv_filename=None):
         if conn is not None:
-            self._insert_data(data, table_name, conn, cur)
-
+            self._insert_data(data, table_name, conn)
         if csv_filename is not None:
-            self._write_to_csv(data, csv_filename)
-    
+            self._write_to_csv(data, csv_filename, table_name)
 
     def _remove_duplicates_from_csv(self, data_type, csv_filename):
-        """Function used to remove duplicates (on docketId, documentId, or commentId, depending on 
-        the data_type) from a CSV, which may be introduced because of the pagination mechanism.
-
-        Args:
-            data_type (str): One of "dockets", "documents", or "comments".
-            csv_filename (str): Name (optionally with path) of the CSV file containing the data. Can be None, in which
-                case a database file should be specified.
-        """
+        """Retain the last fetched header for each ID across append runs."""
         if csv_filename is None or not os.path.isfile(csv_filename):
             return
+        with open(csv_filename, encoding="utf8", newline="") as source:
+            columns = next(csv.reader(source), None)
+        if columns is None:
+            return
+        identifier = data_type[:-1] + "Id"
+        if identifier not in columns:
+            raise ValueError(f"Missing id column {identifier} in {csv_filename}")
+        last_row = {}
+        duplicates = False
+        for index, row in enumerate(self._read_csv_rows(csv_filename)):
+            item_id = row[identifier]
+            if item_id in last_row:
+                duplicates = True
+            last_row[item_id] = index
+        if duplicates:
+            selected = (
+                row for index, row in enumerate(self._read_csv_rows(csv_filename))
+                if index == last_row[row[identifier]]
+            )
+            self._replace_csv(csv_filename, columns, selected)
 
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f"{the_time}: Removing any duplicates in the CSV...", flush=True)
 
-        # first, create a tempfile to hold the new CSV
-        temp_filename = f"{csv_filename}_temp_{datetime.now().strftime('%H%M%S')}.csv"
-
-        id_column = (data_type[:-1] if data_type[-1:] == "s" else data_type) + "Id"
-        id_column_index = None
-
-        ids = set()
-        duplicates = 0
-
-        # loop over CSV, adding unique rows to our new CSV
-        with open(csv_filename, 'r', encoding='utf8', newline='') as source_file, \
-             open(temp_filename, 'w', encoding='utf8', newline='') as dest_file:
-            reader = csv.reader(source_file)
-            writer = csv.writer(dest_file, quoting=csv.QUOTE_ALL)
-
-            for row in reader:
-                if id_column_index is None:
-                    try:
-                        # get column number of ID column and output header row
-                        id_column_index = row.index(id_column)
-                        writer.writerow(row)
-                    except ValueError:
-                        raise ValueError(f"Missing id column {id_column} in {csv_filename}")
-                else:
-                    new_id = row[id_column_index]
-                    if new_id not in ids:  # otherwise, don't add this row to our output file
-                        ids.add(new_id)
-                        writer.writerow(row)
-                    else:
-                        duplicates += 1  
-
-        # replace old CSV with new one
-        os.remove(csv_filename)
-        os.rename(temp_filename, csv_filename)
-
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f"{the_time}: Done. Removed {duplicates} duplicate rows from {csv_filename}.")
+def main(argv=None):
+    parser = ArgumentParser(description="Download comments on a given document or docket")
+    parser.add_argument("--key", required=True, help="API key from https://open.gsa.gov/api/regulationsgov/")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--document", help="Public document ID for which to download comments")
+    target.add_argument("--docket", help="Public docket ID for which to download comments")
+    args = parser.parse_args(argv)
+    downloader = CommentsDownloader(api_key=args.key)
+    try:
+        if args.docket is not None:
+            summary = downloader.gather_comments_by_docket(args.docket, csv_filename=f"{args.docket}.csv")
+        else:
+            summary = downloader.gather_comments_by_document(args.document, csv_filename=f"{args.document}.csv")
+        return 0 if summary.complete else 1
+    except (requests.RequestException, RuntimeError, ValueError, OSError, sqlite3.Error) as error:
+        print(f"Download failed: {error}", file=sys.stderr)
+        return 1
+    finally:
+        downloader.close()
 
 
 if __name__ == "__main__":
-    parser = ArgumentParser(description="Download comments on a given document or docket")
-    parser.add_argument("--key", type=str, help="API key used to download the comments. Get one at https://open.gsa.gov/api/regulationsgov/")
-    parser.add_argument("--document", type=str, help="documentId for which to download comments")
-    parser.add_argument("--docket", type=str, help="docketId for which to download comments")
-    args = parser.parse_args()
-    api_key = args.key
-    if api_key is None:
-        # More user-friendly on command-line than raising a ValueError
-        print("Error: Must specify an API key (get one at https://open.gsa.gov/api/regulationsgov/)")
-    else:
-        document_id = args.document
-        docket_id = args.docket
-        downloader = CommentsDownloader(api_key=api_key)
-
-        if document_id is None and docket_id is None:
-            print("Error: Must specify either a docket ID (via --docket) document ID (via --document)")
-        elif docket_id is not None:
-            print(f"Downloading comments for docket ID {docket_id}...")
-            downloader.gather_comments_by_docket(docket_id, csv_filename=f"{docket_id}.csv")
-        else:
-            print(f"Downloading comments for document ID {document_id}...")
-            downloader.gather_comments_by_document(document_id, csv_filename=f"{document_id}.csv")
+    sys.exit(main())
