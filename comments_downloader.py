@@ -9,6 +9,7 @@ from dateutil import tz
 import time
 import csv
 import json
+import math
 import tempfile
 from contextlib import closing
 from functools import lru_cache
@@ -34,8 +35,11 @@ class CommentsDownloader:
     downloading the "headers" and "details" of items in bulk.
     """
 
-    def __init__(self, api_key):
+    def __init__(self, api_key, *, rate_limit_wait_seconds=3600):
+        if not math.isfinite(rate_limit_wait_seconds) or rate_limit_wait_seconds < 0:
+            raise ValueError("rate_limit_wait_seconds must be finite and non-negative")
         self.api_key = api_key
+        self._rate_limit_wait_seconds = rate_limit_wait_seconds
         self._session = requests.Session()
 
     def close(self):
@@ -45,7 +49,6 @@ class CommentsDownloader:
     def _get_response(self, endpoint, params=None, wait_for_rate_limits=False, skip_duplicates=False):
         timeout = (10, 60)
         attempts = 4
-        max_rate_wait = 60
         rate_waited = 0
         for attempt in range(attempts):
             try:
@@ -72,9 +75,11 @@ class CommentsDownloader:
                     response.raise_for_status()
 
             if attempt + 1 < attempts:
-                if status == 429 and wait_for_rate_limits:
+                if status == 429 and wait_for_rate_limits and self._rate_limit_wait_seconds:
                     delay = self._retry_delay(response.headers.get("Retry-After"))
-                    if delay is not None and rate_waited + delay <= max_rate_wait:
+                    if delay is None:
+                        delay = 1200
+                    if rate_waited + delay <= self._rate_limit_wait_seconds:
                         time.sleep(delay)
                         rate_waited += delay
                         continue
@@ -82,7 +87,7 @@ class CommentsDownloader:
                     delay = self._retry_delay(response.headers.get("Retry-After"))
                     if delay is None:
                         delay = 2 ** attempt
-                    if delay <= max_rate_wait:
+                    if delay <= 60:
                         time.sleep(delay)
                         continue
 
@@ -274,15 +279,13 @@ class CommentsDownloader:
         data_type = data_type if data_type.endswith("s") else data_type + "s"
         id_col = data_type[:-1] + "Id"
         conn = self._get_database_connection(db_filename) if db_filename is not None else None
-        data, attachments = [], []
+        data = []
         includes_attachments = data_type in ("comments", "documents")
         collected, missing, duplicates = [], [], []
 
         def write_batch():
-            processed = self._get_processed_data(data, id_col, attachments if includes_attachments else None)
-            self._output_data(processed, data_type + "_detail", conn=conn, csv_filename=csv_filename)
+            self._output_data(data, data_type + "_detail", conn=conn, csv_filename=csv_filename)
             data.clear()
-            attachments.clear()
 
         try:
             for item_id in dict.fromkeys(ids):
@@ -292,23 +295,27 @@ class CommentsDownloader:
                         params={"include": "attachments"} if includes_attachments else None,
                         wait_for_rate_limits=True, skip_duplicates=skip_duplicates,
                     )
-                except requests.HTTPError as error:
-                    if skip_missing and error.response is not None and error.response.status_code == 404:
-                        missing.append(item_id)
+                    if skip_duplicates and self._is_duplicated_on_server(result):
+                        duplicates.append(item_id)
                         continue
-                    raise
-                if skip_duplicates and self._is_duplicated_on_server(result):
-                    duplicates.append(item_id)
-                    continue
-                resource = result["data"]
-                if resource["id"] != item_id:
-                    raise RuntimeError(f"Incomplete download: API returned ID {resource['id']} for {item_id}")
-                data.append(self._with_relationships(resource, relationships))
-                if includes_attachments:
-                    attachments.append([
+                    resource = result["data"]
+                    if resource["id"] != item_id:
+                        raise RuntimeError(f"Incomplete download: API returned ID {resource['id']} for {item_id}")
+                    resource = self._with_relationships(resource, relationships)
+                    attachments = [[
                         attachment for attachment in (result.get("included") or [])
                         if attachment.get("type") == "attachments"
-                    ])
+                    ]] if includes_attachments else None
+                    processed = self._get_processed_data([resource], id_col, attachments)
+                except Exception as error:
+                    if (skip_missing and isinstance(error, requests.HTTPError)
+                            and error.response is not None and error.response.status_code == 404):
+                        missing.append(item_id)
+                        continue
+                    if data:
+                        write_batch()
+                    raise
+                data.extend(processed)
                 collected.append(item_id)
                 if len(data) == insert_every_n_rows:
                     write_batch()
@@ -895,6 +902,10 @@ def main(argv=None):
         return 0 if summary.complete else 1
     except (requests.RequestException, RuntimeError, ValueError, OSError, sqlite3.Error) as error:
         print(f"Download failed: {error}", file=sys.stderr)
+        if isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code == 429:
+            retry_after = error.response.headers.get("Retry-After")
+            if retry_after is not None:
+                print(f"Retry-After: {retry_after}", file=sys.stderr)
         return 1
     finally:
         downloader.close()

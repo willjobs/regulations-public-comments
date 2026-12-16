@@ -1,4 +1,8 @@
+import csv
 import json
+import sqlite3
+import tempfile
+from pathlib import Path
 import unittest
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -59,6 +63,63 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(error.exception.response.status_code, 429)
         self.assertEqual(self.get.call_count, 1)
         delay.assert_not_called()
+
+    def test_hourly_rate_wait_and_configured_disable(self):
+        self.get.side_effect = [response(429, {}, {"Retry-After": "3600"}), response(200, {})]
+        with patch("comments_downloader.time.sleep") as delay:
+            self.assertEqual(self.client.get_request_json(URL, wait_for_rate_limits=True), {})
+        delay.assert_called_once_with(3600)
+
+        with patch("comments_downloader.requests.Session") as session:
+            client = CommentsDownloader("secret", rate_limit_wait_seconds=0)
+        session.return_value.get.return_value = response(429, {}, {"Retry-After": "0"})
+        with patch("comments_downloader.time.sleep") as delay, self.assertRaises(requests.HTTPError):
+            client.get_request_json(URL, wait_for_rate_limits=True)
+        delay.assert_not_called()
+        session.return_value.get.assert_called_once()
+
+    def test_rate_limit_without_retry_after_uses_bounded_fallback(self):
+        self.get.side_effect = [response(429, {}), response(200, {})]
+        with patch("comments_downloader.time.sleep") as delay:
+            self.assertEqual(self.client.get_request_json(URL, wait_for_rate_limits=True), {})
+        delay.assert_called_once_with(1200)
+
+    def test_terminal_rate_limit_flushes_pending_details_preserving_http_error(self):
+        terminal = response(429, {"error": {"code": "OVER_RATE_LIMIT"}}, {"Retry-After": "77401"})
+        self.get.side_effect = [
+            response(200, {"data": {"id": "valid", "attributes": {"comment": "saved"}}}),
+            terminal,
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "comments.csv"
+            db = Path(folder) / "comments.db"
+            with patch("comments_downloader.time.sleep") as delay, self.assertRaises(requests.HTTPError) as error:
+                self.client.gather_details("comments", ["valid", "limited"], db_filename=db, csv_filename=output)
+            self.assertIs(error.exception.response, terminal)
+            delay.assert_not_called()
+            with output.open(newline="") as file:
+                self.assertEqual([(r["commentId"], r["comment"]) for r in csv.DictReader(file)], [("valid", "saved")])
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("SELECT commentId, comment FROM comments_detail").fetchall(), [("valid", "saved")])
+
+    def test_terminal_validation_error_flushes_pending_details(self):
+        self.get.side_effect = [
+            response(200, {"data": {"id": "valid", "attributes": {"comment": "saved"}}}),
+            response(200, {"data": {"id": "unexpected", "attributes": {}}}),
+        ]
+        saved = []
+        self.client._output_data = Mock(side_effect=lambda rows, *args, **kwargs: saved.extend(rows))
+        with self.assertRaisesRegex(RuntimeError, "returned ID unexpected for invalid"):
+            self.client.gather_details("comments", ["valid", "invalid"], csv_filename="unused")
+        self.client._output_data.assert_called_once()
+        self.assertEqual(saved[0]["commentId"], "valid")
+
+    def test_sink_failure_is_not_retried(self):
+        self.get.return_value = response(200, {"data": {"id": "valid", "attributes": {}}})
+        self.client._output_data = Mock(side_effect=OSError("disk full"))
+        with self.assertRaisesRegex(OSError, "disk full"):
+            self.client.gather_details("comments", ["valid"], csv_filename="unused", insert_every_n_rows=1)
+        self.client._output_data.assert_called_once()
 
     def test_transient_gateway_failure_retries(self):
         self.get.side_effect = [requests.Timeout(), response(503, b"upstream"), response(200, {})]
