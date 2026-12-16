@@ -4,7 +4,7 @@ import requests
 from requests.adapters import HTTPAdapter
 import sqlite3
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 from dateutil import tz
 import time
 import csv
@@ -76,7 +76,7 @@ class CommentsDownloader:
         
         # whether we are querying the search endpoint (e.g., /documents) or the "details" endpoint
         if (endpoint.split("/")[-1] in ["dockets", "documents", "comments"]):
-            params = {**params, "page[size]": 250}  # always get max page size
+            params = {"page[size]": 250, **params}
 
         # Rather than do requests.get(), use this approach to (attempt to) gracefully handle noisy connections to the server
         # We sometimes get SSL errors (unexpected EOF or ECONNRESET), so this should hopefully help us retry.
@@ -148,128 +148,111 @@ class CommentsDownloader:
         return totalElements
 
 
+    def _iter_header_pages(self, data_type, params, max_items=None):
+        """Yield unique resources across the API's bounded, inclusive query windows."""
+        if max_items is not None and max_items < 0:
+            raise ValueError("max_items must be non-negative")
+        if max_items == 0:
+            return
+
+        base = dict(params)
+        if "page[number]" in base and str(base.pop("page[number]")) != "1":
+            raise ValueError("Bulk downloads must start on page 1")
+        sort_id = "docketId" if data_type == "dockets" else "documentId"
+        base["sort"] = f"lastModifiedDate,{sort_id}"
+        lower_key = "filter[lastModifiedDate][ge]"
+        eastern = tz.gettz("America/New_York")
+        lower = base.get(lower_key)
+        cursor_utc = None
+        seen = set()
+        original_total = None
+        endpoint = f"https://api.regulations.gov/v4/{data_type}"
+
+        while True:
+            page = 1
+            window_seen = set()
+            while True:
+                query = {**base, "page[number]": page}
+                if lower is not None:
+                    query[lower_key] = lower
+                response = self.get_request_json(endpoint, params=query, wait_for_rate_limits=True)
+                rows, meta = response["data"], response["meta"]
+                total = meta["totalElements"]
+                if original_total is None:
+                    original_total = total
+                if meta.get("pageNumber", page) != page:
+                    raise RuntimeError("Incomplete download: requested page did not advance")
+                if not rows:
+                    if page == 1 and total == 0 and len(seen) >= original_total:
+                        return
+                    raise RuntimeError("Incomplete download: API returned an unexpected empty page")
+
+                unique = []
+                for row in rows:
+                    item_id = row["id"]
+                    window_seen.add(item_id)
+                    if item_id not in seen:
+                        seen.add(item_id)
+                        unique.append(row)
+                        if len(seen) == max_items:
+                            yield unique
+                            return
+                if unique:
+                    yield unique
+
+                if meta["lastPage"]:
+                    break
+                page += 1
+
+            if len(window_seen) >= total:
+                if len(seen) < original_total:
+                    raise RuntimeError("Incomplete download: unique results fell below the initial total")
+                return
+            if "filter[lastModifiedDate]" in base:
+                raise RuntimeError("Incomplete download: an exact timestamp filter exceeds one query window")
+            try:
+                timestamp = datetime.fromisoformat(
+                    rows[-1]["attributes"]["lastModifiedDate"].replace("Z", "+00:00")
+                )
+                if timestamp.tzinfo is None:
+                    raise ValueError("timestamp has no offset")
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                raise RuntimeError("Incomplete download: invalid API cursor timestamp") from error
+            next_utc = timestamp.astimezone(timezone.utc)
+            local = next_utc.astimezone(eastern)
+            if tz.datetime_ambiguous(local):
+                raise RuntimeError("Incomplete download: cursor falls in an ambiguous Eastern hour")
+            next_lower = local.strftime("%Y-%m-%d %H:%M:%S")
+            if ((cursor_utc is not None and next_utc <= cursor_utc)
+                    or (lower is not None and next_lower < lower)
+                    or (cursor_utc is not None and next_lower == lower)):
+                raise RuntimeError("Incomplete download: timestamp cursor cannot advance")
+            cursor_utc, lower = next_utc, next_lower
+
     def gather_headers(self, data_type, params, db_filename=None, csv_filename=None, max_items=None, verbose=True):
-        """This function is meant to get the header data for the item returned by the query defined by
-        params. The API returns these data in "pages" of up to 250 items at a time, and up to 20 pages are
-        available per query. If the query would return more than 250*20 = 5000 items, the recommended way
-        to retrieve the full dataset is to sort the data by lastModifiedDate and save the largest value
-        from the last page of a given query, then use that to filter the next batch to all those with a
-        lastModifiedDate greater than or equal to the saved date. Unfortunately, this also means it's
-        you'll retrieve some of the same headers multiple times, but this is unavoidable because there is no
-        uniqueness constraint on lastModifiedDate.
+        """Export up to max_items unique search results, or all matches when omitted.
 
-        The data retrieved are output either to a database (db_filename), or a CSV (csv_filename),
-        or both. These data do not include more specific detail that would be retrieved in a "Details" query,
-        which returns that data (e.g., plain-text of a comment). That kind of data can be gathered
-        using the gather_details function below.
-
-        An example call is:
-            gather_headers(data_type='comments', db_filename="comments_2020", params={'filter[postedDate][ge]': '2020-01-01'})
-
-        Args:
-            data_type (str): One of "dockets", "documents", or "comments".
-            params (dict): Parameters to specify to the endpoint request for the query. See details
-                on available parameters at https://open.gsa.gov/api/regulationsgov/.
-            db_filename (str): Name (optionally with path) of the sqlite database to write to. If it doesn't yet exist,
-                it will be created automatically. If it does exist, we will add to it. Can be None, in which
-                case a CSV file should be specified.
-            csv_filename (str): Name (optionally with path) of the CSV file to write to. Can be None, in which
-                case a database file should be specified.
-            max_items (int, optional): If this is specified, limits to this many items. Note that this
-                is an *approximate* limit. Because of how we have to query with pagination, we will inevitably
-                end up with duplicate records being pulled, so we will hit this limit sooner than we should,
-                but we shouldn't be off by very much. Defaults to None.
-            verbose (bool, optional): Whether to print more detailed info. Defaults to True.
+        The bulk paginator uses stable ascending order, inclusive Eastern-time
+        cursor filters and the API's own page boundaries. A RuntimeError
+        indicates incomplete retrieval. Already written pages are retained.
         """
-
         if db_filename is None and csv_filename is None:
             raise ValueError("Must specify either a database file name or CSV filename")
 
-        # make sure the data_type is plural
-        data_type = data_type if data_type[-1:] == "s" else data_type + "s"
-
-        n_retrieved = 0
-        prev_query_max_date = '1900-01-01 00:00:00'  # placeholder value for first round of 5000
-        EASTERN_TIME = tz.gettz('America/New_York')
-
-        # remove the trailing s before adding "Id"; e.g., "dockets" --> "docketId"
-        id_col = data_type[:len(data_type)-1] + "Id"
-
-        if db_filename is not None:
-            conn = self._get_database_connection(db_filename)
-            cur = conn.cursor()
-        else:
-            conn = cur = None
-
-        # first request, to ensure there are documents and to get a total count
-        totalElements = self.get_items_count(data_type, params)
-        print(f'Found {totalElements} {data_type}...', flush=True)
-
-        if max_items is not None and max_items < totalElements:
-            print(f'...but limiting to {max_items} {data_type}...', flush=True)
-            totalElements = max_items
-
-        while n_retrieved < totalElements:
-            # loop over 5000 in each request (20 pages of 250 each)
-            if verbose: print(f'\nEnter outer loop ({n_retrieved} {data_type} collected)...', flush=True)
-            page = 1
-            data = []
-
-            while (n_retrieved < totalElements) and (page == 1 or (not r_items['meta']['lastPage'])):
-                ## note: this will NOT lead to an off-by-one error because at the start of the loop
-                # r_items is from the *previous* request. If the *previous* request was the last page
-                # then we exit the loop (unless we're on the first page, in which case get the data then exit)
-                retries = 5
-                while retries > 0:
-                    try:
-                        r_items = self.get_request_json(f'https://api.regulations.gov/v4/{data_type}',
-                                                        params={**params,
-                                                                'filter[lastModifiedDate][ge]': prev_query_max_date,
-                                                                'page[number]': str(page),
-                                                                'sort': f'lastModifiedDate'},
-                                                        wait_for_rate_limits=True)
-                        break
-                    except Exception as e:
-                        retries -= 1
-                        if retries <= 0:
-                            raise e
-
-                n_retrieved += len(r_items['data'])
-                data.extend(r_items['data'])  # add all items from this request
-                page += 1
-
-                ## There may be duplicates due to pagination, so the commented out code here doesn't apply,
-                ## but I'm leaving it in so I know not to "fix" this issue later on.
-                #if n_retrieved > totalElements:
-                #    data = data[:-(n_retrieved - totalElements)]  # remove the extras
-                #    assert len(data) == totalElements
-                #    n_retrieved = totalElements
-
-                if verbose: print(f'    {n_retrieved} {data_type} retrieved', flush=True)
-
-            # get our query's final record's lastModifiedDate, and convert to eastern timezone for filtering via URL
-            prev_query_max_date = r_items['data'][-1]['attributes']['lastModifiedDate'].replace('Z', '+00:00')
-            prev_query_max_date = datetime.fromisoformat(prev_query_max_date).astimezone(EASTERN_TIME).strftime('%Y-%m-%d %H:%M:%S')
-
-            data = self._get_processed_data(data, id_col)
-            self._output_data(data,
-                              table_name=(data_type + "_header"),
-                              conn=conn,
-                              cur=cur,
-                              csv_filename=csv_filename)
-
-        self._remove_duplicates_from_csv(data_type, csv_filename)
-        self._close_database_connection(conn)
-
-        # Note: the count in n_retrieved may not reflect what's in the database because there may be
-        # duplicates downloaded along the way due to the pagination mechanism on Regulations.gov's API.
-        # The sqlite database uses a unique constraint to avoid duplicates, so the final count printed
-        # below may not match what is shown in the database. For CSVs, the count here should match
-        # the number of rows in the output.
-
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f'{the_time}: Finished: approximately {n_retrieved} {data_type} collected', flush=True)
-
+        data_type = data_type if data_type.endswith("s") else data_type + "s"
+        conn = self._get_database_connection(db_filename) if db_filename is not None else None
+        count = 0
+        try:
+            for page in self._iter_header_pages(data_type, params, max_items):
+                data = self._get_processed_data(page, data_type[:-1] + "Id")
+                self._output_data(data, data_type + "_header", conn=conn, csv_filename=csv_filename)
+                count += len(data)
+                if verbose:
+                    print(f"{count} unique {data_type} retrieved", flush=True)
+            self._remove_duplicates_from_csv(data_type, csv_filename)
+        finally:
+            self._close_database_connection(conn)
+        print(f"Finished: {count} unique {data_type} collected", flush=True)
 
     def gather_details(self, data_type, ids, db_filename=None, csv_filename=None, insert_every_n_rows=500, skip_duplicates=True):
         """This function is meant to get the Details data for each item in ids, one at a time. The data
