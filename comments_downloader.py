@@ -396,10 +396,8 @@ class CommentsDownloader:
     def gather_comments_by_docket(self, docket_id, db_filename=None, csv_filename=None):
         """Export publicly retrievable comments for the documents in a docket."""
         self._require_output(db_filename, csv_filename)
-        seen_ids = set()
-        collected, missing, duplicates = [], [], []
+        parents = []
         conn = self._get_database_connection(db_filename) if db_filename is not None else None
-        num_documents = 0
         try:
             for page in self._iter_header_pages("documents", {"filter[docketId]": docket_id}):
                 documents = []
@@ -407,22 +405,32 @@ class CommentsDownloader:
                     if not document["attributes"].get("objectId"):
                         detail = self._get_document(document["id"])
                         document = self._with_relationships(document, {"objectId": detail["attributes"].get("objectId")})
-                    documents.append(self._with_relationships(document, {"docketId": docket_id}))
+                    document = self._with_relationships(document, {"docketId": docket_id})
+                    documents.append(document)
+                    parents.append({
+                        "id": document["id"],
+                        "attributes": {
+                            "objectId": document["attributes"].get("objectId"),
+                            "docketId": document["attributes"]["docketId"],
+                        },
+                    })
                 if conn is not None:
                     data = self._get_processed_data(documents, "documentId")
                     self._output_data(data, "documents_header", conn=conn)
-                for document in documents:
-                    summary = self._gather_document_comments(document, db_filename, csv_filename, seen_ids)
-                    collected.extend(summary.collected_ids)
-                    missing.extend(summary.missing_ids)
-                    duplicates.extend(summary.duplicate_ids)
-                    num_documents += 1
         finally:
             self._close_database_connection(conn)
 
-        if not num_documents:
+        if not parents:
             raise ValueError(f"Docket {docket_id} has no documents")
-        print(f"Docket {docket_id}: collected {len(collected)} unique comments from {num_documents} documents", flush=True)
+
+        seen_ids = set()
+        collected, missing, duplicates = [], [], []
+        for parent in parents:
+            summary = self._gather_document_comments(parent, db_filename, csv_filename, seen_ids)
+            collected.extend(summary.collected_ids)
+            missing.extend(summary.missing_ids)
+            duplicates.extend(summary.duplicate_ids)
+        print(f"Docket {docket_id}: collected {len(collected)} unique comments from {len(parents)} documents", flush=True)
         return DownloadSummary(tuple(collected), tuple(missing), tuple(duplicates))
 
 

@@ -51,6 +51,24 @@ class TraversalTests(unittest.TestCase):
         self.assertEqual([r["docketId"] for r in rows], ["D", "D"])
         self.assertEqual([r["commentOn"] for r in rows], ["internal-1", "internal-2"])
 
+    def test_docket_finishes_listing_documents_before_requesting_comments(self):
+        first = page(item("D-1", objectId="internal-1"))
+        first["meta"].update(totalElements=2, lastPage=False, pageNumber=1)
+        second = page(item("D-2", objectId="internal-2"))
+        second["meta"].update(totalElements=2, pageNumber=2)
+
+        def server(endpoint, params, **kwargs):
+            resource = endpoint.split("/v4/")[-1]
+            if resource == "documents":
+                return first if params["page[number]"] == 1 else second
+            return page()
+
+        with patch.object(self.client, "get_request_json", side_effect=server) as request:
+            summary = self.client.gather_comments_by_docket("D", csv_filename=self.path)
+        self.assertTrue(summary.complete)
+        self.assertEqual([c.args[0].split("/v4/")[-1] for c in request.call_args_list],
+                         ["documents", "documents", "comments", "comments"])
+
     def test_document_entrypoint_uses_document_detail_and_parent_filter(self):
         responses = [
             {"data": item("D-1", objectId="internal", docketId="D")},
