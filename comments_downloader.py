@@ -1,18 +1,27 @@
 import sys
 import os
 import requests
-from requests.adapters import HTTPAdapter
 import sqlite3
 import pandas as pd
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from dateutil import tz
 import time
 import csv
-import urllib3
 from argparse import ArgumentParser
 
-# we are ignoring the HTTPS check because the server occasionally returns malformed certificates (missing EOF)
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+@dataclass(frozen=True)
+class DownloadSummary:
+    """Resources collected and IDs unavailable from the detail endpoint."""
+
+    collected_ids: tuple
+    missing_ids: tuple
+    duplicate_ids: tuple
+
+    @property
+    def complete(self):
+        return not (self.missing_ids or self.duplicate_ids)
 
 
 class CommentsDownloader:
@@ -24,110 +33,98 @@ class CommentsDownloader:
 
     def __init__(self, api_key):
         self.api_key = api_key
+        self._session = requests.Session()
 
+    def close(self):
+        """Release pooled HTTP connections."""
+        self._session.close()
+
+    def _get_response(self, endpoint, params=None, wait_for_rate_limits=False, skip_duplicates=False):
+        timeout = (10, 60)
+        attempts = 4
+        max_rate_wait = 60
+        rate_waited = 0
+        for attempt in range(attempts):
+            try:
+                response = self._session.get(
+                    endpoint, headers={"X-Api-Key": self.api_key}, params=params, timeout=timeout
+                )
+            except requests.exceptions.SSLError:
+                raise
+            except (requests.Timeout, requests.ConnectionError):
+                if attempt + 1 == attempts:
+                    raise
+                time.sleep(2 ** attempt)
+                continue
+
+            status = response.status_code
+            if status == 500:
+                try:
+                    duplicate = self._is_duplicated_on_server(response.json())
+                except ValueError:
+                    duplicate = False
+                if duplicate and skip_duplicates:
+                    return response
+                if duplicate:
+                    response.raise_for_status()
+
+            if attempt + 1 < attempts:
+                if status == 429 and wait_for_rate_limits:
+                    delay = self._retry_delay(response.headers.get("Retry-After"))
+                    if delay is not None and rate_waited + delay <= max_rate_wait:
+                        time.sleep(delay)
+                        rate_waited += delay
+                        continue
+                elif status in (500, 502, 503, 504):
+                    delay = self._retry_delay(response.headers.get("Retry-After"))
+                    if delay is None:
+                        delay = 2 ** attempt
+                    if delay <= max_rate_wait:
+                        time.sleep(delay)
+                        continue
+
+            response.raise_for_status()
+            return response
+
+    @staticmethod
+    def _retry_delay(value):
+        """Return the server-specified wait in seconds, if available."""
+        if value is None:
+            return None
+        try:
+            return max(0, int(value))
+        except ValueError:
+            try:
+                return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError, OSError):
+                return None
+
+    @staticmethod
+    def _remaining_requests(response):
+        try:
+            return int(response.headers["X-RateLimit-Remaining"])
+        except (KeyError, ValueError):
+            return None
 
     def get_requests_remaining(self):
-        """Get the number of requests remaining. An API key usually gives you 1000 requests/hour.
-
-        Returns:
-            int: number of requests remaining
-        """
-        # this is a document that we know exists; it was chosen arbitrarily
-        r = requests.get('https://api.regulations.gov/v4/documents/FDA-2009-N-0501-0012',
-                        headers={'X-Api-Key': self.api_key},
-                        verify=False)
-        if r.status_code != 200:
-            print(r.json())
-            r.raise_for_status()
-
-        return int(r.headers['X-RateLimit-Remaining'])
-
+        """Make one request and return its reported remaining quota, if provided."""
+        response = self._get_response("https://api.regulations.gov/v4/documents/FDA-2009-N-0501-0012")
+        return self._remaining_requests(response)
 
     def get_request_json(self, endpoint, params=None, print_remaining_requests=False,
                          wait_for_rate_limits=False, skip_duplicates=False):
-        """Used to return the JSON associated with a request to the API
+        """Return API JSON and optionally retry while a short rate-limit wait fits the retry budget.
 
-        Args:
-            endpoint (str): URL of the API to access (e.g., https://api.regulations.gov/v4/documents)
-            params (dict, optional): Parameters to specify to the endpoint request. Defaults to None.
-                If we are querying the non-details endpoint, we also append the "page[size]" parameter 
-                so that we always get the maximum page size of 250 elements per page.
-            print_remaining_requests (bool, optional): Whether to print out the number of remaining
-                requests this hour, based on the response headers. Defaults to False.
-            wait_for_rate_limits (bool, optional): Determines whether to wait to re-try if we run out of
-                requests in a given hour. Defaults to False.
-            skip_duplicates (bool, optional): If a request returns multiple items when only 1 was expected,
-                should we skip that request? Defaults to False.
-
-        Returns:
-            dict: JSON-ified request response
+        Search requests default to the maximum page size unless a size is provided.
+        HTTP errors retain their original response, even when the body isn't JSON.
         """
-
-        # Our API key has a rate limit of 1,000 requests/hour. If we hit that limit, we can
-        # retry every WAIT_MINUTES minutes (more frequently than once an hour, in case our request limit
-        # is updated sooner). We will sleep for POLL_SECONDS seconds at a time to see if we've been
-        # interrupted. Otherwise we'd have to wait a while before getting interrupted. We could do this
-        # with threads, but that gets more complicated than it needs to be.
-        STATUS_CODE_OVER_RATE_LIMIT = 429
-        WAIT_MINUTES = 20  # time between attempts to get a response
-        POLL_SECONDS = 10  # run time.sleep() for this long, so we can check if we've been interrupted
-        
-        params = params if params is not None else {}
-        
-        # whether we are querying the search endpoint (e.g., /documents) or the "details" endpoint
-        if (endpoint.split("/")[-1] in ["dockets", "documents", "comments"]):
-            params = {"page[size]": 250, **params}
-
-        # Rather than do requests.get(), use this approach to (attempt to) gracefully handle noisy connections to the server
-        # We sometimes get SSL errors (unexpected EOF or ECONNRESET), so this should hopefully help us retry.
-        session = requests.Session()
-        session.mount('https', HTTPAdapter(max_retries=4))
-
-        def poll_for_response(api_key, else_func):
-            r = session.get(endpoint,
-                            headers={'X-Api-Key': api_key},
-                            params=params,
-                            verify=False)
-
-            if r.status_code == 200:
-                # SUCCESS! Return the JSON of the request
-                num_requests_left = int(r.headers['X-RateLimit-Remaining'])
-                if print_remaining_requests or \
-                    (num_requests_left < 10) or \
-                    (num_requests_left <= 100 and num_requests_left % 10 == 0) or \
-                    (num_requests_left % 100 == 0 and num_requests_left < 1000):
-                    print(f"(Requests left: {r.headers['X-RateLimit-Remaining']})")
-
-                return [True, r.json()]
-            else:
-                if r.status_code == STATUS_CODE_OVER_RATE_LIMIT and wait_for_rate_limits:
-                    else_func()
-                elif self._is_duplicated_on_server(r.json()) and skip_duplicates:
-                    print("****Duplicate entries on server. Skipping.")
-                    print(r.json()['errors'][0]['detail'])
-                else:  # some other kind of error
-                    print([r, r.status_code])
-                    print(r.json())
-                    r.raise_for_status()
-
-            return [False, r.json()]
-
-        def wait_for_requests():
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f'{the_time}: Hit rate limits. Waiting {WAIT_MINUTES} minutes to try again', flush=True)
-            # We ran out of requests. Wait for WAIT_MINUTES minutes, but poll every POLL_SECONDS seconds for interruptions
-            for i in range(int(WAIT_MINUTES * 60 / POLL_SECONDS)):
-                time.sleep(POLL_SECONDS)
-
-        for _ in range(1, int(60 / WAIT_MINUTES) + 3):
-            success, r_json = poll_for_response(self.api_key, wait_for_requests)
-
-            if success or (self._is_duplicated_on_server(r_json) and skip_duplicates):
-                return r_json
-
-        print(r_json)
-        raise RuntimeError(f"Unrecoverable error; {r_json}")
-
+        if endpoint.rstrip("/").rsplit("/", 1)[-1] in ("dockets", "documents", "comments"):
+            params = {"page[size]": 250, **(params or {})}
+        response = self._get_response(endpoint, params, wait_for_rate_limits, skip_duplicates)
+        remaining = self._remaining_requests(response)
+        if print_remaining_requests and remaining is not None:
+            print(f"(Requests left: {remaining})")
+        return response.json()
 
     def get_items_count(self, data_type, params):
         """Gets the number of items returned by a request in the totalElements attribute.
@@ -254,103 +251,62 @@ class CommentsDownloader:
             self._close_database_connection(conn)
         print(f"Finished: {count} unique {data_type} collected", flush=True)
 
-    def gather_details(self, data_type, ids, db_filename=None, csv_filename=None, insert_every_n_rows=500, skip_duplicates=True):
-        """This function is meant to get the Details data for each item in ids, one at a time. The data
-        for each item is output either to a database (specified by db_filename) or a CSV (specified by csv_filename).
+    def gather_details(self, data_type, ids, db_filename=None, csv_filename=None,
+                       insert_every_n_rows=500, skip_duplicates=True, skip_missing=False):
+        """Export detail records and return a summary of collected and skipped IDs.
 
-        An example call is:
-            gather_details(data_type='documents', cols=documents_cols, id_col='documentId', ids=document_ids, csv_filename="documents_2020.csv")
-
-        Args:
-            data_type (str): One of "dockets", "documents", or "comments".
-            ids (list of str): List of IDs for items for which you are querying details. These IDs are
-                appended to the URL directly, e.g., https://api.regulations.gov/v4/comments/FWS-R8-ES-2008-0006-0003
-            db_filename (str): Name (optionally with path) of the sqlite database to write to. If it doesn't yet exist,
-                it will be created automatically. If it does exist, we will add to it. Can be None, in which
-                case a CSV should be specified.
-            csv_filename (str): Name (optionally with path) of the CSV file to write to. Can be None, in which
-                case a database file should be specified.
-            insert_every_n_rows (int): How often to write to the database or CSV. Defaults to every 500 rows.
-            skip_duplicates (bool, optional): If a request returns multiple items when only 1 was expected,
-                should we skip that request? Defaults to True.
-
+        Bulk callers can opt to skip missing IDs. Other HTTP errors are raised.
         """
         if db_filename is None and csv_filename is None:
             raise ValueError("Must specify either a database file name or CSV filename")
+        if insert_every_n_rows < 1:
+            raise ValueError("insert_every_n_rows must be positive")
 
-        # make sure the data_type is plural
-        data_type = data_type if data_type[-1:] == "s" else data_type + "s"
+        data_type = data_type if data_type.endswith("s") else data_type + "s"
+        id_col = data_type[:-1] + "Id"
+        conn = self._get_database_connection(db_filename) if db_filename is not None else None
+        data, attachments = [], []
+        collected, missing, duplicates = [], [], []
 
-        n_retrieved = 0
-        data = []
-        attachments = []
+        def write_batch():
+            processed = self._get_processed_data(data, id_col, attachments if data_type == "comments" else None)
+            self._output_data(processed, data_type + "_detail", conn=conn, csv_filename=csv_filename)
+            data.clear()
+            attachments.clear()
 
-        # remove the trailing s before adding "Id"; e.g., "dockets" --> "docketId"
-        id_col = data_type[:len(data_type)-1] + "Id"
-
-        if db_filename is not None:
-            conn = self._get_database_connection(db_filename)
-            cur = conn.cursor()
-        else:
-            conn = cur = None
-
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f'{the_time}: Gathering details for {len(ids)} {data_type}...', flush=True)
-
-        for item_id in ids:
-            retries = 5
-            while retries > 0:
+        try:
+            for item_id in dict.fromkeys(ids):
                 try:
-                    r_item = self.get_request_json(f'https://api.regulations.gov/v4/{data_type}/{item_id}',
-                                                   params={"include":"attachments"} if data_type == "comments" else None,
-                                                   wait_for_rate_limits=True,
-                                                   skip_duplicates=skip_duplicates)
-                    break
-                except Exception as e:
-                    retries -= 1
-                    if retries <= 0:
-                        print(f"Error encountered for {item_id}")
-                        raise e
+                    result = self.get_request_json(
+                        f"https://api.regulations.gov/v4/{data_type}/{item_id}",
+                        params={"include": "attachments"} if data_type == "comments" else None,
+                        wait_for_rate_limits=True, skip_duplicates=skip_duplicates,
+                    )
+                except requests.HTTPError as error:
+                    if skip_missing and error.response is not None and error.response.status_code == 404:
+                        missing.append(item_id)
+                        continue
+                    raise
+                if skip_duplicates and self._is_duplicated_on_server(result):
+                    duplicates.append(item_id)
+                    continue
+                data.append(result["data"])
+                included = result.get("included")
+                attachments.append(included[0]["attributes"]["fileFormats"] if included else None)
+                collected.append(item_id)
+                if len(data) == insert_every_n_rows:
+                    write_batch()
+            if data:
+                write_batch()
+        finally:
+            self._close_database_connection(conn)
 
-            if(skip_duplicates and self._is_duplicated_on_server(r_item)):
-                print(f"Skipping for {item_id}\n")
-                continue
-
-            n_retrieved += 1
-            data.append(r_item['data'])  # only one item from the Details endpoint, not a list, so use append (not extend)
-            
-            if 'included' in r_item.keys():
-                attachments.append(r_item['included'][0]['attributes']['fileFormats'])
-            else:
-                attachments.append(None)
-
-            if n_retrieved > 0 and n_retrieved % insert_every_n_rows == 0:
-                if data_type != "comments":
-                    attachments = None
-
-                data = self._get_processed_data(data, id_col, attachments)
-                self._output_data(data,
-                                  table_name=(data_type + "_detail"),
-                                  conn=conn,
-                                  cur=cur,
-                                  csv_filename=csv_filename)
-                data = []  # reset for next batch
-                attachments = []
-
-        if len(data) > 0:  # insert any remaining in final batch
-            if data_type != "comments":
-                attachments = None
-
-            data = self._get_processed_data(data, id_col, attachments)
-            self._output_data(data,
-                              table_name=(data_type + "_detail"),
-                              conn=conn,
-                              cur=cur,
-                              csv_filename=csv_filename)
-
-        self._close_database_connection(conn)
-        the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        print(f'{the_time}: Finished: {n_retrieved} {data_type} collected', flush=True)
+        print(f"Finished: {len(collected)} unique {data_type} collected", flush=True)
+        if missing:
+            print(f"Incomplete download. Missing detail IDs: {', '.join(missing)}", flush=True)
+        if duplicates:
+            print(f"Incomplete download. Duplicate IDs on server: {', '.join(duplicates)}", flush=True)
+        return DownloadSummary(tuple(collected), tuple(missing), tuple(duplicates))
 
 
     def gather_comments_by_document(self, document_id, db_filename=None, csv_filename=None):
@@ -772,21 +728,18 @@ class CommentsDownloader:
             pass
 
 
-    def _is_duplicated_on_server(self, response_json):
-        """Used to determine whether a given response indicates a duplicate on the server. This is
-        because there is a bug in the server: there are some commentIds, like NRCS-2009-0004-0003,
-        which correspond to multiple actual comments! This function determines whether the
-        returned JSON has an error indicating this issue
-
-        Args:
-            response_json (dict): JSON from request to API (usually, from get_request_json)
-
-        Returns:
-            bool: whether the response indicates a duplicate issue or not
-        """
-        return ('errors' in response_json.keys()) \
-                and (response_json['errors'][0]['status'] == "500") \
-                and (response_json['errors'][0]['detail'][:21] == "Incorrect result size")
+    @staticmethod
+    def _is_duplicated_on_server(response_json):
+        """Recognize the historical duplicate-resource 500 seen in Tests.ipynb."""
+        if not isinstance(response_json, dict):
+            return False
+        errors = response_json.get("errors")
+        return isinstance(errors, list) and any(
+            isinstance(error, dict)
+            and str(error.get("status")) == "500"
+            and str(error.get("detail")).startswith("Incorrect result size")
+            for error in errors
+        )
 
 
     def _get_item_count(self, data_type, csv_filename=None, db_filename=None, filter_column=None, filter_value=None):

@@ -1,0 +1,96 @@
+import json
+import unittest
+from datetime import datetime, timezone
+from email.utils import format_datetime
+from unittest.mock import Mock, patch
+
+import requests
+
+from comments_downloader import CommentsDownloader
+
+
+URL = "https://api.regulations.gov/v4/comments"
+DUPLICATE = {"errors": [{"status": "500", "detail": "Incorrect result size: expected 1, actual 2"}]}
+
+
+def response(status, payload, headers=None):
+    result = requests.Response()
+    result.status_code = status
+    result.url = URL
+    result._content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    result.headers.update(headers or {})
+    return result
+
+
+class HTTPTests(unittest.TestCase):
+    def setUp(self):
+        no_network = patch("requests.adapters.HTTPAdapter.send", side_effect=AssertionError("unexpected network request"))
+        no_network.start()
+        self.addCleanup(no_network.stop)
+        with patch("comments_downloader.requests.Session") as session:
+            self.client = CommentsDownloader("secret")
+            self.get = session.return_value.get
+
+    def test_status_and_optional_headers_are_preserved(self):
+        self.get.side_effect = [response(200, {"data": []}), response(403, b"<html>denied</html>")]
+        self.assertEqual(self.client.get_request_json(URL, params={"page[size]": 5}), {"data": []})
+        kwargs = self.get.call_args.kwargs
+        self.assertTrue(kwargs.get("verify", True))
+        self.assertIn("timeout", kwargs)
+        self.assertEqual(kwargs["params"]["page[size]"], 5)
+        self.assertEqual(kwargs["headers"]["X-Api-Key"], "secret")
+        with self.assertRaises(requests.HTTPError) as error:
+            self.client.get_request_json(URL)
+        self.assertEqual(error.exception.response.status_code, 403)
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_rate_wait_honors_seconds_and_http_date(self):
+        for retry_after in ("10", format_datetime(datetime.fromtimestamp(110, timezone.utc), usegmt=True)):
+            with self.subTest(retry_after=retry_after):
+                self.get.side_effect = [response(429, {"error": {}}, {"Retry-After": retry_after}), response(200, {})]
+                with patch("comments_downloader.time.time", return_value=100), patch("comments_downloader.time.sleep") as delay:
+                    self.client.get_request_json(URL, wait_for_rate_limits=True)
+                delay.assert_called_once_with(10)
+
+    def test_rate_limit_over_budget_raises_without_early_retry(self):
+        self.get.return_value = response(429, {"error": {"code": "OVER_RATE_LIMIT"}}, {"Retry-After": "77401"})
+        with patch("comments_downloader.time.sleep") as delay, self.assertRaises(requests.HTTPError) as error:
+            self.client.get_request_json(URL, wait_for_rate_limits=True)
+        self.assertEqual(error.exception.response.status_code, 429)
+        self.assertEqual(self.get.call_count, 1)
+        delay.assert_not_called()
+
+    def test_transient_gateway_failure_retries(self):
+        self.get.side_effect = [requests.Timeout(), response(503, b"upstream"), response(200, {})]
+        with patch("comments_downloader.time.sleep"):
+            self.assertEqual(self.client.get_request_json(URL), {})
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_historical_duplicate_uses_opt_in_and_never_retries(self):
+        self.get.return_value = response(500, DUPLICATE)
+        self.assertEqual(self.client.get_request_json(URL + "/id", skip_duplicates=True), DUPLICATE)
+        with self.assertRaises(requests.HTTPError):
+            self.client.get_request_json(URL + "/id", skip_duplicates=False)
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_details_account_for_duplicate_and_missing_ids(self):
+        self.get.side_effect = [
+            response(500, DUPLICATE),
+            response(404, {"errors": [{"status": "404", "title": "Missing"}]}),
+            response(200, {"data": {"id": "valid", "attributes": {}}}),
+        ]
+        self.client._output_data = Mock()
+        summary = self.client.gather_details(
+            "comments", ["duplicate", "missing", "valid", "valid"], csv_filename="unused", skip_missing=True
+        )
+        self.assertEqual(summary.collected_ids, ("valid",))
+        self.assertEqual(summary.duplicate_ids, ("duplicate",))
+        self.assertEqual(summary.missing_ids, ("missing",))
+        self.assertFalse(summary.complete)
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_details_fail_immediately_on_permanent_error(self):
+        self.get.return_value = response(404, {})
+        with self.assertRaises(requests.HTTPError):
+            self.client.gather_details("comments", ["missing"], csv_filename="unused")
+        self.get.assert_called_once()
