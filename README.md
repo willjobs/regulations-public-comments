@@ -3,7 +3,7 @@
 ## **Preface**
 
 About this code:
-* [📚 Documentation](https://htmlpreview.github.io/?https://github.com/willjobs/regulations-public-comments/blob/master/documentation.html) of the source code.
+* [Historical source documentation](documentation.html) from the original implementation. For current usage, see this README and the [source docstrings](comments_downloader.py).
 * [🏃 Quick-start guide](#quick-start-guide)
 * [✍️ Blog post](https://medium.com/@wjobs/downloading-public-comments-with-a-simple-to-use-python-wrapper-for-the-regulations-gov-api-7affe8a4dadc) about this code
 
@@ -15,7 +15,9 @@ About the official Regulations.gov API:
 ---
 ## **Quick Start Guide**
 
-If you just need to download comments for one docket or document, you can use the command-line:
+Install `requests` and `python-dateutil` to run the downloader. The notebooks also use `pandas`.
+
+Use the command line to download publicly retrievable comments for a docket or document.
 
         # download all comments for docket FDA-2021-N-0270 (across all its documents)
         python comments_downloader.py --key DEMO_KEY --docket FDA-2021-N-0270
@@ -39,13 +41,19 @@ This code came about as the result of a final project for a course I took at UMa
 
 The goal of this code is to provide an easier mechanism to query for and download data from Regulations.gov using their public API. This code submits requests to the API and parses the responses, downloading the data into either a sqlite database or a CSV.
 
-The biggest contributions of this code are (1) a simple way to download all comments for a given docket or document, and (2) its automated handling of the API's pagination mechanism. By default, the Regulations.gov API returns 25 records per request, which can be bumped up to 250 records. A given query returns up to 20 "pages", so with 250 records per page, that is 5,000 records per query. If your query would return more than 5,000 records (e.g., if you're querying for all comments in 2020), you need to use multiple queries, paginating over all 20 pages in each, and making sure subsequent queries filter out the earlier queries' results (typically by using `lastModifiedDate`). I explain this in detail in [blog post 2](https://github.com/willjobs/public-comments-project/blob/main/blogposts/post2/README.md).
+A docket export lists its documents with `filter[docketId]`, then queries comments with each document's internal `objectId` in `filter[commentOnId]`. The export covers the public comment resources the API makes available through those documents. Agencies can limit publication or group submissions, so the resource count can differ from the number of submissions. [GSA data limitations](https://open.gsa.gov/api/regulationsgov/#data-limitations)
 
-The code here also automatically handles request limits. An API key gives you up to 1,000 requests per hour. After that, the API returns a status code 429 indicating you're out of requests. The code here knows how to wait and retry.
+The downloader follows returned pagination metadata and requests up to 250 rows per page by default. GSA's guide describes 20 pages per query, and a December 2026 live test of the comments endpoint allowed 40. The downloader treats either as a query window and resumes from the last modification timestamp with inclusive overlap, a stable secondary sort, and ID deduplication. `max_items` limits unique results. When a window is saturated and a continuation cannot advance safely, retrieval raises an incomplete-download error and keeps the pages already written.
+
+Response timestamps are ISO 8601 and include an offset. Send `lastModifiedDate` filters in Eastern time as `YYYY-MM-DD HH:MM:SS`. The downloader converts response instants using `America/New_York` before resuming. If a continuation would fall in the repeated hour when daylight saving ends, it reports an incomplete download. A narrower query can sometimes avoid a saturated or ambiguous boundary. Use `YYYY-MM-DD` for `postedDate` filters. [GSA bulk example](https://open.gsa.gov/api/regulationsgov/#searching-for-comments-1)
+
+API limits vary. The [gateway manual](https://api.data.gov/docs/developer-manual/) lists general defaults, and the live response headers report the current quota. The downloader retries transient errors and honors `Retry-After` when rate-limit waiting is enabled and the delay fits the per-request budget. It defaults to one hour. Set `CommentsDownloader(api_key, rate_limit_wait_seconds=...)` to adjust this or use zero to disable rate-limit waits. Without a valid header the retry interval is 20 minutes. A longer wait produces an HTTP error with its original response, and detail records collected so far are written before it is raised. Use your own key for bulk downloads.
 
 Note that there are essentially two high-level APIs, what I call the "header" and "details" APIs. The "header" API is https://api.regulations.gov/v4/{data_type} (with {data_type} replaced by either "comments", "documents", or "dockets"). This API returns some general information about items (comments, etc.) matching search criteria specified using parameters. The "details" API is https://api.regulations.gov/v4/{data_type}/{itemId}, which returns detailed information about one *specific item*. For example, to see the plain-text of a comment, this details API needs to be used.
 
-For one-off queries and to gain a better understanding of the API, I recommend using `get_request_json`, which returns the raw JSON associated with a request.
+Use `get_request_json` for the raw JSON from individual requests. Detail downloads return a `DownloadSummary` with collected, missing, and duplicate-resource IDs. The docket and document workflows retain available details and report skipped IDs. The CLI exits with status 1 after an incomplete download.
+
+Comment and document detail exports include `attachmentLinks` for pipe-separated URLs and `attachments` for JSON attachment IDs and format metadata. Files are represented by links. Every table and CSV also includes `rawAttributes` as JSON, which preserves additional API fields, absent-versus-null distinctions, and parent relationships inferred during traversal. CSV exports preserve quoted line breaks. Existing CSV headers gain any missing columns while keeping their original order. Detail CSVs append. Header CSVs keep the latest fetched row per ID. SQLite tables gain missing columns and refresh rows by public ID while keeping `sqltime` as the original insertion time.
 
 Note that there are some idiosyncracies in the data itself. For example, there are comments not associated with any documents, documents not associated with a docket, many documents without comments, etc. By far, the document types with the most comments are "Proposed Rule" and "Rule" types. To query for these, one could use this filter: `filter[documentType]: 'Proposed Rule,Rule'`. 
 
@@ -56,7 +64,7 @@ Note that there are some idiosyncracies in the data itself. For example, there a
 
 There are six tables, two each for dockets, documents, and comments. One of each pair is the "header" table and the the other is the "detail" table. The "header" table is what is returned by the Regulations.gov [dockets/documents/comments] endpoint, and is a query for possibly multiple of these items. It contains a small number of metadata fields. The "detail" table is what is returned by the Regulations.gov endpoint for a specific item (e.g., `dockets/EXAMPLE-DOCKET-ID`). It contains more fields with data like the plain-text of a comment.
 
-The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `documents_detail`, `comments_header`, and `comments_detail`. The schema is shown below. For definitions of these fields, see the [Regulations.gov API documentation](https://open.gsa.gov/api/regulationsgov/#api-calls). `sqltime` is a field I added indicating when a given row was inserted into the table.
+The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `documents_detail`, `comments_header`, and `comments_detail`. For definitions of these fields, see the [Regulations.gov API documentation](https://open.gsa.gov/api/regulationsgov/#api-calls). `sqltime` is a field I added indicating when a given row was inserted into the table.
 
 ### **dockets_header**
 
@@ -64,8 +72,9 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         agencyId            TEXT,
         docketType          TEXT,
         title               TEXT,
-        lastModifiedDate    TEXT NOT NULL,
+        lastModifiedDate    TEXT,
         objectId            TEXT,
+        rawAttributes       TEXT,
         sqltime             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
 ### **dockets_detail**
@@ -81,7 +90,7 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         generic         TEXT,
         keywords        TEXT,
         legacyId        TEXT,
-        modifyDate      TEXT NOT NULL,
+        modifyDate      TEXT,
         objectId        TEXT,
         organization    TEXT,
         petitionNbr     TEXT,
@@ -91,22 +100,28 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         subType         TEXT,
         subType2        TEXT,
         title           TEXT,
+        rawAttributes       TEXT,
         sqltime         TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
 ### **documents_header**
 
         documentId          TEXT    NOT NULL UNIQUE,
+        agencyId            TEXT,
+        allowLateComments   INTEGER,
+        openForComment      INTEGER,
+        withinCommentPeriod INTEGER,
         commentEndDate      TEXT,
         commentStartDate    TEXT,
         docketId            TEXT,
         documentType        TEXT,
         frDocNum            TEXT,
-        lastModifiedDate    TEXT NOT NULL,
+        lastModifiedDate    TEXT,
         objectId            TEXT,
         postedDate          TEXT,
         subtype             TEXT,
         title               TEXT,
         withdrawn           INTEGER,
+        rawAttributes       TEXT,
         sqltime             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
 ### **documents_detail**
@@ -141,7 +156,7 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         lastName                TEXT,
         legacyId                TEXT,
         media                   TEXT,
-        modifyDate              TEXT NOT NULL,
+        modifyDate              TEXT,
         objectId                TEXT,
         ombApproval             TEXT,
         openForComment          INTEGER,
@@ -169,20 +184,26 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         trackingNbr             TEXT,
         withdrawn               INTEGER,
         zip                     TEXT,
+        attachmentLinks         TEXT,
+        attachments             TEXT,
+        rawAttributes       TEXT,
         sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
 ### **comments_header**
 
         commentId               TEXT    NOT NULL UNIQUE,
         agencyId                TEXT,
+        docketId                TEXT,
+        commentOn               TEXT,
+        commentOnDocumentId     TEXT,
         documentType            TEXT,
-        lastModifiedDate        TEXT NOT NULL,
+        lastModifiedDate        TEXT,
         objectId                TEXT,
         postedDate              TEXT,
         title                   TEXT,
         withdrawn               INTEGER,
+        rawAttributes       TEXT,
         sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
-
 
 ### **comments_detail**
 
@@ -205,7 +226,7 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         govAgencyType           TEXT,
         lastName                TEXT,
         legacyId                TEXT,
-        modifyDate              TEXT NOT NULL,
+        modifyDate              TEXT,
         objectId                TEXT,
         openForComment          INTEGER,
         organization            TEXT,
@@ -225,4 +246,15 @@ The six tables are: `dockets_header`, `dockets_detail`, `documents_header`, `doc
         trackingNbr             TEXT,
         withdrawn               INTEGER,
         zip                     TEXT,
+        attachmentLinks         TEXT,
+        attachments             TEXT,
+        rawAttributes       TEXT,
         sqltime                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+## Tests
+
+Run the recorded-response tests without an API key.
+
+```sh
+python -m unittest discover -s tests
+```
