@@ -37,13 +37,13 @@ python -m pip install git+https://github.com/willjobs/regulations-public-comment
 
 ### Install with uv
 
-Install uv, then clone the repo and install the package and its runtime dependencies into the project's virtual environment. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+Install uv, then clone the repo and set up the project's virtual environment. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 git clone https://github.com/willjobs/regulations-public-comments.git
 cd regulations-public-comments
-uv sync --locked --no-dev
-uv run --locked --no-dev regulations-public-comments --help
+uv sync
+uv run regulations-public-comments --help
 ```
 
 To install the CLI directly from GitHub so you can run it outside the checkout, use:
