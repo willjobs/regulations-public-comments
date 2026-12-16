@@ -1,0 +1,76 @@
+{
+  "expected": {
+    "details": [
+      {
+        "attachment_links": "",
+        "attachments": 0,
+        "comment": "Synthetic 1: bridge glade glade",
+        "optional": {
+          "firstName": "Synthetic 1: bridge glade glade",
+          "lastName": "Synthetic 1: bridge glade glade",
+          "organization": null
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-3",
+        "attachments": 1,
+        "comment": "Synthetic 2: harbor harbor amber",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 1: bridge glade glade"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-4",
+        "attachments": 1,
+        "comment": "Synthetic 3: bridge elm cedar",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 2: harbor harbor amber"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-5",
+        "attachments": 1,
+        "comment": "Synthetic 4: bridge amber delta",
+        "optional": {
+          "firstName": "Synthetic 2: harbor harbor amber",
+          "lastName": "Synthetic 2: harbor harbor amber",
+          "organization": null
+        }
+      }
+    ],
+    "documents": [],
+    "headers": [
+      [
+        "fixture-comments-1",
+        "fixture-dockets-1",
+        "fixture-documents-1",
+        "fixture-objects-1"
+      ],
+      [
+        "fixture-comments-2",
+        "fixture-dockets-1",
+        "fixture-documents-1",
+        "fixture-objects-1"
+      ],
+      [
+        "fixture-comments-4",
+        "fixture-dockets-1",
+        "fixture-documents-1",
+        "fixture-objects-1"
+      ],
+      [
+        "fixture-comments-3",
+        "fixture-dockets-1",
+        "fixture-documents-1",
+        "fixture-objects-1"
+      ]
+    ]
+  },
+  "input_id": "fixture-documents-1",
+  "item_budget": 8,
+  "request_count": 8
+}

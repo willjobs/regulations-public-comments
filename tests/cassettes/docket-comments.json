@@ -1,0 +1,181 @@
+{
+  "expected": {
+    "details": [
+      {
+        "attachment_links": "https://example.com/fixture-files-1",
+        "attachments": 1,
+        "comment": "Synthetic 1: bridge glade glade",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 1: bridge glade glade"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-2",
+        "attachments": 1,
+        "comment": "Synthetic 2: harbor harbor amber",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 2: harbor harbor amber"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-3",
+        "attachments": 1,
+        "comment": "Synthetic 3: bridge elm cedar",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 3: bridge elm cedar"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-4|https://example.com/fixture-files-5|https://example.com/fixture-files-6",
+        "attachments": 3,
+        "comment": "Synthetic 4: bridge amber delta",
+        "optional": {
+          "firstName": "Synthetic 1: bridge glade glade",
+          "lastName": "Synthetic 1: bridge glade glade",
+          "organization": null
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-7",
+        "attachments": 1,
+        "comment": "Synthetic 2: harbor harbor amber",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 4: bridge amber delta"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-8",
+        "attachments": 1,
+        "comment": "Synthetic 2: harbor harbor amber",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 4: bridge amber delta"
+        }
+      },
+      {
+        "attachment_links": "https://example.com/fixture-files-9",
+        "attachments": 1,
+        "comment": "Synthetic 5: elm fountain glade",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 5: elm fountain glade"
+        }
+      },
+      {
+        "attachment_links": "",
+        "attachments": 0,
+        "comment": "Synthetic 6: glade glade delta",
+        "optional": {
+          "firstName": null,
+          "lastName": null,
+          "organization": "Synthetic 6: glade glade delta"
+        }
+      }
+    ],
+    "documents": [
+      [
+        "fixture-documents-6",
+        "fixture-dockets-1",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-documents-7",
+        "fixture-dockets-1",
+        "fixture-objects-12"
+      ],
+      [
+        "fixture-documents-4",
+        "fixture-dockets-1",
+        "fixture-objects-4"
+      ],
+      [
+        "fixture-documents-5",
+        "fixture-dockets-1",
+        "fixture-objects-5"
+      ],
+      [
+        "fixture-documents-1",
+        "fixture-dockets-1",
+        "fixture-objects-1"
+      ],
+      [
+        "fixture-documents-2",
+        "fixture-dockets-1",
+        "fixture-objects-2"
+      ],
+      [
+        "fixture-documents-3",
+        "fixture-dockets-1",
+        "fixture-objects-3"
+      ],
+      [
+        "fixture-documents-8",
+        "fixture-dockets-1",
+        "fixture-objects-13"
+      ]
+    ],
+    "headers": [
+      [
+        "fixture-comments-2",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-6",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-7",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-1",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-5",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-4",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-8",
+        "fixture-dockets-1",
+        "fixture-documents-6",
+        "fixture-objects-11"
+      ],
+      [
+        "fixture-comments-3",
+        "fixture-dockets-1",
+        "fixture-documents-4",
+        "fixture-objects-4"
+      ]
+    ]
+  },
+  "input_id": "fixture-dockets-1",
+  "item_budget": 8,
+  "request_count": 19
+}

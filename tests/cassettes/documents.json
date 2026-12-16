@@ -1,0 +1,15 @@
+{
+  "expected": {
+    "docket_id": "fixture-dockets-1",
+    "ids": [
+      "fixture-documents-1",
+      "fixture-documents-2",
+      "fixture-documents-3"
+    ],
+    "object_id": "fixture-objects-1",
+    "title": "Synthetic 1: bridge glade glade"
+  },
+  "input_id": "fixture-dockets-1",
+  "item_budget": 8,
+  "request_count": 2
+}

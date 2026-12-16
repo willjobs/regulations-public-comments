@@ -1,0 +1,19 @@
+{
+  "expected": {
+    "detail": {
+      "id": "fixture-dockets-1",
+      "type": "dockets"
+    },
+    "results": [
+      {
+        "id": "fixture-dockets-1",
+        "type": "dockets"
+      }
+    ],
+    "title": "Synthetic 1: bridge glade glade",
+    "total": 1
+  },
+  "input_id": "fixture-dockets-1",
+  "item_budget": 8,
+  "request_count": 2
+}

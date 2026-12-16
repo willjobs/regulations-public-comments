@@ -37,7 +37,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run --locked pytest --cov=regulations_public_comments
+      - run: uv run --offline --no-sync pytest --cov=regulations_public_comments
 
   build:
     runs-on: ubuntu-latest
