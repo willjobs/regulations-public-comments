@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from dateutil import tz
 import time
 import csv
+import json
 from argparse import ArgumentParser
 
 @dataclass(frozen=True)
@@ -257,8 +258,14 @@ class CommentsDownloader:
 
         Bulk callers can opt to skip missing IDs. Other HTTP errors are raised.
         """
-        if db_filename is None and csv_filename is None:
-            raise ValueError("Must specify either a database file name or CSV filename")
+        return self._gather_details(
+            data_type, ids, db_filename, csv_filename, insert_every_n_rows, skip_duplicates, skip_missing
+        )
+
+    def _gather_details(self, data_type, ids, db_filename, csv_filename,
+                        insert_every_n_rows=500, skip_duplicates=True, skip_missing=False,
+                        relationships=None):
+        self._require_output(db_filename, csv_filename)
         if insert_every_n_rows < 1:
             raise ValueError("insert_every_n_rows must be positive")
 
@@ -266,10 +273,11 @@ class CommentsDownloader:
         id_col = data_type[:-1] + "Id"
         conn = self._get_database_connection(db_filename) if db_filename is not None else None
         data, attachments = [], []
+        includes_attachments = data_type in ("comments", "documents")
         collected, missing, duplicates = [], [], []
 
         def write_batch():
-            processed = self._get_processed_data(data, id_col, attachments if data_type == "comments" else None)
+            processed = self._get_processed_data(data, id_col, attachments if includes_attachments else None)
             self._output_data(processed, data_type + "_detail", conn=conn, csv_filename=csv_filename)
             data.clear()
             attachments.clear()
@@ -279,7 +287,7 @@ class CommentsDownloader:
                 try:
                     result = self.get_request_json(
                         f"https://api.regulations.gov/v4/{data_type}/{item_id}",
-                        params={"include": "attachments"} if data_type == "comments" else None,
+                        params={"include": "attachments"} if includes_attachments else None,
                         wait_for_rate_limits=True, skip_duplicates=skip_duplicates,
                     )
                 except requests.HTTPError as error:
@@ -290,9 +298,15 @@ class CommentsDownloader:
                 if skip_duplicates and self._is_duplicated_on_server(result):
                     duplicates.append(item_id)
                     continue
-                data.append(result["data"])
-                included = result.get("included")
-                attachments.append(included[0]["attributes"]["fileFormats"] if included else None)
+                resource = result["data"]
+                if resource["id"] != item_id:
+                    raise RuntimeError(f"Incomplete download: API returned ID {resource['id']} for {item_id}")
+                data.append(self._with_relationships(resource, relationships))
+                if includes_attachments:
+                    attachments.append([
+                        attachment for attachment in (result.get("included") or [])
+                        if attachment.get("type") == "attachments"
+                    ])
                 collected.append(item_id)
                 if len(data) == insert_every_n_rows:
                     write_batch()
@@ -309,146 +323,93 @@ class CommentsDownloader:
         return DownloadSummary(tuple(collected), tuple(missing), tuple(duplicates))
 
 
-    def gather_comments_by_document(self, document_id, db_filename=None, csv_filename=None):
-        """User-friendly function for downloading all of the comments on a single document, using
-        the documentId visible on the Regulations.gov website. This abstracts away all the details around
-        filtering and paginating through the API and downloads the data into either a CSV or sqlite database
-        or both.
-
-        Note that if a database is used (i.e., db_filename is not None), the "header" information for comments 
-        will be saved, in addition to the "details" of each comment. In other words, the table comments_header 
-        will be populated in addition to comments_detail.
-
-        Args:
-            document_id (str): document ID, as visible in either the URL or on the website. Note, this is
-                distinct from the docket ID and from the API's internal objectId.
-            db_filename (str): Name (optionally with path) of the sqlite database to write to. If it doesn't yet exist,
-                it will be created automatically. If it does exist, we will add to it. Can be None, in which
-                case a CSV should be specified.
-            csv_filename (str): Name (optionally with path) of the CSV file to write to. Can be None, in which
-                case a database file should be specified.
-        """
+    @staticmethod
+    def _require_output(db_filename, csv_filename):
         if db_filename is None and csv_filename is None:
-            raise ValueError("Need to specify either a database filename or CSV filename or both")
+            raise ValueError("Must specify either a database file name or CSV filename")
 
-        def get_object_id(document_id):
-            # first, get the objectId for the document, which we use to filter to its comments
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f"{the_time}: Getting objectId for document {document_id}...", end="", flush=True)
+    @staticmethod
+    def _with_relationships(resource, relationships):
+        if not relationships:
+            return resource
+        attributes = dict(resource["attributes"])
+        for key, value in relationships.items():
+            if attributes.get(key) in (None, ""):
+                attributes[key] = value
+        return {**resource, "attributes": attributes}
 
-            r_json = self.get_request_json(f'https://api.regulations.gov/v4/documents/{document_id}')
-            object_id = r_json['data']['attributes']['objectId']
+    def _get_document(self, document_id):
+        return self.get_request_json(
+            f"https://api.regulations.gov/v4/documents/{document_id}", wait_for_rate_limits=True
+        )["data"]
 
-            print(f"Got it ({object_id})", flush=True)
-            return object_id
-        
-        def get_comment_ids(object_id):
-            # We need to create a temporary CSV so we can read back in the commentIds. This is because the
-            # comment headers do not include the associated documentId or objectId, so if we append the 
-            # comment headers to an existing file or database, we won't be able to tell which comments
-            # correspond to this document.
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f"{the_time}: Getting comment headers associated with document {document_id}...\n", flush=True)
+    def _gather_document_comments(self, document, db_filename, csv_filename, seen_ids):
+        document_id = document["id"]
+        attributes = document["attributes"]
+        object_id = attributes.get("objectId")
+        if not object_id:
+            raise RuntimeError(f"Incomplete download: document {document_id} lacks an internal objectId")
+        relationships = {"commentOnDocumentId": document_id, "commentOn": object_id}
+        if attributes.get("docketId"):
+            relationships["docketId"] = attributes["docketId"]
 
-            temp_filename = f"comment_headers_{datetime.now().strftime('%H%M%S')}.csv"
-            self.gather_headers(data_type="comments", 
-                                params={'filter[commentOnId]': object_id}, 
-                                db_filename=db_filename,
-                                csv_filename=temp_filename,
-                                verbose=False)
-            
-            # if file didn't get created, we found 0 comments
-            if os.path.isfile(temp_filename):
-                comment_ids = self.get_ids_from_csv(temp_filename, "comments", unique=True)
+        ids = []
+        conn = self._get_database_connection(db_filename) if db_filename is not None else None
+        try:
+            for page in self._iter_header_pages("comments", {"filter[commentOnId]": object_id}):
+                unique = []
+                for resource in page:
+                    if resource["id"] not in seen_ids:
+                        seen_ids.add(resource["id"])
+                        ids.append(resource["id"])
+                        unique.append(self._with_relationships(resource, relationships))
+                if conn is not None and unique:
+                    data = self._get_processed_data(unique, "commentId")
+                    self._output_data(data, "comments_header", conn=conn)
+        finally:
+            self._close_database_connection(conn)
 
-                try:
-                    os.remove(temp_filename)
-                except:
-                    pass
-            else:
-                return []
+        return self._gather_details(
+            "comments", ids, db_filename, csv_filename, skip_missing=True, relationships=relationships
+        )
 
-            print("\nDone getting comment IDs----------------\n", flush=True)
-            return comment_ids
-
-        object_id = get_object_id(document_id)
-        comment_ids = get_comment_ids(object_id)
-
-        if len(comment_ids) > 0:
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f"{the_time}: Getting comments associated with document {document_id}...\n", flush=True)
-
-            self.gather_details("comments", comment_ids, db_filename=db_filename, csv_filename=csv_filename)
-
-            # Get the total number of comments retrieved. This may differ from what we expect if there 
-            # are issues during the download process or the database prevents importing duplicates from pagination.
-            n_comments = self._get_item_count(data_type="comments", csv_filename=csv_filename, db_filename=db_filename, 
-                                              filter_column="commentOnDocumentId", filter_value=document_id)
-        else:
-            n_comments = 0
-
-        print(f"\nDone getting all {n_comments} comments for document {document_id}----------------\n", flush=True)
-
+    def gather_comments_by_document(self, document_id, db_filename=None, csv_filename=None):
+        """Export publicly retrievable comments for a public document ID."""
+        self._require_output(db_filename, csv_filename)
+        document = self._get_document(document_id)
+        return self._gather_document_comments(document, db_filename, csv_filename, set())
 
     def gather_comments_by_docket(self, docket_id, db_filename=None, csv_filename=None):
-        """User-friendly function for downloading all of the comments in a docket, using the docketId visible 
-        on the Regulations.gov website. This abstracts away all the details around finding all the documents
-        in a given docket and getting their individual comments, including filtering and paginating through 
-        the API. It downloads the comments into either a CSV or sqlite database or both.
+        """Export publicly retrievable comments for the documents in a docket."""
+        self._require_output(db_filename, csv_filename)
+        seen_ids = set()
+        collected, missing, duplicates = [], [], []
+        conn = self._get_database_connection(db_filename) if db_filename is not None else None
+        num_documents = 0
+        try:
+            for page in self._iter_header_pages("documents", {"filter[docketId]": docket_id}):
+                documents = []
+                for document in page:
+                    if not document["attributes"].get("objectId"):
+                        detail = self._get_document(document["id"])
+                        document = self._with_relationships(document, {"objectId": detail["attributes"].get("objectId")})
+                    documents.append(self._with_relationships(document, {"docketId": docket_id}))
+                if conn is not None:
+                    data = self._get_processed_data(documents, "documentId")
+                    self._output_data(data, "documents_header", conn=conn)
+                for document in documents:
+                    summary = self._gather_document_comments(document, db_filename, csv_filename, seen_ids)
+                    collected.extend(summary.collected_ids)
+                    missing.extend(summary.missing_ids)
+                    duplicates.extend(summary.duplicate_ids)
+                    num_documents += 1
+        finally:
+            self._close_database_connection(conn)
 
-        Note that if a database is used (i.e., db_filename is not None), the "header" information for documents
-        and comments will be saved, in addition to the "details" of each comment. In other words, the table 
-        comments_header will be populated in addition to comments_detail, and the table documents_header will
-        be populated as well.
-
-        Args:
-            document_id (str): document ID, as visible in either the URL or on the website. Note, this is
-                distinct from the docket ID and from the API's internal objectId.
-            db_filename (str): Name (optionally with path) of the sqlite database to write to. If it doesn't yet exist,
-                it will be created automatically. If it does exist, we will add to it. Can be None, in which
-                case a CSV should be specified.
-            csv_filename (str): Name (optionally with path) of the CSV file to write to. Can be None, in which
-                case a database file should be specified.
-        """
-        if db_filename is None and csv_filename is None:
-            raise ValueError("Need to specify either a database filename or CSV filename or both")
-
-        def get_document_ids(docket_id): 
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f"{the_time}: Getting documents associated with docket {docket_id}...\n", flush=True)
-       
-            temp_filename = f"document_headers_{datetime.now().strftime('%H%M%S')}.csv"
-            self.gather_headers(data_type="documents", 
-                                params={'filter[docketId]': docket_id}, 
-                                db_filename=db_filename,
-                                csv_filename=temp_filename,
-                                verbose=False)
-
-            # if file didn't get created, we found 0 documents
-            if os.path.isfile(temp_filename):
-                document_ids = self.get_ids_from_csv(temp_filename, "documents", unique=True)
-
-                try:
-                    os.remove(temp_filename)
-                except:
-                    pass
-            else:
-                raise ValueError(f"Docket {docket_id} has no documents (did you specify a documentId instead of a docketId by mistake?)")
-
-            print(f"\nDone----------------\n", flush=True)
-            return document_ids
-
-        document_ids = get_document_ids(docket_id)
-
-        for document_id in document_ids:
-            the_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            print(f"******************************\n{the_time}: Getting comments for document {document_id}...\n", flush=True)
-            self.gather_comments_by_document(document_id, db_filename, csv_filename)
-
-        # get the total number of comments retrieved
-        n_comments = self._get_item_count(data_type="comments", csv_filename=csv_filename, db_filename=db_filename, 
-                                          filter_column="docketId", filter_value=docket_id)
-        print(f"DONE retrieving all {n_comments} comments from {len(document_ids)} document(s) for docket {docket_id}----------------\n", flush=True)
+        if not num_documents:
+            raise ValueError(f"Docket {docket_id} has no documents")
+        print(f"Docket {docket_id}: collected {len(collected)} unique comments from {num_documents} documents", flush=True)
+        return DownloadSummary(tuple(collected), tuple(missing), tuple(duplicates))
 
 
     def get_ids_from_csv(self, csv_filename, data_type, unique=False):
@@ -790,7 +751,7 @@ class CommentsDownloader:
             data (list of dict): List of items to process from a request (e.g., a bunch of comments).
                 Each dict is expected to be formatted like: {'id': '...', 'attributes': {'attrib1': 'data', ...}, <other keys:values>}
             id_col (str): Name of the ID column for this data type, i.e., 'docketId', 'documentId', or 'commentId'
-            attachments (list of dict): List of dict with the file attachments, if any. Dict contains 'fileUrl', 'format', and 'size' keys.
+            attachments (list of lists): Included attachment resources for each detail record.
 
         Returns:
             list of dict: processed dataset, ready for input into sqlite or output to CSV
@@ -804,11 +765,14 @@ class CommentsDownloader:
             out = {k:(' '.join(v) if type(v) == list else v) for (k,v) in item['attributes'].items() if k in cols}
 
             if attachments is not None:
-                if attachments[idx] is not None:
-                    # create a "|" separated list of URLs
-                    out["attachmentLinks"] = "|".join([x['fileUrl'] for x in attachments[idx]])
-                else:
-                    out["attachmentLinks"] = ""
+                included = attachments[idx]
+                out["attachmentLinks"] = "|".join(
+                    file["fileUrl"]
+                    for attachment in included
+                    for file in (attachment.get("attributes", {}).get("fileFormats") or [])
+                    if file.get("fileUrl")
+                )
+                out["attachments"] = json.dumps(included, ensure_ascii=False)
 
             # add the item's ID at the first position
             out = {id_col: item['id'], **out}
