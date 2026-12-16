@@ -12,6 +12,7 @@ build/
 .ipynb_checkpoints/
 .env
 .env.*
+!/.env.example
 *.csv
 *.db
 *.sqlite

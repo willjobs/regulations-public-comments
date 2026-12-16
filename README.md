@@ -35,6 +35,26 @@ Use `python -m pip install -e .` if you want Python to pick up local source chan
 python -m pip install git+https://github.com/willjobs/regulations-public-comments.git
 ```
 
+### Install with uv
+
+Install uv, then clone the repo and install the package and its runtime dependencies into the project's virtual environment. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+git clone https://github.com/willjobs/regulations-public-comments.git
+cd regulations-public-comments
+uv sync --locked --no-dev
+uv run --locked --no-dev regulations-public-comments --help
+```
+
+To install the CLI directly from GitHub so you can run it outside the checkout, use:
+
+```sh
+uv tool install git+https://github.com/willjobs/regulations-public-comments.git
+regulations-public-comments --help
+```
+
+If your shell cannot find the command, run `uv tool update-shell` and open a new terminal.
+
 ### Download comments
 
 [Get a Regulations.gov API key](https://open.gsa.gov/api/regulationsgov/#getting-started) for bulk downloads. `DEMO_KEY` works for small experiments.
@@ -46,6 +66,12 @@ python -m regulations_public_comments --help
 ```
 
 The CLI writes a CSV named after the docket or document in the current directory. You can set `REGULATIONS_GOV_API_KEY` and omit `--key` to keep your key out of the command line. An explicit `--key` takes precedence.
+
+Copy [`.env.example`](.env.example) to `.env` to try the public `DEMO_KEY`. Replace it with your own key for bulk downloads. Git ignores `.env`. The CLI reads its process environment, so use `--env-file` to load the file with uv.
+
+```sh
+uv run --env-file .env regulations-public-comments --docket FDA-2021-N-0270
+```
 
 Use the Python API if you want to choose the output path, write to SQLite, or inspect the download summary.
 
