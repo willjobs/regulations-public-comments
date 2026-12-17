@@ -97,3 +97,45 @@ class PaginationTests(unittest.TestCase):
             self.download(
                 [page([resource("A")], 2)], {"filter[lastModifiedDate]": "2021-04-20 15:46:27"}
             )
+
+    def test_count_uses_search_filters_and_total_instead_of_page_length(self):
+        query = {"filter[docketId]": "D"}
+        with patch.object(
+            self.client, "get_request_json", return_value=page([resource("A")], 470, False)
+        ) as request:
+            count = self.client.get_items_count("document", query)
+        self.assertEqual(count, 470)
+        request.assert_called_once_with("https://api.regulations.gov/v4/documents", params=query)
+
+    def test_zero_max_items_skips_requests_and_leaves_existing_export(self):
+        self.path.write_text("commentId\nexisting\n", encoding="utf8")
+        with patch.object(self.client, "get_request_json") as request:
+            self.client.gather_headers("comments", {}, csv_filename=self.path, max_items=0)
+        request.assert_not_called()
+        self.assertEqual(self.ids(), ["existing"])
+
+    def test_rejects_non_initial_page_before_requesting(self):
+        with patch.object(self.client, "get_request_json") as request:
+            with self.assertRaisesRegex(ValueError, "must start on page 1"):
+                self.client.gather_headers("comments", {"page[number]": 2}, csv_filename=self.path)
+        request.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_mismatched_page_number_preserves_previously_exported_rows(self):
+        first = page([resource("A")], 2, False)
+        wrong_page = page([resource("B")], 2)
+        wrong_page["meta"]["pageNumber"] = 1
+        with self.assertRaisesRegex(RuntimeError, "requested page did not advance"):
+            self.download([first, wrong_page])
+        self.assertEqual(self.ids(), ["A"])
+
+    def test_shrinking_window_cannot_silently_reduce_initial_total(self):
+        a, b = [resource(item) for item in "AB"]
+        with self.assertRaisesRegex(RuntimeError, "fell below the initial total"):
+            self.download([page([a], 3), page([a, b], 2)])
+        self.assertEqual(self.ids(), ["A", "B"])
+
+    def test_invalid_cursor_preserves_export_from_first_window(self):
+        with self.assertRaisesRegex(RuntimeError, "invalid API cursor timestamp"):
+            self.download([page([resource("A", "2021-04-20T19:46:27")], 2)])
+        self.assertEqual(self.ids(), ["A"])

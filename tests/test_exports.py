@@ -184,3 +184,46 @@ class ExportTests(unittest.TestCase):
             )
             self.assertEqual(cli.main(["--key", "demo", "--document", "D"]), 1)
             downloader.return_value.close.assert_called_once()
+
+    def test_csv_id_reader_preserves_order_and_optionally_deduplicates(self):
+        output = self.path / "comments.csv"
+        output.write_text(
+            'title,commentId\n"line one\nline two",B\nother,A\nrepeat,B\n', encoding="utf8"
+        )
+        self.assertEqual(self.client.get_ids_from_csv(output, "comment"), ["B", "A", "B"])
+        self.assertEqual(self.client.get_ids_from_csv(output, "comments", unique=True), ["B", "A"])
+        output.write_text("", encoding="utf8")
+        self.assertEqual(self.client.get_ids_from_csv(output, "comments"), [])
+
+    def test_csv_id_reader_rejects_missing_column_and_malformed_rows(self):
+        output = self.path / "comments.csv"
+        for original, message in (
+            ("title\nhello\n", "Missing id column commentId"),
+            ("commentId,title\nA\n", "Malformed CSV row"),
+            ("commentId,title\nA,hello,extra\n", "Malformed CSV row"),
+        ):
+            with self.subTest(original=original):
+                output.write_text(original, encoding="utf8")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.client.get_ids_from_csv(output, "comments")
+
+    def test_legacy_csv_without_final_newline_can_be_extended(self):
+        output = self.path / "comments.csv"
+        output.write_text("commentId,comment\nA,old", encoding="utf8")
+        with patch.object(self.client, "get_request_json", return_value=detail("B", comment="new")):
+            self.client.gather_details("comments", ["B"], csv_filename=output)
+        with output.open(newline="", encoding="utf8") as source:
+            self.assertEqual(
+                [(row["commentId"], row["comment"]) for row in csv.DictReader(source)],
+                [("A", "old"), ("B", "new")],
+            )
+
+    def test_failed_csv_rewrite_keeps_original_and_cleans_up_temporary_file(self):
+        output = self.path / "comments.csv"
+        original = b"commentId,comment\nA\n"
+        output.write_bytes(original)
+        with patch.object(self.client, "get_request_json", return_value=detail("B", comment="new")):
+            with self.assertRaisesRegex(ValueError, "Malformed CSV row"):
+                self.client.gather_details("comments", ["B"], csv_filename=output)
+        self.assertEqual(output.read_bytes(), original)
+        self.assertEqual(list(self.path.iterdir()), [output])

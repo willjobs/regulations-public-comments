@@ -190,3 +190,58 @@ class HTTPTests(unittest.TestCase):
         with self.assertRaises(requests.HTTPError):
             self.client.gather_details("comments", ["missing"], csv_filename="unused")
         self.get.assert_called_once()
+
+    def test_transport_retries_stop_after_four_attempts(self):
+        failure = requests.ConnectionError("connection lost")
+        self.get.side_effect = failure
+        with (
+            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            self.assertRaises(requests.ConnectionError) as error,
+        ):
+            self.client.get_request_json(URL)
+        self.assertIs(error.exception, failure)
+        self.assertEqual(self.get.call_count, 4)
+        self.assertEqual([call.args for call in delay.call_args_list], [(1,), (2,), (4,)])
+
+    def test_tls_failure_is_not_retried(self):
+        failure = requests.exceptions.SSLError("certificate rejected")
+        self.get.side_effect = failure
+        with (
+            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            self.assertRaises(requests.exceptions.SSLError) as error,
+        ):
+            self.client.get_request_json(URL)
+        self.assertIs(error.exception, failure)
+        self.get.assert_called_once()
+        delay.assert_not_called()
+
+    def test_non_json_server_error_with_invalid_retry_after_uses_backoff(self):
+        self.get.side_effect = [
+            response(500, b"<html>upstream</html>", {"Retry-After": "invalid"}),
+            response(200, {"data": []}),
+        ]
+        with patch("regulations_public_comments.downloader.time.sleep") as delay:
+            self.assertEqual(self.client.get_request_json(URL), {"data": []})
+        delay.assert_called_once_with(1)
+
+    def test_rate_limit_wait_budget_is_cumulative(self):
+        terminal = response(429, {}, {"Retry-After": "2000"})
+        self.get.side_effect = [response(429, {}, {"Retry-After": "1800"}), terminal]
+        with (
+            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            self.assertRaises(requests.HTTPError) as error,
+        ):
+            self.client.get_request_json(URL, wait_for_rate_limits=True)
+        self.assertIs(error.exception.response, terminal)
+        self.assertEqual(self.get.call_count, 2)
+        delay.assert_called_once_with(1800)
+
+    def test_quota_returns_integer_or_none(self):
+        for headers, expected in (
+            ({"X-RateLimit-Remaining": "0"}, 0),
+            ({"X-RateLimit-Remaining": "unknown"}, None),
+            ({}, None),
+        ):
+            with self.subTest(headers=headers):
+                self.get.return_value = response(200, {}, headers)
+                self.assertEqual(self.client.get_requests_remaining(), expected)
