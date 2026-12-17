@@ -1,5 +1,7 @@
 """Errors raised while retrieving Regulations.gov data."""
 
+from dataclasses import dataclass
+
 from ._models import DownloadSummary
 
 
@@ -19,3 +21,25 @@ class InvalidResponseError(IncompleteDownloadError):
 
 class PaginationError(IncompleteDownloadError):
     """The API's pagination or timestamp cursor could not advance."""
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadFailure:
+    """Records persisted before a download stopped and IDs from the failed batch."""
+
+    summary: DownloadSummary
+    failed_id: str | None
+    sqlite_only_ids: tuple[str, ...] = ()
+    batch_ids: tuple[str, ...] = ()
+
+
+def get_download_failure(error: BaseException) -> DownloadFailure | None:
+    """Recover progress while preserving the original exception type."""
+    failure = getattr(error, "download_failure", None)
+    return failure if isinstance(failure, DownloadFailure) else None
+
+
+def record_download_failure(error: BaseException, failure: DownloadFailure) -> None:
+    setattr(error, "download_failure", failure)
+    if isinstance(error, IncompleteDownloadError):
+        error.partial_summary = failure.summary

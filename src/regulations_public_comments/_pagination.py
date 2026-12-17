@@ -25,11 +25,6 @@ def iter_header_pages(
     max_items: int | None = None,
 ) -> Iterator[list[Resource]]:
     """Yield unique resources across the API's bounded, inclusive query windows."""
-    if max_items is not None and max_items < 0:
-        raise ValueError("max_items must be non-negative")
-    if max_items == 0:
-        return
-
     base = dict(stable_query_params(params))
     if "page[number]" in base and str(base.pop("page[number]")) != "1":
         raise ValueError("Bulk downloads must start on page 1")
@@ -59,15 +54,21 @@ def iter_header_pages(
             if result["page_number"] != page:
                 raise PaginationError("Incomplete download: requested page did not advance")
             if not rows:
-                if page == 1 and total == 0 and len(seen) >= original_total:
+                if page == 1 and total == 0 and result["last_page"] and len(seen) >= original_total:
                     return
                 raise PaginationError("Incomplete download: API returned an unexpected empty page")
 
+            page_ids = {row["id"] for row in rows}
+            next_count = len(window_seen) + len(page_ids - window_seen)
+            if next_count > total or (next_count == total and not result["last_page"]):
+                raise PaginationError(
+                    f"Incomplete download: {endpoint} page {page} contradicts totalElements"
+                )
             previous_count = len(window_seen)
+            window_seen.update(page_ids)
             unique = []
             for row in rows:
                 item_id = row["id"]
-                window_seen.add(item_id)
                 if item_id not in seen:
                     seen.add(item_id)
                     unique.append(row)

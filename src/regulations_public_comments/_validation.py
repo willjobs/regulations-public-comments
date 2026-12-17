@@ -72,17 +72,20 @@ def detail_resource(payload: JSONValue, label: str, expected_id: str) -> Resourc
     return resource
 
 
-def included_attachments(payload: JSONValue, label: str) -> list[Attachment]:
+def included_attachments(payload: JSONValue, label: str) -> list[Attachment] | None:
     items = payload.get("included") if isinstance(payload, dict) else None
     if items is None:
-        return []
+        return None
     if not isinstance(items, list):
         raise _invalid_response(label, "included")
     attachments = []
     for item in items:
         if not isinstance(item, dict):
             raise _invalid_response(label, "included resource")
-        if item.get("type") != "attachments":
+        kind = item.get("type")
+        if not isinstance(kind, str) or not kind:
+            raise _invalid_response(label, "included resource type")
+        if kind != "attachments":
             continue
         attributes = item.get("attributes", {})
         if not isinstance(attributes, dict):
@@ -97,4 +100,6 @@ def included_attachments(payload: JSONValue, label: str) -> list[Attachment]:
         ):
             raise _invalid_response(label, "attachment fileFormats")
         attachments.append(cast(Attachment, item))
-    return attachments
+    # An explicit empty collection is authoritative. A compound response
+    # containing only unrelated resources says nothing about attachments.
+    return None if items and not attachments else attachments

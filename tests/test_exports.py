@@ -37,7 +37,7 @@ class ExportTests(unittest.TestCase):
         ]
         with patch.object(self.client, "get_request_json", side_effect=responses):
             self.client.gather_details(
-                "comments", "ABC", csv_filename=output, insert_every_n_rows=1
+                "comments", ["A", "B", "C"], csv_filename=output, insert_every_n_rows=1
             )
         with output.open(newline="") as file:
             rows = list(csv.DictReader(file))
