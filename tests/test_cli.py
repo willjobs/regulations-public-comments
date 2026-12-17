@@ -115,7 +115,7 @@ def test_cli_exports_docket_and_reports_missing_comments(monkeypatch, tmp_path, 
 @responses.activate
 def test_cli_reports_http_failures(status, retry_after, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("regulations_public_comments.downloader.time.sleep", lambda _: None)
+    monkeypatch.setattr("regulations_public_comments._http.time.sleep", lambda _: None)
     headers = {"Retry-After": retry_after} if retry_after is not None else {}
     responses.get(f"{API}/documents/D-1", status=status, headers=headers)
 
@@ -143,3 +143,27 @@ def test_python_entrypoints_show_help(entrypoint, capsys, monkeypatch):
             )
     assert result.value.code == 0
     assert "--docket" in capsys.readouterr().out
+
+
+@responses.activate
+def test_cli_reports_malformed_existing_csv(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "D-1.csv"
+    original = b'commentId,comment\nC-0,"interrupted'
+    target.write_bytes(original)
+    responses.get(
+        f"{API}/documents/D-1",
+        json={"data": {"id": "D-1", "attributes": {"objectId": "internal"}}},
+    )
+    responses.get(
+        f"{API}/comments",
+        json={
+            "data": [{"id": "C-1", "attributes": {}}],
+            "meta": {"totalElements": 1, "lastPage": True},
+        },
+    )
+    responses.get(f"{API}/comments/C-1", json={"data": {"id": "C-1", "attributes": {}}})
+
+    assert main(["--key", "demo", "--document", "D-1"]) == 1
+    assert "Malformed CSV row in D-1.csv" in capsys.readouterr().err
+    assert target.read_bytes() == original

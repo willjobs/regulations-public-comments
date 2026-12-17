@@ -1,0 +1,12 @@
+"""Defaults shared by the downloader and its HTTP transport."""
+
+API_ORIGIN = "https://api.regulations.gov"
+API_BASE = f"{API_ORIGIN}/v4"
+PAGE_SIZE = 250
+HTTP_TIMEOUT = (10, 60)
+HTTP_ATTEMPTS = 4
+SERVER_RETRY_LIMIT_SECONDS = 60
+RATE_LIMIT_FALLBACK_SECONDS = 1200
+RATE_LIMIT_WAIT_SECONDS = 3600
+DETAIL_BATCH_SIZE = 500
+FILTER_TIME_ZONE = "America/New_York"
