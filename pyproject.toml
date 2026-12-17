@@ -7,8 +7,8 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "python-dateutil>=2.9.0.post0",
     "requests>=2.32.5",
+    "tzdata",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -33,6 +33,8 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "faker>=40.69.0",
+    "mypy>=1.13,<2",
+    "types-requests",
     "pytest",
     "pytest-cov",
     "responses",
@@ -42,6 +44,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: opt-in requests to the real Regulations.gov API"]
 addopts = ["--import-mode=importlib"]
 pythonpath = ["."]
 
@@ -51,3 +54,11 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/regulations_public_comments"]
+disallow_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true

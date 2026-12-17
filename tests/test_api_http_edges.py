@@ -18,7 +18,7 @@ def test_gateway_retry_then_bad_json():
     responses.get(URL, status=200, body="{", content_type="application/json")
     with (
         closing(CommentsDownloader("offline-test-key")) as client,
-        patch("regulations_public_comments.downloader.time.sleep") as sleep,
+        patch("regulations_public_comments._http.time.sleep") as sleep,
     ):
         with pytest.raises(requests.exceptions.JSONDecodeError):
             client.get_request_json(URL)

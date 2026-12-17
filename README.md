@@ -3,7 +3,7 @@
 ## **Preface**
 
 About this code:
-* [Historical source documentation](documentation.html) from the original implementation. For current usage, see this README and the [source docstrings](src/regulations_public_comments/downloader.py).
+* [API reference](documentation.html) generated from the current Python docstrings.
 * [Quick-start guide](#quick-start-guide)
 * [Blog post](https://medium.com/@wjobs/downloading-public-comments-with-a-simple-to-use-python-wrapper-for-the-regulations-gov-api-7affe8a4dadc) about this code
 
@@ -80,15 +80,12 @@ import os
 
 from regulations_public_comments import CommentsDownloader
 
-downloader = CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"])
-try:
+with CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"]) as downloader:
     summary = downloader.gather_comments_by_document(
         "FDA-2009-N-0501-0012",
         csv_filename="comments.csv",
     )
     print(len(summary.collected_ids), summary.complete)
-finally:
-    downloader.close()
 ```
 
 After installing the package, existing source checkouts can still use `from comments_downloader import CommentsDownloader` or run `python comments_downloader.py` from the checkout. Use the package import and installed command in new code.
@@ -119,9 +116,15 @@ API limits vary. The [gateway manual](https://api.data.gov/docs/developer-manual
 
 Note that there are essentially two high-level APIs, what I call the "header" and "details" APIs. The "header" API is https://api.regulations.gov/v4/{data_type} (with {data_type} replaced by either "comments", "documents", or "dockets"). This API returns some general information about items (comments, etc.) matching search criteria specified using parameters. The "details" API is https://api.regulations.gov/v4/{data_type}/{itemId}, which returns detailed information about one *specific item*. For example, to see the plain-text of a comment, this details API needs to be used.
 
-Use `get_request_json` for the raw JSON from individual requests. Detail downloads return a `DownloadSummary` with collected, missing, and duplicate-resource IDs. The docket and document workflows retain available details and report skipped IDs. The CLI exits with status 1 after an incomplete download.
+Use `get_request_json` for the raw JSON from individual requests to the Regulations.gov HTTPS origin. The downloader reports redirects as HTTP errors with the original response attached. Detail downloads return a `DownloadSummary` with collected, missing, and duplicate-resource IDs. The docket and document workflows retain available details and report skipped IDs. The CLI exits with status 1 after an incomplete download.
 
-Comment and document detail exports include `attachmentLinks` for pipe-separated URLs and `attachments` for JSON attachment IDs and format metadata. Files are represented by links. Every table and CSV also includes `rawAttributes` as JSON, which preserves additional API fields, absent-versus-null distinctions, and parent relationships inferred during traversal. CSV exports preserve quoted line breaks. Existing CSV headers gain any missing columns while keeping their original order. Detail CSVs append. Header CSVs keep the latest fetched row per ID. SQLite tables gain missing columns and refresh rows by public ID while keeping `sqltime` as the original insertion time.
+Comment and document detail exports include `attachmentLinks` for pipe-separated URLs and `attachments` for JSON attachment IDs and format metadata. Files are represented by links. Every table and CSV also includes `rawAttributes` as JSON, which preserves additional API fields, absent-versus-null distinctions, and parent relationships inferred during traversal. CSV exports preserve quoted line breaks. Existing CSV headers gain any missing columns while keeping their original order. Detail CSVs append. Header CSVs keep the latest fetched row per ID and preserve populated user-added fields when a row is refreshed. SQLite tables gain missing columns and refresh rows by public ID while keeping `sqltime` as the original insertion time.
+
+Use one writer per CSV destination. If a detail download is interrupted during retrieval, the downloader writes buffered records before propagating the interruption. When using SQLite and CSV together, each batch commits to SQLite first. A CSV write failure reports that SQLite commit so callers can reconcile the outputs.
+
+Python applications can configure the `regulations_public_comments` logger to receive progress and quota messages at INFO, incomplete detail warnings at WARNING, and retry diagnostics at DEBUG. Set `verbose=False` on `gather_headers` to suppress its progress messages. The CLI prints progress and warnings to standard output.
+
+`IncompleteDownloadError` and its subclasses distinguish pagination failures and invalid API responses. A detail failure can carry a `partial_summary` with the IDs saved and skipped so far. Requests HTTP errors keep their original type and response.
 
 Note that there are some idiosyncracies in the data itself. For example, there are comments not associated with any documents, documents not associated with a docket, many documents without comments, etc. By far, the document types with the most comments are "Proposed Rule" and "Rule" types. To query for these, one could use this filter: `filter[documentType]: 'Proposed Rule,Rule'`. 
 
@@ -327,11 +330,14 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run 
 uv sync --locked
 uv run ruff check .
 uv run ruff format .
+uv run mypy
 uv run --offline --no-sync pytest
 uv run --offline --no-sync pytest --cov=regulations_public_comments
 ```
 
 The test suite replays sanitized API recordings and uses mock responses. It runs without an API key and blocks network connections. To build a wheel and source distribution locally, run `uv build --no-sources`.
+
+Regenerate the API reference with `uv run python scripts/generate_api_docs.py`. To run the optional live smoke test, set `REGULATIONS_GOV_API_KEY` and run `REGULATIONS_RUN_LIVE_TESTS=1 uv run pytest -m live`. This sends one request to Regulations.gov. CI uses the recorded fixtures.
 
 The [notebooks](examples/) are optional. To run them, install Jupyter and pandas in an environment that also has the package installed. The historical [API experiments](examples/Tests.ipynb) make real API requests and can use substantial quota.
 

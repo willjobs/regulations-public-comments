@@ -19,6 +19,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy
 
   test:
     strategy:
@@ -37,7 +38,9 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run --offline --no-sync pytest --cov=regulations_public_comments
+      - run: uv run --offline --no-sync pytest -m "not live" --cov=regulations_public_comments
+        env:
+          PYTHONTZPATH: ""
 
   build:
     runs-on: ubuntu-latest
@@ -58,6 +61,9 @@ jobs:
             (
               cd "$RUNNER_TEMP"
               "$env_dir/bin/python" -c "from regulations_public_comments import CommentsDownloader"
+              uv run --locked --project "$GITHUB_WORKSPACE" mypy \
+                --python-executable "$env_dir/bin/python" --strict \
+                -c 'from typing import assert_type; from regulations_public_comments import CommentsDownloader; assert_type(CommentsDownloader("demo").get_requests_remaining(), int | None)'
               "$env_dir/bin/regulations-public-comments" --help
               "$env_dir/bin/python" -m regulations_public_comments --help
             )

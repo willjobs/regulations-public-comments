@@ -59,8 +59,8 @@ class HTTPTests(unittest.TestCase):
                     response(200, {}),
                 ]
                 with (
-                    patch("regulations_public_comments.downloader.time.time", return_value=100),
-                    patch("regulations_public_comments.downloader.time.sleep") as delay,
+                    patch("regulations_public_comments._http.time.time", return_value=100),
+                    patch("regulations_public_comments._http.time.sleep") as delay,
                 ):
                     self.client.get_request_json(URL, wait_for_rate_limits=True)
                 delay.assert_called_once_with(10)
@@ -70,7 +70,7 @@ class HTTPTests(unittest.TestCase):
             429, {"error": {"code": "OVER_RATE_LIMIT"}}, {"Retry-After": "77401"}
         )
         with (
-            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            patch("regulations_public_comments._http.time.sleep") as delay,
             self.assertRaises(requests.HTTPError) as error,
         ):
             self.client.get_request_json(URL, wait_for_rate_limits=True)
@@ -80,7 +80,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_hourly_rate_wait_and_configured_disable(self):
         self.get.side_effect = [response(429, {}, {"Retry-After": "3600"}), response(200, {})]
-        with patch("regulations_public_comments.downloader.time.sleep") as delay:
+        with patch("regulations_public_comments._http.time.sleep") as delay:
             self.assertEqual(self.client.get_request_json(URL, wait_for_rate_limits=True), {})
         delay.assert_called_once_with(3600)
 
@@ -88,7 +88,7 @@ class HTTPTests(unittest.TestCase):
             client = CommentsDownloader("secret", rate_limit_wait_seconds=0)
         session.return_value.get.return_value = response(429, {}, {"Retry-After": "0"})
         with (
-            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            patch("regulations_public_comments._http.time.sleep") as delay,
             self.assertRaises(requests.HTTPError),
         ):
             client.get_request_json(URL, wait_for_rate_limits=True)
@@ -97,7 +97,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_rate_limit_without_retry_after_uses_bounded_fallback(self):
         self.get.side_effect = [response(429, {}), response(200, {})]
-        with patch("regulations_public_comments.downloader.time.sleep") as delay:
+        with patch("regulations_public_comments._http.time.sleep") as delay:
             self.assertEqual(self.client.get_request_json(URL, wait_for_rate_limits=True), {})
         delay.assert_called_once_with(1200)
 
@@ -111,7 +111,7 @@ class HTTPTests(unittest.TestCase):
             output = Path(folder) / "comments.csv"
             db = Path(folder) / "comments.db"
             with (
-                patch("regulations_public_comments.downloader.time.sleep") as delay,
+                patch("regulations_public_comments._http.time.sleep") as delay,
                 self.assertRaises(requests.HTTPError) as error,
             ):
                 self.client.gather_details(
@@ -155,7 +155,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_transient_gateway_failure_retries(self):
         self.get.side_effect = [requests.Timeout(), response(503, b"upstream"), response(200, {})]
-        with patch("regulations_public_comments.downloader.time.sleep"):
+        with patch("regulations_public_comments._http.time.sleep"):
             self.assertEqual(self.client.get_request_json(URL), {})
         self.assertEqual(self.get.call_count, 3)
 
@@ -195,7 +195,7 @@ class HTTPTests(unittest.TestCase):
         failure = requests.ConnectionError("connection lost")
         self.get.side_effect = failure
         with (
-            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            patch("regulations_public_comments._http.time.sleep") as delay,
             self.assertRaises(requests.ConnectionError) as error,
         ):
             self.client.get_request_json(URL)
@@ -207,7 +207,7 @@ class HTTPTests(unittest.TestCase):
         failure = requests.exceptions.SSLError("certificate rejected")
         self.get.side_effect = failure
         with (
-            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            patch("regulations_public_comments._http.time.sleep") as delay,
             self.assertRaises(requests.exceptions.SSLError) as error,
         ):
             self.client.get_request_json(URL)
@@ -220,7 +220,7 @@ class HTTPTests(unittest.TestCase):
             response(500, b"<html>upstream</html>", {"Retry-After": "invalid"}),
             response(200, {"data": []}),
         ]
-        with patch("regulations_public_comments.downloader.time.sleep") as delay:
+        with patch("regulations_public_comments._http.time.sleep") as delay:
             self.assertEqual(self.client.get_request_json(URL), {"data": []})
         delay.assert_called_once_with(1)
 
@@ -228,7 +228,7 @@ class HTTPTests(unittest.TestCase):
         terminal = response(429, {}, {"Retry-After": "2000"})
         self.get.side_effect = [response(429, {}, {"Retry-After": "1800"}), terminal]
         with (
-            patch("regulations_public_comments.downloader.time.sleep") as delay,
+            patch("regulations_public_comments._http.time.sleep") as delay,
             self.assertRaises(requests.HTTPError) as error,
         ):
             self.client.get_request_json(URL, wait_for_rate_limits=True)
