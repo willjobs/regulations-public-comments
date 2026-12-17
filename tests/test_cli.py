@@ -1,4 +1,7 @@
 import csv
+import runpy
+import sys
+from pathlib import Path
 
 import pytest
 import responses
@@ -72,3 +75,71 @@ def test_cli_exports_document_comments(key_args, expected_key, monkeypatch, tmp_
         (row,) = csv.DictReader(source)
     assert row["comment"] == "public comment"
     assert row["commentOnDocumentId"] == "D-1"
+
+
+@responses.activate
+def test_cli_exports_docket_and_reports_missing_comments(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    responses.get(
+        f"{API}/documents",
+        json={
+            "data": [{"id": "D-1", "attributes": {"objectId": "internal"}}],
+            "meta": {"totalElements": 1, "lastPage": True},
+        },
+        match=[matchers.query_param_matcher({"filter[docketId]": "D"}, strict_match=False)],
+    )
+    responses.get(
+        f"{API}/comments",
+        json={
+            "data": [{"id": "C-1", "attributes": {}}, {"id": "C-2", "attributes": {}}],
+            "meta": {"totalElements": 2, "lastPage": True},
+        },
+        match=[
+            matchers.query_param_matcher({"filter[commentOnId]": "internal"}, strict_match=False)
+        ],
+    )
+    responses.get(
+        f"{API}/comments/C-1",
+        json={"data": {"id": "C-1", "attributes": {"comment": "available"}}},
+    )
+    responses.get(f"{API}/comments/C-2", status=404)
+
+    assert main(["--key", "demo", "--docket", "D"]) == 1
+    assert "Missing detail IDs: C-2" in capsys.readouterr().out
+    with (tmp_path / "D.csv").open(newline="", encoding="utf-8") as source:
+        (row,) = csv.DictReader(source)
+    assert (row["commentId"], row["docketId"], row["commentOnDocumentId"]) == ("C-1", "D", "D-1")
+
+
+@pytest.mark.parametrize("status,retry_after", [(429, "7200"), (429, None), (403, "7200")])
+@responses.activate
+def test_cli_reports_http_failures(status, retry_after, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("regulations_public_comments.downloader.time.sleep", lambda _: None)
+    headers = {"Retry-After": retry_after} if retry_after is not None else {}
+    responses.get(f"{API}/documents/D-1", status=status, headers=headers)
+
+    assert main(["--key", "demo", "--document", "D-1"]) == 1
+    error = capsys.readouterr().err
+    assert f"Download failed: {status}" in error
+    if status == 429 and retry_after:
+        assert f"Retry-After: {retry_after}" in error
+    else:
+        assert "Retry-After:" not in error
+    assert not (tmp_path / "D-1.csv").exists()
+    assert len(responses.calls) == (4 if status == 429 and retry_after is None else 1)
+
+
+@pytest.mark.parametrize("entrypoint", ["module", "compatibility script"])
+def test_python_entrypoints_show_help(entrypoint, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", [entrypoint, "--help"])
+    with pytest.raises(SystemExit) as result:
+        if entrypoint == "module":
+            runpy.run_module("regulations_public_comments", run_name="__main__")
+        else:
+            runpy.run_path(
+                str(Path(__file__).resolve().parents[1] / "comments_downloader.py"),
+                run_name="__main__",
+            )
+    assert result.value.code == 0
+    assert "--docket" in capsys.readouterr().out

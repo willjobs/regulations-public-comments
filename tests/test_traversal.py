@@ -136,3 +136,33 @@ class TraversalTests(unittest.TestCase):
         with patch.object(self.client, "get_request_json", return_value=page()):
             with self.assertRaisesRegex(ValueError, "has no documents"):
                 self.client.gather_comments_by_docket("D", csv_filename=str(self.path))
+
+    def test_docket_deduplicates_comments_shared_by_multiple_documents(self):
+        responses = [
+            page(item("D-1", objectId="internal-1"), item("D-2", objectId="internal-2")),
+            page(item("C-1")),
+            {"data": item("C-1", comment="Shared")},
+            page(item("C-1"), item("C-2")),
+            {"data": item("C-2", comment="Second document")},
+        ]
+        with patch.object(self.client, "get_request_json", side_effect=responses) as request:
+            summary = self.client.gather_comments_by_docket("D", csv_filename=self.path)
+        self.assertTrue(summary.complete)
+        self.assertEqual(summary.collected_ids, ("C-1", "C-2"))
+        self.assertEqual(
+            [call.args[0].split("/v4/")[-1] for call in request.call_args_list],
+            ["documents", "comments", "comments/C-1", "comments", "comments/C-2"],
+        )
+        self.assertEqual(
+            [(row["commentId"], row["commentOnDocumentId"]) for row in self.rows()],
+            [("C-1", "D-1"), ("C-2", "D-2")],
+        )
+
+    def test_document_without_object_id_fails_before_searching_comments(self):
+        with patch.object(
+            self.client, "get_request_json", return_value={"data": item("D-1")}
+        ) as request:
+            with self.assertRaisesRegex(RuntimeError, "document D-1 lacks an internal objectId"):
+                self.client.gather_comments_by_document("D-1", csv_filename=self.path)
+        request.assert_called_once()
+        self.assertFalse(self.path.exists())
