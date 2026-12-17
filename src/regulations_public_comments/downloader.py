@@ -2,7 +2,9 @@ import csv
 import logging
 import math
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
 from types import TracebackType
 from typing import Self, cast
 
@@ -10,7 +12,12 @@ import requests
 
 from . import _exports as exports
 from ._config import API_BASE, DETAIL_BATCH_SIZE, PAGE_SIZE, RATE_LIMIT_WAIT_SECONDS
-from ._errors import IncompleteDownloadError, InvalidResponseError
+from ._errors import (
+    DownloadFailure,
+    InvalidResponseError,
+    get_download_failure,
+    record_download_failure,
+)
 from ._http import get_response, is_duplicated_on_server, remaining_requests
 from ._models import (
     RESOURCE_ID_COLUMNS,
@@ -30,6 +37,23 @@ from ._pagination import iter_header_pages
 from ._validation import detail_resource, included_attachments, search_total
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _discovery_failure(
+    resource_id: str | None, *, batch_ids: tuple[str, ...] = ()
+) -> Iterator[None]:
+    try:
+        yield
+    except (Exception, KeyboardInterrupt) as error:
+        if get_download_failure(error) is None:
+            record_download_failure(
+                error,
+                DownloadFailure(
+                    PartialDownloadSummary((), (), ()), resource_id, batch_ids=batch_ids
+                ),
+            )
+        raise
 
 
 class CommentsDownloader:
@@ -139,33 +163,60 @@ class CommentsDownloader:
         """
         self._require_output(db_filename, csv_filename)
         collection = resource_collection(data_type)
-        if max_items is not None and max_items < 0:
-            raise ValueError("max_items must be non-negative")
+        if max_items is not None and (
+            not isinstance(max_items, int) or isinstance(max_items, bool) or max_items < 0
+        ):
+            raise ValueError("max_items must be a non-negative integer")
         if max_items == 0:
             return
+        csv_output = self._csv_output(csv_filename, collection + "_header")
         with exports.database(db_filename) as conn:
-            count = 0
+            collected: list[str] = []
+            batch_ids: tuple[str, ...] = ()
             try:
                 for page in iter_header_pages(self.get_request_json, collection, params, max_items):
                     data = exports.get_processed_data(page, RESOURCE_ID_COLUMNS[collection])
+                    batch_ids = tuple(resource["id"] for resource in page)
                     self._output_data(
-                        data, collection + "_header", conn=conn, csv_filename=csv_filename
+                        data, collection + "_header", conn=conn, csv_output=csv_output
                     )
-                    count += len(data)
+                    collected.extend(batch_ids)
+                    batch_ids = ()
                     if verbose:
-                        logger.info("%d unique %s retrieved", count, collection)
-            except BaseException as error:
-                if count:
+                        logger.info("%d unique %s retrieved", len(collected), collection)
+            except (Exception, KeyboardInterrupt) as error:
+                if collected:
                     try:
                         exports.remove_duplicates_from_csv(collection, csv_filename)
                     except Exception as cleanup_error:
                         error.add_note(f"Could not consolidate the partial CSV: {cleanup_error}")
+                sqlite_only = (
+                    batch_ids if getattr(error, "_download_sqlite_committed", False) else ()
+                )
+                record_download_failure(
+                    error,
+                    DownloadFailure(
+                        PartialDownloadSummary(tuple(collected), (), ()),
+                        None,
+                        sqlite_only,
+                        batch_ids,
+                    ),
+                )
                 raise
-            else:
-                if count:
+            if collected:
+                try:
                     exports.remove_duplicates_from_csv(collection, csv_filename)
+                except (Exception, KeyboardInterrupt) as error:
+                    record_download_failure(
+                        error,
+                        DownloadFailure(
+                            PartialDownloadSummary(tuple(collected), (), ()),
+                            None,
+                        ),
+                    )
+                    raise
         if verbose:
-            logger.info("Finished: %d unique %s collected", count, collection)
+            logger.info("Finished: %d unique %s collected", len(collected), collection)
 
     def gather_details(
         self,
@@ -183,96 +234,156 @@ class CommentsDownloader:
         """
         self._require_output(db_filename, csv_filename)
         collection = resource_collection(data_type)
-        if insert_every_n_rows < 1:
-            raise ValueError("insert_every_n_rows must be positive")
+        if (
+            not isinstance(insert_every_n_rows, int)
+            or isinstance(insert_every_n_rows, bool)
+            or insert_every_n_rows < 1
+        ):
+            raise ValueError("insert_every_n_rows must be a positive integer")
+        if isinstance(ids, str):
+            if not ids.strip():
+                raise ValueError("Detail IDs must be non-empty strings")
+            ids = (ids,)
+        csv_output = self._csv_output(csv_filename, collection + "_detail")
         with exports.database(db_filename) as conn:
             return self._gather_details(
                 collection,
                 ids,
                 conn,
-                csv_filename,
+                csv_output,
                 insert_every_n_rows,
                 skip_duplicates,
                 skip_missing,
             )
+
+    def _fetch_detail(
+        self,
+        collection: ResourceCollection,
+        item_id: str,
+        skip_duplicates: bool,
+        relationships: Mapping[str, JSONValue] | None,
+    ) -> ExportRow | None:
+        include = collection in ("comments", "documents")
+        endpoint = f"{API_BASE}/{collection}/{item_id}"
+        result = self.get_request_json(
+            endpoint,
+            params={"include": "attachments"} if include else None,
+            wait_for_rate_limits=True,
+            skip_duplicates=skip_duplicates,
+        )
+        if skip_duplicates and is_duplicated_on_server(result):
+            return None
+        resource = self._with_relationships(
+            detail_resource(result, endpoint, item_id), relationships
+        )
+        attachments = included_attachments(result, endpoint) if include else None
+        return exports.normalize_resource(resource, RESOURCE_ID_COLUMNS[collection], attachments)
 
     def _gather_details(
         self,
         collection: ResourceCollection,
         ids: Iterable[str],
         conn: sqlite3.Connection | None,
-        csv_filename: FilePath | None,
+        csv_output: exports.CsvOutput | None,
         insert_every_n_rows: int = DETAIL_BATCH_SIZE,
         skip_duplicates: bool = True,
         skip_missing: bool = False,
         relationships: Mapping[str, JSONValue] | None = None,
     ) -> DownloadSummary:
-        id_col = RESOURCE_ID_COLUMNS[collection]
-        data: list[ExportRow] = []
-        includes_attachments = collection in ("comments", "documents")
+        pending: dict[str, ExportRow] = {}
         collected: list[str] = []
         missing: list[str] = []
         duplicates: list[str] = []
 
+        def record_failure(
+            error: BaseException,
+            failed_id: str | None,
+            sqlite_only_ids: tuple[str, ...] = (),
+            batch_ids: tuple[str, ...] = (),
+        ) -> None:
+            record_download_failure(
+                error,
+                DownloadFailure(
+                    PartialDownloadSummary(tuple(collected), tuple(missing), tuple(duplicates)),
+                    failed_id,
+                    sqlite_only_ids,
+                    batch_ids,
+                ),
+            )
+
         def write_batch() -> None:
-            self._output_data(data, collection + "_detail", conn=conn, csv_filename=csv_filename)
-            data.clear()
+            if not pending:
+                return
+            try:
+                self._output_data(
+                    list(pending.values()),
+                    collection + "_detail",
+                    conn=conn,
+                    csv_output=csv_output,
+                )
+            except (Exception, KeyboardInterrupt) as error:
+                sqlite_only_ids = (
+                    tuple(pending) if getattr(error, "_download_sqlite_committed", False) else ()
+                )
+                record_failure(error, None, sqlite_only_ids, tuple(pending))
+                raise
+            collected.extend(pending)
+            pending.clear()
 
         seen_ids: set[str] = set()
-        pending_ids = iter(ids)
-        while True:
-            item_id: str | None = None
-            try:
-                try:
-                    item_id = next(pending_ids)
-                except StopIteration:
-                    break
-                if item_id in seen_ids:
-                    continue
-                seen_ids.add(item_id)
-                endpoint = f"{API_BASE}/{collection}/{item_id}"
-                result = self.get_request_json(
-                    endpoint,
-                    params={"include": "attachments"} if includes_attachments else None,
-                    wait_for_rate_limits=True,
-                    skip_duplicates=skip_duplicates,
-                )
-                if skip_duplicates and is_duplicated_on_server(result):
-                    duplicates.append(item_id)
-                    continue
-                resource = self._with_relationships(
-                    detail_resource(result, endpoint, item_id), relationships
-                )
-                attachments = (
-                    [included_attachments(result, endpoint)] if includes_attachments else None
-                )
-                processed = exports.get_processed_data([resource], id_col, attachments)
-            except (Exception, KeyboardInterrupt) as error:
-                if (
-                    skip_missing
-                    and item_id is not None
-                    and isinstance(error, requests.HTTPError)
-                    and error.response is not None
-                    and error.response.status_code == 404
-                ):
-                    missing.append(item_id)
-                    continue
-                if data:
+        active_id: str | None = None
+
+        def rows() -> Iterable[tuple[str, ExportRow]]:
+            nonlocal active_id
+            for item_id in ids:
+                active_id = item_id if isinstance(item_id, str) else None
+                if not isinstance(item_id, str) or not item_id.strip():
+                    raise ValueError("Detail IDs must be non-empty strings")
+                if item_id not in seen_ids:
+                    seen_ids.add(item_id)
                     try:
-                        write_batch()
-                    except Exception as write_error:
-                        raise write_error from error
-                if isinstance(error, IncompleteDownloadError):
-                    error.partial_summary = PartialDownloadSummary(
-                        tuple(collected), tuple(missing), tuple(duplicates)
-                    )
+                        row = self._fetch_detail(
+                            collection, item_id, skip_duplicates, relationships
+                        )
+                    except requests.HTTPError as error:
+                        if not (
+                            skip_missing
+                            and error.response is not None
+                            and error.response.status_code == 404
+                        ):
+                            raise
+                        missing.append(item_id)
+                    else:
+                        if row is None:
+                            duplicates.append(item_id)
+                        else:
+                            yield item_id, row
+                active_id = None
+
+        records = iter(rows())
+        while True:
+            try:
+                item_id, row = next(records)
+            except StopIteration:
+                break
+            except (Exception, KeyboardInterrupt) as error:
+                failed_id = active_id
+                try:
+                    write_batch()
+                except (Exception, KeyboardInterrupt) as write_error:
+                    failure = get_download_failure(write_error)
+                    if failure is not None:
+                        record_failure(
+                            write_error, failed_id, failure.sqlite_only_ids, failure.batch_ids
+                        )
+                    record_failure(error, failed_id)
+                    raise write_error from error
+                record_failure(error, failed_id)
                 raise
-            data.extend(processed)
-            collected.append(item_id)
-            if len(data) == insert_every_n_rows:
+            pending[item_id] = row
+            if len(pending) == insert_every_n_rows:
                 write_batch()
-        if data:
-            write_batch()
+        write_batch()
 
         logger.info("Finished: %d unique %s collected", len(collected), collection)
         if missing:
@@ -287,6 +398,20 @@ class CommentsDownloader:
     def _require_output(db_filename: FilePath | None, csv_filename: FilePath | None) -> None:
         if db_filename is None and csv_filename is None:
             raise ValueError("Must specify either a database file name or CSV filename")
+        if db_filename is not None and csv_filename is not None:
+            db, csv_path = Path(db_filename), Path(csv_filename)
+            if db.resolve() == csv_path.resolve() or (
+                db.exists() and csv_path.exists() and db.samefile(csv_path)
+            ):
+                raise ValueError("SQLite and CSV destinations must be different files")
+
+    @staticmethod
+    def _csv_output(filename: FilePath | None, table: str) -> exports.CsvOutput | None:
+        if filename is None:
+            return None
+        output = exports.CsvOutput(filename, table)
+        output.prepare()
+        return output
 
     @staticmethod
     def _with_relationships(
@@ -296,37 +421,58 @@ class CommentsDownloader:
             return resource
         attributes = dict(resource["attributes"])
         for key, value in relationships.items():
-            if attributes.get(key) in (None, ""):
+            current = attributes.get(key)
+            if current in (None, ""):
                 attributes[key] = value
+            elif current != value:
+                with _discovery_failure(resource["id"]):
+                    raise InvalidResponseError(
+                        f"Incomplete download: resource {resource['id']} has conflicting {key} "
+                        f"(expected {value!r}, received {current!r})"
+                    )
         updated = resource.copy()
         updated["attributes"] = attributes
         return updated
 
+    @staticmethod
+    def _relationship_id(resource: Resource, key: str) -> str | None:
+        value = resource["attributes"].get(key)
+        if value in (None, ""):
+            return None
+        if isinstance(value, str) and value.strip():
+            return value
+        raise InvalidResponseError(
+            f"Incomplete download: resource {resource['id']} has invalid {key}"
+        )
+
     def _get_document(self, document_id: str) -> Resource:
         endpoint = f"{API_BASE}/documents/{document_id}"
-        response = self.get_request_json(endpoint, wait_for_rate_limits=True)
-        return detail_resource(response, endpoint, document_id)
+        with _discovery_failure(document_id):
+            response = self.get_request_json(endpoint, wait_for_rate_limits=True)
+            return detail_resource(response, endpoint, document_id)
 
     def _gather_document_comments(
         self,
         document: Resource,
         conn: sqlite3.Connection | None,
-        csv_filename: FilePath | None,
+        csv_output: exports.CsvOutput | None,
         seen_ids: set[str],
     ) -> DownloadSummary:
         document_id = document["id"]
-        attributes = document["attributes"]
-        object_id = attributes.get("objectId")
-        if not isinstance(object_id, str) or not object_id:
-            raise InvalidResponseError(
-                f"Incomplete download: document {document_id} lacks an internal objectId"
-            )
+        with _discovery_failure(document_id):
+            object_id = self._relationship_id(document, "objectId")
+            if object_id is None:
+                raise InvalidResponseError(
+                    f"Incomplete download: document {document_id} lacks an internal objectId"
+                )
+            docket_id = self._relationship_id(document, "docketId")
+
         relationships: dict[str, JSONValue] = {
             "commentOnDocumentId": document_id,
             "commentOn": object_id,
         }
-        if attributes.get("docketId"):
-            relationships["docketId"] = attributes["docketId"]
+        if docket_id is not None:
+            relationships["docketId"] = docket_id
 
         ids = []
         for page in iter_header_pages(
@@ -340,13 +486,14 @@ class CommentsDownloader:
                     unique.append(self._with_relationships(resource, relationships))
             if conn is not None and unique:
                 data = exports.get_processed_data(unique, "commentId")
-                self._output_data(data, "comments_header", conn=conn)
+                with _discovery_failure(None, batch_ids=tuple(row["id"] for row in unique)):
+                    self._output_data(data, "comments_header", conn=conn)
 
         return self._gather_details(
             "comments",
             ids,
             conn,
-            csv_filename,
+            csv_output,
             skip_missing=True,
             relationships=relationships,
         )
@@ -359,9 +506,10 @@ class CommentsDownloader:
     ) -> DownloadSummary:
         """Export publicly retrievable comments for a public document ID."""
         self._require_output(db_filename, csv_filename)
+        csv_output = self._csv_output(csv_filename, "comments_detail")
         document = self._get_document(document_id)
-        with exports.database(db_filename) as conn:
-            return self._gather_document_comments(document, conn, csv_filename, set())
+        with _discovery_failure(document_id), exports.database(db_filename) as conn:
+            return self._gather_document_comments(document, conn, csv_output, set())
 
     def gather_comments_by_docket(
         self,
@@ -371,35 +519,49 @@ class CommentsDownloader:
     ) -> DownloadSummary:
         """Export publicly retrievable comments for the documents in a docket."""
         self._require_output(db_filename, csv_filename)
+        csv_output = self._csv_output(csv_filename, "comments_detail")
         parents: list[Resource] = []
         with exports.database(db_filename) as conn:
-            for page in iter_header_pages(
-                self.get_request_json, "documents", {"filter[docketId]": docket_id}
-            ):
-                documents = []
-                for document in page:
-                    if not document["attributes"].get("objectId"):
-                        detail = self._get_document(document["id"])
-                        document = self._with_relationships(
-                            document, {"objectId": detail["attributes"].get("objectId")}
+            with _discovery_failure(docket_id):
+                for page in iter_header_pages(
+                    self.get_request_json, "documents", {"filter[docketId]": docket_id}
+                ):
+                    documents = []
+                    for document in page:
+                        document = self._with_relationships(document, {"docketId": docket_id})
+                        with _discovery_failure(document["id"]):
+                            object_id = self._relationship_id(document, "objectId")
+                            if object_id is None:
+                                detail = self._with_relationships(
+                                    self._get_document(document["id"]), {"docketId": docket_id}
+                                )
+                                object_id = self._relationship_id(detail, "objectId")
+                                if object_id is None:
+                                    raise InvalidResponseError(
+                                        f"Incomplete download: document {document['id']} lacks an internal objectId"
+                                    )
+                                document = self._with_relationships(
+                                    document, {"objectId": object_id}
+                                )
+                        documents.append(document)
+                        parents.append(
+                            {
+                                "id": document["id"],
+                                "attributes": {
+                                    "objectId": document["attributes"].get("objectId"),
+                                    "docketId": document["attributes"]["docketId"],
+                                },
+                            }
                         )
-                    document = self._with_relationships(document, {"docketId": docket_id})
-                    documents.append(document)
-                    parents.append(
-                        {
-                            "id": document["id"],
-                            "attributes": {
-                                "objectId": document["attributes"].get("objectId"),
-                                "docketId": document["attributes"]["docketId"],
-                            },
-                        }
-                    )
-                if conn is not None:
-                    data = exports.get_processed_data(documents, "documentId")
-                    self._output_data(data, "documents_header", conn=conn)
+                    if conn is not None:
+                        data = exports.get_processed_data(documents, "documentId")
+                        with _discovery_failure(
+                            None, batch_ids=tuple(row["id"] for row in documents)
+                        ):
+                            self._output_data(data, "documents_header", conn=conn)
 
-            if not parents:
-                raise ValueError(f"Docket {docket_id} has no documents")
+                if not parents:
+                    raise ValueError(f"Docket {docket_id} has no documents")
 
             seen_ids: set[str] = set()
             collected: list[str] = []
@@ -407,13 +569,22 @@ class CommentsDownloader:
             duplicates: list[str] = []
             for parent in parents:
                 try:
-                    summary = self._gather_document_comments(parent, conn, csv_filename, seen_ids)
-                except IncompleteDownloadError as error:
-                    partial = error.partial_summary or DownloadSummary((), (), ())
-                    error.partial_summary = PartialDownloadSummary(
-                        (*collected, *partial.collected_ids),
-                        (*missing, *partial.missing_ids),
-                        (*duplicates, *partial.duplicate_ids),
+                    summary = self._gather_document_comments(parent, conn, csv_output, seen_ids)
+                except (Exception, KeyboardInterrupt) as error:
+                    failure = get_download_failure(error)
+                    partial = failure.summary if failure else DownloadSummary((), (), ())
+                    record_download_failure(
+                        error,
+                        DownloadFailure(
+                            PartialDownloadSummary(
+                                (*collected, *partial.collected_ids),
+                                (*missing, *partial.missing_ids),
+                                (*duplicates, *partial.duplicate_ids),
+                            ),
+                            failure.failed_id if failure else parent["id"],
+                            failure.sqlite_only_ids if failure else (),
+                            failure.batch_ids if failure else (),
+                        ),
                     )
                     raise
                 collected.extend(summary.collected_ids)
@@ -471,15 +642,16 @@ class CommentsDownloader:
         data: Sequence[ExportRow],
         table_name: str,
         conn: sqlite3.Connection | None = None,
-        csv_filename: FilePath | None = None,
+        csv_output: exports.CsvOutput | None = None,
     ) -> None:
         if conn is not None:
             exports.insert_data(data, table_name, conn)
-        if csv_filename is not None:
+        if csv_output is not None:
             try:
-                exports.write_to_csv(data, csv_filename, table_name)
+                csv_output.write(data)
             except (Exception, KeyboardInterrupt) as error:
                 if conn is not None:
+                    setattr(error, "_download_sqlite_committed", True)
                     error.add_note(
                         f"SQLite committed this {table_name} batch before the CSV write failed."
                     )

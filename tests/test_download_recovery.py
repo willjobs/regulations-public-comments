@@ -162,7 +162,8 @@ def test_csv_append_failure_rolls_back_and_reports_sqlite_commit(tmp_path):
         get.return_value = {"data": resource("B")}
         with (
             patch(
-                "regulations_public_comments._exports.csv.DictWriter", side_effect=partial_writer
+                "regulations_public_comments._exports.csv.csv.DictWriter",
+                side_effect=partial_writer,
             ),
             pytest.raises(OSError, match="disk full") as caught,
         ):
@@ -194,7 +195,9 @@ def test_failed_csv_replacement_preserves_legacy_file(tmp_path):
     with (
         CommentsDownloader("demo") as client,
         patch.object(client, "get_request_json", return_value=page(resource("A", title="new"))),
-        patch("regulations_public_comments._exports.os.replace", side_effect=OSError("denied")),
+        patch(
+            "regulations_public_comments._exports.csv.Path.replace", side_effect=OSError("denied")
+        ),
         pytest.raises(OSError, match="denied"),
     ):
         client.gather_headers("comment", {}, csv_filename=target)

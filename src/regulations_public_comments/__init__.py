@@ -2,13 +2,22 @@
 
 import logging
 
-from ._errors import DownloaderError, IncompleteDownloadError, InvalidResponseError, PaginationError
+from ._errors import (
+    DownloaderError,
+    DownloadFailure,
+    IncompleteDownloadError,
+    InvalidResponseError,
+    PaginationError,
+    get_download_failure,
+)
 from ._models import DownloadSummary, ResourceType
 from .downloader import CommentsDownloader
 
 __all__ = [
     "CommentsDownloader",
     "DownloadSummary",
+    "DownloadFailure",
+    "get_download_failure",
     "DownloaderError",
     "IncompleteDownloadError",
     "InvalidResponseError",

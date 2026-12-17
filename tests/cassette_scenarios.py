@@ -237,8 +237,8 @@ def _comment_exports(db, csv_path, input_id, ids, document_attributes, fallback)
         assert [csv_row[column] for column in columns] == [
             "" if value is None else value for value in row
         ]
-        attachments = json.loads(row[-2])
-        assert row[-3] == "|".join(
+        attachments = json.loads(row[-2]) if row[-2] is not None else []
+        assert (row[-3] or "") == "|".join(
             file["fileUrl"]
             for attachment in attachments
             for file in (attachment["attributes"].get("fileFormats") or [])
@@ -249,7 +249,7 @@ def _comment_exports(db, csv_path, input_id, ids, document_attributes, fallback)
             {
                 "comment": row[-4],
                 "attachments": len(attachments),
-                "attachment_links": row[-3],
+                "attachment_links": row[-3] or "",
                 "optional": {
                     key: attributes[key]
                     for key in ("firstName", "lastName", "organization")

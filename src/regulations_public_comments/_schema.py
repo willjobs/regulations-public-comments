@@ -1,5 +1,9 @@
 """SQLite definitions shared by table creation, migrations and CSV exports."""
 
+from functools import cache
+
+from ._models import RESOURCE_ID_COLUMNS, resource_collection
+
 TABLE_DEFINITIONS: dict[str, dict[str, str]] = {
     "dockets_header": {
         "docketId": "TEXT    NOT NULL UNIQUE",
@@ -181,3 +185,27 @@ TABLE_DEFINITIONS: dict[str, dict[str, str]] = {
         "sqltime": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
     },
 }
+
+
+@cache
+def export_schema() -> dict[str, dict[str, str]]:
+    """Use the same column definitions for CSV exports and SQLite migrations."""
+    return {
+        table: {
+            name: definition.split()[0] for name, definition in fields.items() if name != "sqltime"
+        }
+        for table, fields in TABLE_DEFINITIONS.items()
+    }
+
+
+def export_identifier(table_name: str) -> str:
+    return RESOURCE_ID_COLUMNS[resource_collection(table_name.partition("_")[0])]
+
+
+def preserved_relationships(table_name: str) -> tuple[str, ...]:
+    collection = table_name.partition("_")[0]
+    if collection == "comments":
+        return ("docketId", "commentOn", "commentOnDocumentId")
+    if collection == "documents":
+        return ("docketId", "objectId")
+    return ()

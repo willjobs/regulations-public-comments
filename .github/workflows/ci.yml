@@ -38,7 +38,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run --offline --no-sync pytest -m "not live" --cov=regulations_public_comments
+      - run: uv run --offline --no-sync pytest -m "not live" --cov=regulations_public_comments --cov-branch --cov-fail-under=90
         env:
           PYTHONTZPATH: ""
 

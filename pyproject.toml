@@ -40,6 +40,7 @@ dev = [
     "responses",
     "ruff",
     "vcrpy>=9.4.2",
+    "hypothesis>=6.177.1",
 ]
 
 [tool.pytest.ini_options]
@@ -58,7 +59,4 @@ select = ["E4", "E7", "E9", "F", "I", "UP"]
 [tool.mypy]
 python_version = "3.11"
 files = ["src/regulations_public_comments"]
-disallow_untyped_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_return_any = true
+strict = true
