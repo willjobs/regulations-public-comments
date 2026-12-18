@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os import PathLike
 from typing import Literal, NotRequired, TypeAlias, TypedDict
 
@@ -37,11 +37,12 @@ def resource_collection(data_type: str) -> ResourceCollection:
 
 @dataclass(frozen=True)
 class DownloadSummary:
-    """Resources collected and IDs unavailable from the detail endpoint."""
+    """Newly saved resources, unavailable IDs, and IDs reused from SQLite."""
 
     collected_ids: tuple[str, ...]
     missing_ids: tuple[str, ...]
     duplicate_ids: tuple[str, ...]
+    resumed_ids: tuple[str, ...] = field(default=(), kw_only=True)
 
     @property
     def complete(self) -> bool:
