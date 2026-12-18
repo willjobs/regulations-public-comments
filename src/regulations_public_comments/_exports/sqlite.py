@@ -1,9 +1,13 @@
+from __future__ import annotations
+
+import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-from .._models import ExportRow, FilePath
+from .._models import ExportRow, FilePath, JSONValue, ResourceCollection
 from .._schema import TABLE_DEFINITIONS, export_identifier, export_schema, preserved_relationships
 
 
@@ -33,12 +37,12 @@ def create_tables(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def database(filename: FilePath | None) -> Iterator[sqlite3.Connection | None]:
+def database(filename: FilePath | None) -> Iterator[SqliteOutput | None]:
     if filename is None:
         yield None
     else:
         with closing(get_database_connection(filename)) as conn:
-            yield conn
+            yield SqliteOutput(conn)
 
 
 def table_fields(conn: sqlite3.Connection, table_name: str) -> dict[str, sqlite3.Row]:
@@ -47,39 +51,90 @@ def table_fields(conn: sqlite3.Connection, table_name: str) -> dict[str, sqlite3
     return {row["name"]: row for row in cursor.execute(f'PRAGMA table_info("{table_name}")')}
 
 
-def insert_data(data: Sequence[ExportRow], table_name: str, conn: sqlite3.Connection) -> None:
-    """Upsert a batch by the public resource ID."""
-    fields = export_schema()[table_name]
-    columns = table_fields(conn, table_name)
-    identifier = export_identifier(table_name)
-    relationships = preserved_relationships(table_name)
-    column_names = ", ".join(f'"{name}"' for name in fields)
-    placeholders = ", ".join("?" for _ in fields)
-    updates = []
-    for name in fields:
-        if name == identifier:
-            continue
-        value = f'excluded."{name}"'
-        if name in relationships:
-            value = f"""COALESCE(NULLIF({value}, ''), "{table_name}"."{name}")"""
-        elif name in ("attachmentLinks", "attachments"):
-            value = f'COALESCE({value}, "{table_name}"."{name}")'
-        updates.append(f'"{name}" = {value}')
-    params = []
-    for record in data:
-        # Original databases have NOT NULL constraints on certain dates.
-        # Keep their constraints and preserve missing/null values in rawAttributes.
-        params.append(
+@dataclass(frozen=True, slots=True)
+class _InsertPlan:
+    sql: str
+    fields: tuple[str, ...]
+    required_fields: frozenset[str]
+
+
+class SqliteOutput:
+    """Keep a write plan per table for the lifetime of an export connection."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self._plans: dict[str, _InsertPlan] = {}
+
+    def _make_insert_plan(self, table_name: str) -> _InsertPlan:
+        fields = tuple(export_schema()[table_name])
+        columns = table_fields(self._connection, table_name)
+        identifier = export_identifier(table_name)
+        relationships = preserved_relationships(table_name)
+        column_names = ", ".join(f'"{name}"' for name in fields)
+        placeholders = ", ".join("?" for _ in fields)
+        updates = []
+        for name in fields:
+            if name == identifier:
+                continue
+            value = f'excluded."{name}"'
+            if name in relationships:
+                value = f"""COALESCE(NULLIF({value}, ''), "{table_name}"."{name}")"""
+            elif name in ("attachmentLinks", "attachments"):
+                value = f'COALESCE({value}, "{table_name}"."{name}")'
+            updates.append(f'"{name}" = {value}')
+        sql = (
+            f'INSERT INTO "{table_name}" ({column_names}) VALUES ({placeholders}) '
+            f'ON CONFLICT ("{identifier}") DO UPDATE SET {", ".join(updates)}'
+        )
+        required_fields = frozenset(
+            name for name in fields if columns[name]["notnull"] and name != identifier
+        )
+        return _InsertPlan(sql, fields, required_fields)
+
+    def insert(self, data: Sequence[ExportRow], table_name: str) -> None:
+        """Transactionally upsert a batch by public resource ID."""
+        plan = self._plans.get(table_name)
+        if plan is None:
+            plan = self._make_insert_plan(table_name)
+            self._plans[table_name] = plan
+        # Legacy NOT NULL columns keep their constraints. rawAttributes retains nulls.
+        parameters = (
             tuple(
                 ""
-                if record.get(name) is None and columns[name]["notnull"] and name != identifier
-                else record.get(name)
-                for name in fields
+                if (value := record.get(name)) is None and name in plan.required_fields
+                else value
+                for name in plan.fields
             )
+            for record in data
         )
-    with conn:
-        conn.executemany(
-            f'INSERT INTO "{table_name}" ({column_names}) VALUES ({placeholders}) '
-            f'ON CONFLICT ("{identifier}") DO UPDATE SET {", ".join(updates)}',
-            params,
-        )
+        with self._connection:
+            self._connection.executemany(plan.sql, parameters)
+
+    def has_detail(
+        self,
+        collection: ResourceCollection,
+        item_id: str,
+        relationships: Mapping[str, JSONValue] | None,
+    ) -> bool:
+        """Check that a saved detail row has the expected traversal context."""
+        table_name = f"{collection}_detail"
+        identifier = export_identifier(table_name)
+        filters = {identifier: item_id}
+        if relationships:
+            for name in preserved_relationships(table_name):
+                value = relationships.get(name)
+                if isinstance(value, str):
+                    filters[name] = value
+        conditions = " AND ".join(f'"{name}" = ?' for name in filters)
+        row = self._connection.execute(
+            f'SELECT "rawAttributes" FROM "{table_name}" WHERE {conditions} LIMIT 1',
+            tuple(filters.values()),
+        ).fetchone()
+        if row is None or not isinstance(row[0], str):
+            return False
+        # A legacy or placeholder row might contain the ID alone. Require a
+        # saved detail representation before counting the row as reusable.
+        try:
+            return isinstance(json.loads(row[0]), dict)
+        except (json.JSONDecodeError, RecursionError):
+            return False
