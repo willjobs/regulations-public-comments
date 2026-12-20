@@ -68,6 +68,34 @@ test('filters use fixture assignments and keep a group distinct even when its re
   ])
 })
 
+test('imports JSON:API attachment relationships and downloader attachment resources', () => {
+  const url = 'https://downloads.regulations.gov/test/attachment_1.pdf'
+  const attachment = {
+    type: 'attachments',
+    id: 'attachment-1',
+    attributes: { fileFormats: [{ fileUrl: url }] },
+  }
+  const comment = {
+    type: 'comments',
+    id: 'comment-1',
+    relationships: { attachments: { data: [{ type: 'attachments', id: attachment.id }] } },
+  }
+  const importJson = (value: object) => parseImport('attachments.json', JSON.stringify(value)).records[0]
+  expect(importJson({ data: comment, included: [attachment] })).toMatchObject({
+    attachmentCount: 1,
+    attachmentLinks: [url],
+  })
+  expect(importJson(comment)).toMatchObject({ attachmentCount: 1, attachmentLinks: [] })
+  expect(importJson([{ id: 'comment-1', attachments: [attachment] }])).toMatchObject({
+    attachmentCount: 1,
+    attachmentLinks: [url],
+  })
+  expect(importJson({ data: { ...comment, relationships: { attachments: { data: [] } } } })).toMatchObject({
+    attachmentCount: 0,
+    attachmentLinks: [],
+  })
+})
+
 test('imports the checked-in Phase 1 dataset envelope and uses UTC for offset-aware dates', async () => {
   const { readFileSync } = await import('node:fs')
   const data = readFileSync('../examples/analytics/synthetic.json', 'utf8')

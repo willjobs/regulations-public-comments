@@ -50,9 +50,18 @@ function attachmentUrl(value: unknown): value is string {
   }
 }
 
+function attachmentFormats(attachment: unknown): unknown[] {
+  if (!isRow(attachment)) return []
+  const fields = isRow(attachment.attributes) ? attachment.attributes : attachment
+  return Array.isArray(fields.fileFormats)
+    ? fields.fileFormats.map((format) => (isRow(format) ? format.fileUrl : undefined))
+    : []
+}
+
 export function parseImport(name: string, data: string) {
   let rows: unknown[]
   let partial = false
+  const includedAttachments = new Map<string, Row>()
   if (/\.csv$/i.test(name)) {
     const parsed = Papa.parse<Row>(data, { header: true, skipEmptyLines: 'greedy', transformHeader: key })
     if (parsed.errors.length) throw new Error(parsed.errors[0].message)
@@ -66,7 +75,15 @@ export function parseImport(name: string, data: string) {
       throw new Error('Unsupported analytics dataset schema version.')
     }
     partial = isRow(envelope) && envelope.status === 'partial'
-    const payload = isRow(envelope) ? (envelope.data ?? envelope.comments) : envelope
+    if (isRow(envelope) && Array.isArray(envelope.included)) {
+      for (const resource of envelope.included) {
+        if (isRow(resource) && resource.type === 'attachments' && typeof resource.id === 'string') {
+          includedAttachments.set(resource.id, resource)
+        }
+      }
+    }
+    const payload =
+      isRow(envelope) && envelope.type !== 'comments' ? (envelope.data ?? envelope.comments) : envelope
     const entries = isRow(payload) && payload.type === 'comments' ? [payload] : payload
     if (!Array.isArray(entries)) throw new Error('JSON needs a comment array or a data/comments array.')
     rows = entries
@@ -94,8 +111,21 @@ export function parseImport(name: string, data: string) {
       typeof row.attachments === 'string' && row.attachments.trim()
         ? JSON.parse(row.attachments)
         : row.attachments
-    if (attachments != null && attachments !== '' && !Array.isArray(attachments))
-      throw new Error('Invalid attachments list.')
+    if (
+      attachments != null &&
+      attachments !== '' &&
+      !Array.isArray(attachments) &&
+      typeof attachments !== 'number'
+    )
+      throw new Error('Invalid attachments list or count.')
+    const relationship = isRow(entry.relationships) ? entry.relationships.attachments : undefined
+    const linkage = isRow(relationship) && Array.isArray(relationship.data) ? relationship.data : undefined
+    const linkedIds = new Set<string>()
+    for (const resource of linkage ?? []) {
+      if (isRow(resource) && resource.type === 'attachments' && typeof resource.id === 'string') {
+        linkedIds.add(resource.id)
+      }
+    }
     const rawLinks = row.attachmentlinks ?? row.attachmenturls
     if (rawLinks != null && typeof rawLinks !== 'string' && !Array.isArray(rawLinks))
       throw new Error('Invalid attachment links.')
@@ -103,23 +133,20 @@ export function parseImport(name: string, data: string) {
       ...new Set(
         [
           ...(Array.isArray(rawLinks) ? rawLinks : typeof rawLinks === 'string' ? rawLinks.split('|') : []),
-          ...(Array.isArray(attachments)
-            ? attachments.flatMap((attachment) =>
-                isRow(attachment) && Array.isArray(attachment.fileFormats)
-                  ? attachment.fileFormats.map((format) => (isRow(format) ? format.fileUrl : undefined))
-                  : [],
-              )
-            : []),
+          ...(Array.isArray(attachments) ? attachments.flatMap(attachmentFormats) : []),
+          ...Array.from(linkedIds).flatMap((id) => attachmentFormats(includedAttachments.get(id))),
         ].filter(attachmentUrl),
       ),
     ]
-    const suppliedCount = row.attachmentcount
+    const suppliedCount = row.attachmentcount ?? (typeof attachments === 'number' ? attachments : undefined)
     const attachmentCount =
       suppliedCount != null && suppliedCount !== ''
         ? Number(suppliedCount)
-        : Array.isArray(attachments)
-          ? attachments.length
-          : attachmentLinks.length || undefined
+        : linkage
+          ? linkedIds.size
+          : Array.isArray(attachments)
+            ? attachments.length
+            : attachmentLinks.length || undefined
     if (
       attachmentCount !== undefined &&
       (!Number.isSafeInteger(attachmentCount) || attachmentCount < 0 || typeof suppliedCount === 'boolean')

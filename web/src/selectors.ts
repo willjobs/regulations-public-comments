@@ -8,9 +8,21 @@ export interface Filter {
 }
 export type DateField = 'posted' | 'received'
 export const unassigned = 'unassigned'
+const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string }>()
 
 export function indexMessages(messages: Message[]) {
   return new Map(messages.flatMap((message) => message.members.map((id) => [id, message] as const)))
+}
+
+export function groupResults(records: CommentRecord[], index: Map<string, Message>) {
+  const groups = new Map<string, CommentRecord[]>()
+  for (const record of records) {
+    const id = index.get(record.id)?.representative ?? record.id
+    const members = groups.get(id)
+    if (members) members.push(record)
+    else groups.set(id, [record])
+  }
+  return [...groups.values()]
 }
 
 export function matches(record: CommentRecord, filters: Filter[], index: Map<string, Message>) {
@@ -39,7 +51,17 @@ export function matches(record: CommentRecord, filters: Filter[], index: Map<str
 export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart' | 'exact', query: string) {
   const needle = query.trim().toLocaleLowerCase()
   if (!needle) return records
-  if (mode === 'exact') return records.filter((record) => record.text?.toLocaleLowerCase().includes(needle))
+  if (mode === 'exact') {
+    return records.filter((record) => {
+      if (!record.text) return false
+      let cached = normalizedText.get(record)
+      if (cached?.text !== record.text) {
+        cached = { text: record.text, normalized: record.text.toLocaleLowerCase() }
+        normalizedText.set(record, cached)
+      }
+      return cached.normalized.includes(needle)
+    })
+  }
   const byId = new Map(records.map((record) => [record.id, record]))
   return (Object.hasOwn(dataset.smartQueries, needle) ? dataset.smartQueries[needle] : []).flatMap(
     (id) => byId.get(id) ?? [],

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import { adapter } from './adapter'
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
-  import { download, parseImport } from './files'
+  import { download } from './files'
   import {
     clip,
     countUnits,
+    groupResults,
     indexMessages,
     matches,
     percent,
@@ -29,7 +30,7 @@
     smart: 'Smart search examples ready',
     topics: 'Topics and map ready',
   }
-  let dataset = $state<Dataset>()
+  let dataset = $state.raw<Dataset>()
   let view = $state<(typeof views)[number]>('Overview')
   let stage = $state<Stage>()
   let filters = $state<Filter[]>([])
@@ -39,14 +40,16 @@
   let stickyHeight = $state(0)
   let distinct = $state(true)
   let query = $state('')
-  let mode = $state<'smart' | 'exact'>('smart')
+  let queryDraft = $state('')
+  let queryTimer: ReturnType<typeof setTimeout> | undefined
+  let mode = $state<'smart' | 'exact'>('exact')
   let sort = $state('relevance')
   let collapse = $state(true)
   let page = $state(0)
   let input = $state('')
   let source = $state<Source>()
   let scope = $state<Collection['scope']>('docket')
-  let limit = $state(40)
+  let limit = $state<number | undefined>(40)
   let since = $state('')
   let scenario = $state<Collection['scenario']>('normal')
   let needsConfirm = $state(false)
@@ -58,6 +61,7 @@
   let request = $state<Collection>()
   let issue = $state('')
   let fileInput: HTMLInputElement
+  let importWorker = $state.raw<Worker>()
   let keyOpen = $state(false)
   let keyDraft = $state('')
   let remember = $state(false)
@@ -97,18 +101,15 @@
           return sort === 'newest' ? b.posted.localeCompare(a.posted) : a.posted.localeCompare(b.posted)
         }),
   )
-  let entries = $derived.by(() => {
-    const groupedResults = new SvelteMap<string, typeof sorted>()
-    for (const record of sorted) {
-      const id = collapse ? (index.get(record.id)?.representative ?? record.id) : record.id
-      const members = groupedResults.get(id) ?? []
-      members.push(record)
-      groupedResults.set(id, members)
-    }
-    return [...groupedResults.values()]
-  })
-  let lastPage = $derived(Math.max(0, Math.ceil(entries.length / pageSize) - 1))
+  let entries = $derived(collapse && index.size ? groupResults(sorted, index) : undefined)
+  let entryCount = $derived(entries?.length ?? sorted.length)
+  let lastPage = $derived(Math.max(0, Math.ceil(entryCount / pageSize) - 1))
   let currentPage = $derived(Math.min(lastPage, page))
+  let visibleEntries = $derived.by(() => {
+    const start = currentPage * pageSize
+    const end = start + pageSize
+    return entries ? entries.slice(start, end) : sorted.slice(start, end).map((record) => [record])
+  })
   let groupFilter = $derived(filters.find((filter) => filter.category === 'group')?.value)
   let topicFilter = $derived(filters.find((filter) => filter.category === 'topic')?.value)
   let dateFilter = $derived(filters.find((filter) => filter.category === 'date'))
@@ -224,8 +225,31 @@
     void focusHeading('topic-evidence')
   }
 
+  function setQuery(value: string, debounce = false) {
+    clearTimeout(queryTimer)
+    queryDraft = value
+    if (debounce && value.trim()) queryTimer = setTimeout(commitQuery, 150)
+    else commitQuery()
+  }
+
+  function commitQuery() {
+    clearTimeout(queryTimer)
+    query = queryDraft
+    page = 0
+  }
+
+  function cancelImport() {
+    importWorker?.terminate()
+    importWorker = undefined
+  }
+
+  onDestroy(() => {
+    clearTimeout(queryTimer)
+    cancelImport()
+  })
+
   function showComments() {
-    query = ''
+    setQuery('')
     sort = 'relevance'
     collapse = false
     page = 0
@@ -268,9 +292,10 @@
   }
 
   function reset() {
+    cancelImport()
     clear()
-    query = ''
-    mode = 'smart'
+    setQuery('')
+    mode = 'exact'
     sort = 'relevance'
     collapse = true
     distinct = true
@@ -282,6 +307,7 @@
     request = undefined
     issue = ''
     reset()
+    mode = 'smart'
     dataset = adapter.example()
     stage = 'topics'
   }
@@ -297,6 +323,7 @@
 
   function resolve() {
     entryError = ''
+    needsConfirm = false
     try {
       source = adapter.resolve(input)
       scope = 'docket'
@@ -317,7 +344,8 @@
 
   async function collect(resume = false) {
     if (!resume) {
-      if (!source) return
+      if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
+        return
       if (limit > 500 && !needsConfirm) {
         needsConfirm = true
         return
@@ -365,21 +393,40 @@
     }
   }
 
-  async function importFile(event: Event) {
+  function importFile(event: Event) {
     const target = event.currentTarget as HTMLInputElement
     const file = target.files?.[0]
     target.value = ''
     if (!file) return
+    cancelImport()
     entryError = ''
     try {
-      const imported = parseImport(file.name, await file.text())
-      stop()
-      issue = ''
-      request = undefined
-      reset()
-      dataset = imported
-      stage = 'browsing'
+      const worker = new Worker(new URL('./import.worker.ts', import.meta.url), { type: 'module' })
+      importWorker = worker
+      worker.onmessage = ({ data }: MessageEvent<{ dataset: Dataset } | { error: string }>) => {
+        if (importWorker !== worker) return
+        cancelImport()
+        if ('error' in data) {
+          entryError = data.error
+          return
+        }
+        stop()
+        issue = ''
+        request = undefined
+        reset()
+        dataset = data.dataset
+        stage = 'browsing'
+      }
+      const fail = () => {
+        if (importWorker !== worker) return
+        cancelImport()
+        entryError = 'Unable to read this file.'
+      }
+      worker.onerror = fail
+      worker.onmessageerror = fail
+      worker.postMessage(file)
     } catch (error) {
+      cancelImport()
       entryError = error instanceof Error ? error.message : 'Unable to read this file.'
     }
   }
@@ -480,6 +527,7 @@
       {#if keyIssue}<p role="alert" class="notice">{keyIssue}</p>{/if}
     </section>
   {/if}
+  {#if importWorker}<p role="status" class="notice">Importing comments…</p>{/if}
   {#if entryError}<p role="alert" class="notice">{entryError}</p>{/if}
 
   {#if !dataset}
@@ -528,7 +576,7 @@
             >
               <div class="controls">
                 <label>
-                  Collection scope <select bind:value={scope}>
+                  Collection scope <select bind:value={scope} onchange={() => (needsConfirm = false)}>
                     <option value="docket">Whole docket</option>{#if source.kind === 'document'}<option
                         value="document"
                       >
@@ -537,11 +585,24 @@
                   </select>
                 </label>
                 <label>
-                  Record limit <input type="number" min="1" max="100000" bind:value={limit} required />
+                  Record limit <input
+                    type="number"
+                    min="1"
+                    max="100000"
+                    bind:value={limit}
+                    oninput={() => (needsConfirm = false)}
+                    required
+                  />
                 </label>
-                <label>Posted on or after <input type="date" bind:value={since} /></label>
                 <label>
-                  Preview behavior <select bind:value={scenario}>
+                  Posted on or after <input
+                    type="date"
+                    bind:value={since}
+                    oninput={() => (needsConfirm = false)}
+                  />
+                </label>
+                <label>
+                  Preview behavior <select bind:value={scenario} onchange={() => (needsConfirm = false)}>
                     <option value="normal">Normal</option><option value="offline">Offline</option><option
                       value="rate-limit"
                     >
@@ -553,7 +614,7 @@
               <p class="muted small">
                 Live demo keys are for small collections. Larger live collections will require a personal key.
               </p>
-              {#if needsConfirm}<p class="notice">
+              {#if needsConfirm && typeof limit === 'number'}<p class="notice">
                   A collection of {limit.toLocaleString()} records may take time and use substantial API quota when
                   live. This preview supplies up to 40 synthetic records.
                 </p>{/if}
@@ -925,7 +986,7 @@
                 value={smartReady ? mode : 'exact'}
                 onchange={(event) => {
                   mode = event.currentTarget.value as typeof mode
-                  page = 0
+                  commitQuery()
                 }}
               >
                 <option value="smart" disabled={!smartReady}>Smart search</option><option value="exact">
@@ -936,8 +997,8 @@
             <label class="query">
               Search inline text <input
                 type="search"
-                bind:value={query}
-                oninput={() => (page = 0)}
+                value={queryDraft}
+                oninput={(event) => setQuery(event.currentTarget.value, true)}
                 placeholder={smartReady && mode === 'smart'
                   ? 'Try bill assistance'
                   : 'Enter a keyword or phrase'}
@@ -950,8 +1011,7 @@
               {#each Object.keys(dataset.smartQueries) as item (item)}<button
                   class="link example-query"
                   onclick={() => {
-                    query = item
-                    page = 0
+                    setQuery(item)
                   }}
                 >
                   {item}
@@ -961,7 +1021,7 @@
               class="link"
               onclick={() => {
                 mode = 'exact'
-                page = 0
+                commitQuery()
               }}
             >
               Search all comment text
@@ -1068,8 +1128,8 @@
             {#if !unsupportedQuery}
               <strong>{returned.length}</strong>
               {query.trim() && smartMode ? 'ranked example submissions' : 'matching submissions'}{collapse &&
-              entries.length !== returned.length
-                ? ` shown in ${entries.length} results`
+              entryCount !== returned.length
+                ? ` shown in ${entryCount} results`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
           </p>
@@ -1088,7 +1148,7 @@
             </label>
           </div>
         </div>
-        {#if query.trim() && returned.length}
+        {#if queryDraft === query && query.trim() && returned.length}
           <details class="download result-download">
             <summary>
               Download {returned.length} search {returned.length === 1 ? 'result' : 'results'}{dataset.partial
@@ -1101,10 +1161,10 @@
             </div>
           </details>
         {/if}
-        {#if !entries.length && !unsupportedQuery}<p class="empty">
+        {#if !entryCount && !unsupportedQuery}<p class="empty">
             No comments match this search and selection.
           </p>{/if}
-        {#each entries.slice(currentPage * pageSize, (currentPage + 1) * pageSize) as members (members[0].id)}
+        {#each visibleEntries as members (members[0].id)}
           <CommentCard record={members[0]} query={query.trim()} />
           {#if members.length > 1}
             <details class="similar">
