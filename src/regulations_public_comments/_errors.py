@@ -10,7 +10,10 @@ class DownloaderError(RuntimeError):
 
 
 class IncompleteDownloadError(DownloaderError):
-    """The download ended before all requested records could be collected."""
+    """The download ended before all requested records could be collected.
+
+    partial_summary contains saved and skipped IDs when write progress is available.
+    """
 
     partial_summary: DownloadSummary | None = None
 
@@ -25,7 +28,12 @@ class PaginationError(IncompleteDownloadError):
 
 @dataclass(frozen=True, slots=True)
 class DownloadFailure:
-    """Records persisted before a download stopped and IDs from the failed batch."""
+    """Records persisted before a download stopped and IDs from the failed batch.
+
+    failed_id identifies the resource being retrieved when known. sqlite_only_ids
+    lists rows committed to SQLite before the matching CSV write failed. batch_ids
+    lists the IDs involved in a failed write.
+    """
 
     summary: DownloadSummary
     failed_id: str | None
