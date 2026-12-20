@@ -1,6 +1,6 @@
 [project]
 name = "regulations-public-comments"
-version = "0.1.0"
+version = "2.0.0"
 description = "Download public comments, documents, and dockets from Regulations.gov."
 readme = "README.md"
 license = "MIT"

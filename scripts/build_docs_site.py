@@ -14,6 +14,7 @@ REPOSITORY = "https://github.com/willjobs/regulations-public-comments"
 PAGES = {
     "README.md": ("index.html", "Quick start"),
     "docs/installation.md": ("docs/installation.html", "Installation"),
+    "docs/migration.md": ("docs/migration.html", "Migration from 1.x"),
     "docs/examples.md": ("docs/examples.html", "Examples"),
     "docs/exports.md": ("docs/exports.html", "Exports"),
     "docs/export-columns.md": ("docs/export-columns.html", "Export columns"),
