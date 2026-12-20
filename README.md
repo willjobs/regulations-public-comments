@@ -1,11 +1,11 @@
 # Downloading public comment data from Regulations.gov
 
-Download public comments, documents, and dockets from Regulations.gov.
+Download public comments, documents, and dockets from Regulations.gov. [Browse the documentation](https://willjobs.com/regulations-public-comments/).
 
 - [Examples](docs/examples.md) and [Jupyter notebook](examples/Examples.ipynb)
 - [CSV and SQLite exports](docs/exports.md)
 - [Large and interrupted downloads](docs/large-downloads.md)
-- [API reference](documentation.html) (open the downloaded HTML file in a browser)
+- [API reference](https://willjobs.com/regulations-public-comments/documentation.html)
 - [Skill for Codex and Claude Code](docs/agent-skill.md)
 
 ## Quick start
@@ -108,7 +108,9 @@ uv run --offline --no-sync pytest --cov=regulations_public_comments
 
 The test suite replays sanitized API recordings and uses mock responses. It runs without an API key and blocks network connections. To build a wheel and source distribution locally, run `uv build --no-sources`.
 
-Regenerate the API reference and export column lists with `uv run python scripts/generate_api_docs.py`. CI checks both files with the same command and `--check`. To run the optional live smoke test, set `REGULATIONS_GOV_API_KEY` and run `REGULATIONS_RUN_LIVE_TESTS=1 uv run pytest -m live`. This sends one request to Regulations.gov. CI uses the recorded fixtures.
+Regenerate the API reference and export column lists with `uv run python scripts/generate_api_docs.py`. CI checks both files with the same command and `--check`.
+
+Build the GitHub Pages site locally with `uv run --locked --with mistune==3.4.0 python scripts/build_docs_site.py _site`. GitHub Actions builds it on pull requests and publishes it after changes land on `master`. The repository's Pages source is GitHub Actions. To run the optional live smoke test, set `REGULATIONS_GOV_API_KEY` and run `REGULATIONS_RUN_LIVE_TESTS=1 uv run pytest -m live`. This sends one request to Regulations.gov. CI uses the recorded fixtures.
 
 The [notebooks](examples/) are optional. To run them, install Jupyter and pandas in an environment that also has the package installed. The historical [API experiments](examples/Tests.ipynb) make real API requests and can use substantial quota.
 
