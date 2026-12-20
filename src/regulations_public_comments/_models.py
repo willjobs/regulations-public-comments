@@ -37,7 +37,12 @@ def resource_collection(data_type: str) -> ResourceCollection:
 
 @dataclass(frozen=True)
 class DownloadSummary:
-    """Newly saved resources, unavailable IDs, and IDs reused from SQLite."""
+    """Newly saved resources, unavailable IDs, and IDs reused from SQLite.
+
+    collected_ids lists IDs saved during this run. missing_ids and duplicate_ids
+    list IDs skipped because the API reported them as missing or duplicate
+    resources. resumed_ids lists IDs reused from the SQLite destination.
+    """
 
     collected_ids: tuple[str, ...]
     missing_ids: tuple[str, ...]
@@ -46,6 +51,7 @@ class DownloadSummary:
 
     @property
     def complete(self) -> bool:
+        """Whether the download finished without skipping any missing or duplicate IDs."""
         return not (self.missing_ids or self.duplicate_ids)
 
 
