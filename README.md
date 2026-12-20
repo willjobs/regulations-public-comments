@@ -10,65 +10,23 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 
 ## Quick start
 
-### Install with pip
-
-Use Python 3.11 through 3.15. From a clone, create a virtual environment and install the package with pip.
-
-```sh
-git clone https://github.com/willjobs/regulations-public-comments.git
-cd regulations-public-comments
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install .
-```
-
-On Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` in place of the `source` command.
-
-Use `python -m pip install -e .` if you want Python to pick up local source changes. For a direct install from GitHub, with Git installed, run:
+With Git and Python 3.11 or newer, run this in a virtual environment:
 
 ```sh
 python -m pip install git+https://github.com/willjobs/regulations-public-comments.git
 ```
 
-### Install with uv
+See [Installation](docs/installation.md) for uv, Windows setup, and editable installs.
 
-Install uv, then clone the repo and set up the project's virtual environment. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
-
-```sh
-git clone https://github.com/willjobs/regulations-public-comments.git
-cd regulations-public-comments
-uv sync
-uv run regulations-public-comments --help
-```
-
-To install the CLI directly from GitHub so you can run it outside the checkout, use:
+If you have a document ID, you can download its comments from the command line:
 
 ```sh
-uv tool install git+https://github.com/willjobs/regulations-public-comments.git
-regulations-public-comments --help
-```
-
-If your shell cannot find the command, run `uv tool update-shell` and open a new terminal.
-
-### Download comments
-
-[Get a Regulations.gov API key](https://open.gsa.gov/api/regulationsgov/#getting-started) for bulk downloads. `DEMO_KEY` works for small experiments.
-
-```sh
-regulations-public-comments --key DEMO_KEY --docket FDA-2021-N-0270
 regulations-public-comments --key DEMO_KEY --document FDA-2009-N-0501-0012
-python -m regulations_public_comments --help
 ```
 
-The CLI writes a CSV named after the docket or document in the current directory. You can set `REGULATIONS_GOV_API_KEY` and omit `--key` to keep your key out of the command line. An explicit `--key` takes precedence.
+This writes `FDA-2009-N-0501-0012.csv` in the current directory. Use `--docket` with a docket ID to download comments across its documents. For bulk downloads, [get an API key](https://open.gsa.gov/api/regulationsgov/#getting-started), set `REGULATIONS_GOV_API_KEY`, and omit `--key`.
 
-Copy [`.env.example`](.env.example) to `.env` to try the public `DEMO_KEY`. Replace it with your own key for bulk downloads. Git ignores `.env`. The CLI reads its process environment, so use `--env-file` to load the file with uv.
-
-```sh
-uv run --env-file .env regulations-public-comments --docket FDA-2021-N-0270
-```
-
-Use the Python API if you want to choose the output path, write to SQLite, or inspect the download summary.
+If you’re working in Python, you can write the comments to SQLite and check whether the download completed:
 
 ```python
 import os
@@ -77,15 +35,14 @@ from regulations_public_comments import CommentsDownloader
 
 with CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"]) as downloader:
     summary = downloader.gather_comments_by_document(
-        "FDA-2009-N-0501-0012",
-        csv_filename="comments.csv",
+        "FDA-2009-N-0501-0012", db_filename="comments.db"
     )
-    print(len(summary.collected_ids), summary.complete)
+
+print(len(summary.collected_ids), "comments collected")
+print("Complete:", summary.complete)
 ```
 
-After installing the package, existing source checkouts can still use `from comments_downloader import CommentsDownloader` or run `python comments_downloader.py` from the checkout. Use the package import and installed command in new code.
-
-See the [examples](docs/examples.md) to download comments for several dockets or documents, or to search by date and agency.
+The comment text is in the `comment` column of `comments_detail`. See the [examples guide](docs/examples.md) for multiple dockets, filtered searches, and the [Jupyter notebook](examples/Examples.ipynb).
 
 ## What is this?
 

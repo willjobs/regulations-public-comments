@@ -13,6 +13,7 @@ from generate_api_docs import ROOT, render_reference, render_schema
 REPOSITORY = "https://github.com/willjobs/regulations-public-comments"
 PAGES = {
     "README.md": ("index.html", "Quick start"),
+    "docs/installation.md": ("docs/installation.html", "Installation"),
     "docs/examples.md": ("docs/examples.html", "Examples"),
     "docs/exports.md": ("docs/exports.html", "Exports"),
     "docs/export-columns.md": ("docs/export-columns.html", "Export columns"),
