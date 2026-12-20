@@ -2,7 +2,11 @@
   import type { CommentRecord } from './contracts'
   import { clip } from './selectors'
 
-  let { record, expanded = false, query = '' }: { record: CommentRecord; expanded?: boolean; query?: string } = $props()
+  let {
+    record,
+    expanded = false,
+    query = '',
+  }: { record: CommentRecord; expanded?: boolean; query?: string } = $props()
   let snippet = $derived.by(() => {
     const text = record.text ?? 'Inline text unavailable.'
     const position = query ? text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1
@@ -26,10 +30,16 @@
     <p class="original">{record.text ?? 'Inline text unavailable.'}</p>
   {:else}
     <p class="original">{snippet}</p>
-    <details><summary>Read full comment</summary><p class="original">{record.text}</p></details>
+    <details>
+      <summary>Read full comment</summary>
+      <p class="original">{record.text}</p>
+    </details>
   {/if}
   <div class="record-meta">
-    {#if record.attachmentCount !== undefined}<span>{record.attachmentCount} {record.attachmentCount === 1 ? 'attachment' : 'attachments'}</span>{/if}
+    {#if record.attachmentCount !== undefined}<span>
+        {record.attachmentCount}
+        {record.attachmentCount === 1 ? 'attachment' : 'attachments'}
+      </span>{/if}
     {#if record.source}<a href={record.source}>Official comment</a>{/if}
     {#each record.attachmentLinks as link, index (link)}
       <a href={link}>Attachment file {index + 1}</a>

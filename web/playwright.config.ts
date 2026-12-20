@@ -10,7 +10,8 @@ export default defineConfig({
     launchOptions: { executablePath: process.env.EXPLORER_CHROMIUM },
   },
   webServer: {
-    command: 'npm run build && vite preview --bypass-lock --host 127.0.0.1 --port 4173 --strictPort --base /regulations-public-comments/explorer/',
+    command:
+      'npm run build && vite preview --bypass-lock --host 127.0.0.1 --port 4173 --strictPort --base /regulations-public-comments/explorer/',
     url,
   },
 })

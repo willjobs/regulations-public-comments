@@ -2,7 +2,15 @@
   import type { CommentRecord, Dataset, Message } from './contracts'
   import { clip, topicLabel, unassigned } from './selectors'
 
-  let { dataset, points, representatives, selected, selectedTopic, inspect, selectTopics }: {
+  let {
+    dataset,
+    points,
+    representatives,
+    selected,
+    selectedTopic,
+    inspect,
+    selectTopics,
+  }: {
     dataset: Dataset
     points: Message[]
     representatives: Map<string, CommentRecord>
@@ -23,11 +31,11 @@
   let drag: { x: number; y: number; originalX: number; originalY: number } | undefined
   let areaIds = $state<string[]>()
   let listPage = $state(0)
-  let listed = $derived(areaIds ? points.filter(point => areaIds?.includes(point.representative)) : points)
+  let listed = $derived(areaIds ? points.filter((point) => areaIds?.includes(point.representative)) : points)
   let page = $derived(Math.min(listPage, Math.max(0, Math.ceil(listed.length / 10) - 1)))
   const position = (point: readonly [number, number]) => ({
-    x: width / 2 + (point[0] - .5) * (width - 44) * zoom + pan.x,
-    y: height / 2 + (point[1] - .5) * (height - 36) * zoom + pan.y,
+    x: width / 2 + (point[0] - 0.5) * (width - 44) * zoom + pan.x,
+    y: height / 2 + (point[1] - 0.5) * (height - 36) * zoom + pan.y,
   })
 
   $effect(() => {
@@ -40,11 +48,14 @@
     for (const message of points) {
       if (!message.point) continue
       const { x, y } = position(message.point)
-      const active = message.representative === selected || message === hovered || areaIds?.includes(message.representative)
+      const active =
+        message.representative === selected ||
+        message === hovered ||
+        areaIds?.includes(message.representative)
       ctx.beginPath()
       ctx.arc(x, y, active ? 9 : 6, 0, 2 * Math.PI)
-      ctx.fillStyle = dataset.topics.find(topic => topic.id === message.topic)?.color ?? '#788781'
-      ctx.globalAlpha = selectedTopic && (message.topic ?? unassigned) !== selectedTopic ? .25 : 1
+      ctx.fillStyle = dataset.topics.find((topic) => topic.id === message.topic)?.color ?? '#788781'
+      ctx.globalAlpha = selectedTopic && (message.topic ?? unassigned) !== selectedTopic ? 0.25 : 1
       ctx.fill()
       if (active) {
         ctx.strokeStyle = '#213c38'
@@ -64,7 +75,7 @@
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
   }
   function nearest(x: number, y: number) {
-    return points.find(message => {
+    return points.find((message) => {
       const point = position(message.point!)
       return Math.hypot(x - point.x, y - point.y) < 15
     })
@@ -89,11 +100,17 @@
   function end() {
     if (area) {
       const { x, y, endX, endY } = area
-      areaIds = points.filter(message => {
-        const point = position(message.point!)
-        return point.x >= Math.min(x, endX) && point.x <= Math.max(x, endX)
-          && point.y >= Math.min(y, endY) && point.y <= Math.max(y, endY)
-      }).map(point => point.representative)
+      areaIds = points
+        .filter((message) => {
+          const point = position(message.point!)
+          return (
+            point.x >= Math.min(x, endX) &&
+            point.x <= Math.max(x, endX) &&
+            point.y >= Math.min(y, endY) &&
+            point.y <= Math.max(y, endY)
+          )
+        })
+        .map((point) => point.representative)
       listPage = 0
       area = undefined
     }
@@ -103,37 +120,110 @@
 
 <section aria-label="Topic map">
   <div class="section-head">
-    <div><h2>Topic map</h2><p class="muted">{points.length} distinct messages · {dataset.projection} projection</p></div>
-    <div class="controls">
-      <label>Pointer mode <select bind:value={mode}><option value="inspect">Inspect</option><option value="pan">Pan</option><option value="area">Select area</option></select></label>
-      <button aria-label="Zoom in" disabled={zoom >= 4} onclick={() => zoom = Math.min(4, zoom * 1.35)}>+</button>
-      <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => zoom = Math.max(1, zoom / 1.35)}>−</button>
-      <button onclick={() => { zoom = 1; pan = { x: 0, y: 0 }; areaIds = undefined }}>Reset map</button>
+    <div>
+      <h2>Topic map</h2>
+      <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
     </div>
+    <a
+      href="#topic-list"
+      onclick={(event) => {
+        event.preventDefault()
+        document.getElementById('topic-list')?.focus()
+      }}
+    >
+      Jump to topic list
+    </a>
   </div>
+  <details
+    class="map-tools"
+    ontoggle={(event) => {
+      if (!event.currentTarget.open) mode = 'inspect'
+    }}
+  >
+    <summary>Map tools</summary>
+    <div class="controls">
+      <label>
+        Pointer mode <select bind:value={mode}>
+          <option value="inspect">Inspect</option><option value="pan">Pan</option><option value="area">
+            Select area
+          </option>
+        </select>
+      </label>
+      <button aria-label="Zoom in" disabled={zoom >= 4} onclick={() => (zoom = Math.min(4, zoom * 1.35))}>
+        +
+      </button>
+      <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom / 1.35))}>
+        −
+      </button>
+      <button
+        onclick={() => {
+          zoom = 1
+          pan = { x: 0, y: 0 }
+          areaIds = undefined
+          mode = 'inspect'
+        }}
+      >
+        Reset map
+      </button>
+    </div>
+  </details>
   <div class="map-frame" bind:clientWidth={width} bind:clientHeight={height}>
-    <canvas bind:this={canvas} aria-hidden="true" onpointerdown={start} onpointermove={move}
-      onpointerup={end} onpointercancel={() => { area = undefined; drag = undefined }}
-      onpointerleave={() => hovered = undefined} style:touch-action={mode === 'inspect' ? 'pan-y' : 'none'}></canvas>
+    <canvas
+      bind:this={canvas}
+      aria-hidden="true"
+      onpointerdown={start}
+      onpointermove={move}
+      onpointerup={end}
+      onpointercancel={() => {
+        area = undefined
+        drag = undefined
+      }}
+      onpointerleave={() => (hovered = undefined)}
+      style:touch-action={mode === 'inspect' ? 'pan-y' : 'none'}
+    ></canvas>
   </div>
-  <p class="map-preview muted" aria-live="polite">{hovered ? clip(representatives.get(hovered.representative)?.text ?? hovered.representative) : 'Select a point or open the map message list to inspect its text.'}</p>
-  <p class="muted">Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure differences precisely.</p>
-  {#if areaIds}<button onclick={() => { areaIds = undefined; listPage = 0 }}>Clear area selection ({listed.length})</button>{/if}
+  <p class="map-preview muted" aria-live="polite">
+    {hovered
+      ? clip(representatives.get(hovered.representative)?.text ?? hovered.representative)
+      : 'Select a point or open the map message list to inspect its text.'}
+  </p>
+  <p class="muted">
+    Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
+    differences precisely.
+  </p>
+  {#if areaIds}<button
+      onclick={() => {
+        areaIds = undefined
+        listPage = 0
+      }}
+    >
+      Clear area selection ({listed.length})
+    </button>{/if}
   <details open={areaIds !== undefined}>
     <summary>Map message list ({listed.length})</summary>
     <ul class="point-list">
       {#each listed.slice(page * 10, page * 10 + 10) as message (message.representative)}
         <li>
-          <button class="link" aria-pressed={selected === message.representative} onclick={() => inspect(message)}>
+          <button
+            class="link"
+            aria-pressed={selected === message.representative}
+            onclick={() => inspect(message)}
+          >
             {clip(representatives.get(message.representative)?.text ?? message.representative, 90)}
           </button>
-          <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>{topicLabel(dataset, message.topic ?? unassigned)}</button>
+          <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
+            Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
+          </button>
         </li>
       {/each}
     </ul>
     {#if listed.length > 10}
-      <div class="controls"><button disabled={!page} onclick={() => listPage = page - 1}>Previous</button>
-        <button disabled={(page + 1) * 10 >= listed.length} onclick={() => listPage = page + 1}>Next</button></div>
+      <div class="controls">
+        <button disabled={!page} onclick={() => (listPage = page - 1)}>Previous</button>
+        <button disabled={(page + 1) * 10 >= listed.length} onclick={() => (listPage = page + 1)}>
+          Next
+        </button>
+      </div>
     {/if}
   </details>
 </section>

@@ -69,5 +69,10 @@ export interface ExplorerAdapter {
   example(): Dataset
   resolve(input: string): Source
   validateKey(candidate: string): Promise<boolean>
-  collect(request: Collection, signal: AbortSignal, emit: (event: AdapterEvent) => void, resumeAt?: number): Promise<void>
+  collect(
+    request: Collection,
+    signal: AbortSignal,
+    emit: (event: AdapterEvent) => void,
+    resumeAt?: number,
+  ): Promise<void>
 }

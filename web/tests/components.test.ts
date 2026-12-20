@@ -9,20 +9,32 @@ afterEach(cleanup)
 
 test('renders comment HTML as plain text and exposes supplied metadata and official links', () => {
   const text = '<img src=x onerror=alert(1)>'
-  const { container } = render(Record, { record: {
-    id: 'SAMPLE-008', text, posted: '2025-01-01', parent: 'parent',
-    attachmentLinks: ['https://downloads.regulations.gov/sample/attachment_1.pdf'],
-  } })
+  const { container } = render(Record, {
+    record: {
+      id: 'SAMPLE-008',
+      text,
+      posted: '2025-01-01',
+      parent: 'parent',
+      attachmentLinks: ['https://downloads.regulations.gov/sample/attachment_1.pdf'],
+    },
+  })
   expect(screen.getByText(text)).toBeTruthy()
   expect(container.querySelector('img')).toBeNull()
   expect(screen.getByText('Document parent')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Attachment file 1' }).getAttribute('href')).toContain('downloads.regulations.gov')
+  expect(screen.getByRole('link', { name: 'Attachment file 1' }).getAttribute('href')).toContain(
+    'downloads.regulations.gov',
+  )
 })
 
 test('choosing a dated bar emits an inclusive filter with the posted date field', async () => {
   const filters: Filter[] = []
-  render(Timeline, { records: example.records, dataset: example, index: indexMessages(example.messages),
-    grouped: true, apply: (filter: Filter) => filters.push(filter) })
+  render(Timeline, {
+    records: example.records,
+    dataset: example,
+    index: indexMessages(example.messages),
+    grouped: true,
+    apply: (filter: Filter) => filters.push(filter),
+  })
   await fireEvent.click(screen.getByRole('button', { name: /^2025-04-01: 3 total/ }))
   expect(filters[0]).toMatchObject({ category: 'date', value: 'posted/2025-04-01/2025-04-01' })
 })

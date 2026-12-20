@@ -4,12 +4,14 @@ The Svelte, TypeScript and Vite site is a static preview. It includes a fictiona
 
 ## Run and verify
 
-Use Node 22.12+.
+Use Node 24, matching CI.
 
 ```sh
 cd web
 npm ci
 npm run dev
+npm run lint
+npm run format:check
 npm run check
 npm test
 npx playwright install chromium
@@ -22,9 +24,9 @@ The browser suite serves the production build at `/regulations-public-comments/e
 
 ## Explore the fixture
 
-Open the example, choose Form Letters, and select the first excerpt. You can read its representative comment and browse individual matching submissions. Return to Overview to see the activity for that selection. In Topics, select a map point or open its keyboard-accessible message list. In Comments, try **bill assistance** in Smart mode or **budget worksheet** in Exact mode to find a matching member of the largest group.
+Open the example and choose **View 16 submissions** from the Overview finding. You can read the representative comment and browse the matching submissions in **Repeated messages**. Use **Filter by this group** to apply it across views or **View group activity** to see its timeline. In Topics, select a map point or open its keyboard-accessible message list. In Comments, try **bill assistance** in Smart mode or **budget worksheet** in Exact mode to find a matching member of the largest group.
 
-The example covers 40 fictional submissions across two fictional documents. Three lack inline text. The supplied group and topic memberships, map coordinates, and ranked Smart results are illustrative. A map point represents one distinct message. Topic counts can use distinct messages or individual submissions. Filters intersect, with one value per category. Date bins use inclusive UTC dates. Export scopes use the shared filters or all loaded records. The search query applies within the Comments view.
+The example covers 40 fictional submissions across two fictional documents. Three lack inline text. The supplied group and topic memberships, map coordinates, and ranked Smart results are illustrative. A map point represents one distinct message. Topic counts can use distinct messages or individual submissions. Filters intersect, with one value per category. Date bins use inclusive UTC dates. Inspecting a group, topic or message leaves the shared filters in place. Use the explicit filter action to apply an inspection across views. Group and topic rankings retain their comparison basis across their own filter. The timeline keeps other dates visible when a date is selected. Dataset downloads use shared filters or all loaded records. Search downloads contain the exact returned rows in the displayed order, including grouped members. Partial downloads are labeled on screen and in their filenames.
 
 ## Import and collection
 
