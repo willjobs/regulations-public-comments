@@ -1,0 +1,145 @@
+import Papa from 'papaparse'
+import type { CommentRecord, Dataset } from './contracts'
+import { commentPattern } from './adapter'
+
+type Row = Record<string, unknown>
+const isRow = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value)
+const key = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
+const ids = ['commentid', 'id', 'trackingnumber']
+const field = (row: Row, ...names: string[]) => {
+  for (const name of names) {
+    const value = row[name]
+    if (value == null || value === '') continue
+    if (typeof value !== 'string') throw new Error(`Invalid value for ${name}.`)
+    if (value.trim()) return value
+  }
+}
+function date(value?: string) {
+  if (!value) return
+  const day = value.slice(0, 10)
+  const calendar = new Date(day)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(+calendar) || calendar.toISOString().slice(0, 10) !== day) {
+    throw new Error('Invalid comment date. Use an ISO date.')
+  }
+  if (value.length === 10) return day
+  const timestamp = value.replace(' ', 'T')
+  const utc = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : timestamp + 'Z')
+  if (!Number.isFinite(+utc)) throw new Error('Invalid comment timestamp. Use an ISO timestamp.')
+  return utc.toISOString().slice(0, 10)
+}
+
+function attachmentUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return ['https://www.regulations.gov', 'https://regulations.gov', 'https://downloads.regulations.gov'].includes(url.origin)
+      && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+export function parseImport(name: string, data: string) {
+  let rows: unknown[]
+  let partial = false
+  if (/\.csv$/i.test(name)) {
+    const parsed = Papa.parse<Row>(data, { header: true, skipEmptyLines: 'greedy', transformHeader: key })
+    if (parsed.errors.length) throw new Error(parsed.errors[0].message)
+    if (!parsed.meta.fields?.some(column => ids.includes(column))) throw new Error('CSV needs a Comment ID column.')
+    rows = parsed.data
+  } else if (/\.json$/i.test(name)) {
+    const value: unknown = JSON.parse(data)
+    const envelope = isRow(value) && isRow(value.dataset) ? value.dataset : value
+    if (isRow(envelope) && envelope.schema_version !== undefined && envelope.schema_version !== '1.0') {
+      throw new Error('Unsupported analytics dataset schema version.')
+    }
+    partial = isRow(envelope) && envelope.status === 'partial'
+    const payload = isRow(envelope) ? envelope.data ?? envelope.comments : envelope
+    const entries = isRow(payload) && payload.type === 'comments' ? [payload] : payload
+    if (!Array.isArray(entries)) throw new Error('JSON needs a comment array or a data/comments array.')
+    rows = entries
+  } else {
+    throw new Error('Choose a CSV or JSON file.')
+  }
+  const records = new Map<string, CommentRecord>()
+  let missing = 0
+  let duplicates = 0
+  for (const entry of rows) {
+    if (!isRow(entry)) throw new Error('Each comment must be an object.')
+    if (entry.type !== undefined && entry.type !== 'comments') throw new Error('Expected comment resources.')
+    const row = Object.fromEntries(Object.entries({
+      ...entry, ...(isRow(entry.attributes) ? entry.attributes : {}),
+    }).map(([name, value]) => [key(name), value]))
+    const id = field(row, ...ids)?.trim()
+    if (!id) { missing++; continue }
+    const attachments: unknown = typeof row.attachments === 'string' && row.attachments.trim()
+      ? JSON.parse(row.attachments) : row.attachments
+    if (attachments != null && attachments !== '' && !Array.isArray(attachments)) throw new Error('Invalid attachments list.')
+    const rawLinks = row.attachmentlinks ?? row.attachmenturls
+    if (rawLinks != null && typeof rawLinks !== 'string' && !Array.isArray(rawLinks)) throw new Error('Invalid attachment links.')
+    const attachmentLinks = [...new Set([
+      ...(Array.isArray(rawLinks) ? rawLinks : typeof rawLinks === 'string' ? rawLinks.split('|') : []),
+      ...(Array.isArray(attachments) ? attachments.flatMap(attachment =>
+        isRow(attachment) && Array.isArray(attachment.fileFormats)
+          ? attachment.fileFormats.map(format => isRow(format) ? format.fileUrl : undefined)
+          : []) : []),
+    ].filter(attachmentUrl))]
+    const suppliedCount = row.attachmentcount
+    const attachmentCount = suppliedCount != null && suppliedCount !== '' ? Number(suppliedCount) :
+      Array.isArray(attachments) ? attachments.length : attachmentLinks.length || undefined
+    if (attachmentCount !== undefined && (!Number.isSafeInteger(attachmentCount) || attachmentCount < 0 || typeof suppliedCount === 'boolean')) {
+      throw new Error('Attachment count must be a nonnegative integer.')
+    }
+    const record: CommentRecord = {
+      id, title: field(row, 'title'), text: field(row, 'comment', 'commenttext', 'text'),
+      posted: date(field(row, 'posteddate', 'postedat', 'posted')), received: date(field(row, 'receiveddate', 'received', 'receivedate', 'receivedat')),
+      docket: field(row, 'docketid', 'docket'), parent: field(row, 'commentondocumentid', 'documentid', 'parent', 'parentdocumentid'),
+      parentObject: field(row, 'commenton', 'documentobjectid', 'parentobject'),
+      organization: field(row, 'organization', 'organizationname'),
+      submitter: field(row, 'submitter', 'submittername', 'author') ?? ([field(row, 'firstname'), field(row, 'lastname')].filter(Boolean).join(' ') || undefined),
+      attachmentCount, attachmentLinks,
+      source: commentPattern.test(id) ? `https://www.regulations.gov/comment/${id}` : undefined,
+    }
+    const previous = records.get(id)
+    if (previous) {
+      duplicates++
+      // Detail rows can supply text and metadata absent in a header row.
+      records.set(id, {
+        ...previous,
+        ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)),
+        attachmentLinks: [...new Set([...previous.attachmentLinks, ...attachmentLinks])],
+      })
+    } else records.set(id, record)
+  }
+  if (rows.length && !records.size) throw new Error(`No usable comment IDs in ${missing} rows.`)
+  const result = [...records.values()]
+  const dataset: Dataset = {
+    title: name,
+    description: `Local import · ${result.some(record => record.text) ? 'Inline text available' : 'Metadata only'} · ${missing} missing IDs skipped · ${duplicates} duplicate rows merged`,
+    records: result, partial, origin: 'import', topics: [], messages: [], smartQueries: {},
+  }
+  return dataset
+}
+
+export function encodeExport(records: CommentRecord[], format: 'csv' | 'json') {
+  const fields = ['commentId', 'title', 'comment', 'postedDate', 'receiveDate', 'docketId', 'commentOnDocumentId', 'commentOn', 'organization', 'submitter', 'attachmentCount', 'attachmentLinks']
+  const data = records.map(record => [
+    record.id, record.title, record.text, record.posted, record.received, record.docket,
+    record.parent, record.parentObject, record.organization, record.submitter, record.attachmentCount,
+    record.attachmentLinks.join('|'),
+  ])
+  return format === 'csv'
+    ? Papa.unparse({ fields, data }, { escapeFormulae: true })
+    : JSON.stringify(data.map(row => Object.fromEntries(fields.map((column, index) => [column, row[index]]))), null, 2)
+}
+
+export function download(records: CommentRecord[], format: 'csv' | 'json') {
+  const url = URL.createObjectURL(new Blob([encodeExport(records, format)], {
+    type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
+  }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `public-comments.${format}`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

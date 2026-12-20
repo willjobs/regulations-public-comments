@@ -1,0 +1,59 @@
+import { expect, test } from 'vitest'
+import { adapter } from '../src/adapter'
+import { encodeExport, parseImport } from '../src/files'
+import { countUnits, indexMessages, matches, search } from '../src/selectors'
+
+test('resolves approved source URLs and rejects arbitrary host, credentials, and route', () => {
+  expect(adapter.resolve('https://www.regulations.gov/document/EPA-HQ-2024-0001-1234?q=1')).toMatchObject({
+    docket: 'EPA-HQ-2024-0001', kind: 'document',
+  })
+  expect(adapter.resolve('https://www.regulations.gov/document/EPA-HQ-OAR-2024-0001-1234')).toMatchObject({
+    docket: 'EPA-HQ-OAR-2024-0001', kind: 'document',
+  })
+  expect(adapter.resolve('FTC-2024-0001')).toMatchObject({ kind: 'docket' })
+  for (const url of ['https://www.regulations.gov.example/docket/EPA-HQ-2024-0001',
+    'https://user@www.regulations.gov/docket/EPA-HQ-2024-0001',
+    'https://www.regulations.gov/comment/EPA-HQ-2024-0001-1234']) {
+    expect(() => adapter.resolve(url)).toThrow()
+  }
+})
+
+test('imports package fields and multiline text, reports missing and duplicate records, and round trips both formats', () => {
+  const dataset = parseImport('sample.csv', 'Comment ID,Comment On Document ID,Comment,Posted Date,Organization,Attachment Count\r\nEPA-HQ-2024-0001-0088,SAMPLE-PARENT,,2024-01-01,,0\r\nEPA-HQ-2024-0001-0088,,"Line one\r\nLine two",,Test Org,2\r\n,,missing,,,\r\n')
+  expect(dataset.description).toContain('1 missing IDs skipped · 1 duplicate rows merged')
+  expect(dataset.records[0]).toMatchObject({ text: 'Line one\r\nLine two', parent: 'SAMPLE-PARENT', organization: 'Test Org', attachmentCount: 2 })
+  for (const format of ['csv', 'json'] as const) {
+    expect(parseImport(`again.${format}`, encodeExport(dataset.records, format)).records).toEqual(dataset.records)
+  }
+  expect(parseImport('empty.csv', 'commentId,comment\n').records).toEqual([])
+  expect(() => parseImport('invalid.json', '[{"id":5}]')).toThrow()
+  expect(() => parseImport('invalid.csv', 'title\nHello')).toThrow()
+})
+
+test('filters use fixture assignments and keep a group distinct even when its representative is out of scope', () => {
+  const dataset = adapter.example()
+  const index = indexMessages(dataset.messages)
+  const selected = dataset.records.filter(record => matches(record, [
+    { category: 'topic', value: 'notice', label: '' },
+    { category: 'date', value: 'posted/2025-04-06/2025-04-06', label: '' },
+  ], index))
+  expect(selected.map(record => record.id)).toEqual(['SAMPLE-006', 'SAMPLE-012'])
+  expect(countUnits(selected, index, true)).toBe(1)
+  expect(countUnits(selected, index, false)).toBe(2)
+  expect(search(dataset, selected, 'smart', 'bill assistance').map(record => record.id)).toEqual(['SAMPLE-006'])
+  expect(search(dataset, selected, 'exact', 'budget worksheet').map(record => record.id)).toEqual(['SAMPLE-006'])
+})
+
+test('imports the checked-in Phase 1 dataset envelope and uses UTC for offset-aware dates', async () => {
+  const { readFileSync } = await import('node:fs')
+  const data = readFileSync('../examples/analytics/synthetic.json', 'utf8')
+  const dataset = parseImport('phase-one.json', data)
+  expect(dataset.records[0]).toMatchObject({
+    id: 'SYN-00', docket: 'SYN-DOCKET', parent: 'SYN-DOC-1', parentObject: 'source-doc-1',
+    posted: '2025-05-01', received: '2025-04-26', submitter: 'Rowan', attachmentCount: 0,
+  })
+  expect(dataset.records[0].source).toBeUndefined()
+  expect(parseImport('offset.json', '{"schema_version":"1.0","status":"partial","comments":[{"id":"local","posted_at":"2025-04-30T23:30:00-02:00"}]}')).toMatchObject({
+    partial: true, records: [{ posted: '2025-05-01' }],
+  })
+})

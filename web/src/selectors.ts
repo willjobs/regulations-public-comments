@@ -1,0 +1,58 @@
+import type { CommentRecord, Dataset, Message } from './contracts'
+
+export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment'
+export interface Filter {
+  category: Category
+  value: string
+  label: string
+}
+export type DateField = 'posted' | 'received'
+export const unassigned = 'unassigned'
+
+export function indexMessages(messages: Message[]) {
+  return new Map(messages.flatMap(message => message.members.map(id => [id, message] as const)))
+}
+
+export function matches(record: CommentRecord, filters: Filter[], index: Map<string, Message>) {
+  const message = index.get(record.id)
+  return filters.every(filter => {
+    switch (filter.category) {
+      case 'topic': return !!record.text && (message?.topic ?? unassigned) === filter.value
+      case 'group': return message?.groupId === filter.value
+      case 'parent': return record.parent === filter.value
+      case 'organization': return record.organization === filter.value
+      case 'attachment': return filter.value === 'yes' ? (record.attachmentCount ?? 0) > 0 : record.attachmentCount === 0
+      case 'date': {
+        const [field, start, end] = filter.value.split('/')
+        const value = record[field as DateField]
+        return !!value && value >= start && value <= end
+      }
+    }
+  })
+}
+
+export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart' | 'exact', query: string) {
+  const needle = query.trim().toLocaleLowerCase()
+  if (!needle) return records
+  if (mode === 'exact') return records.filter(record => record.text?.toLocaleLowerCase().includes(needle))
+  const byId = new Map(records.map(record => [record.id, record]))
+  return (Object.hasOwn(dataset.smartQueries, needle) ? dataset.smartQueries[needle] : [])
+    .flatMap(id => byId.get(id) ?? [])
+}
+
+export function countUnits(records: CommentRecord[], index: Map<string, Message>, distinct: boolean) {
+  return new Set(records.filter(record => record.text)
+    .map(record => distinct ? index.get(record.id)?.representative ?? record.id : record.id)).size
+}
+
+export function percent(part: number, total: number) {
+  return total ? Math.round(1000 * part / total) / 10 : 0
+}
+
+export function topicLabel(dataset: Dataset, id: string) {
+  return dataset.topics.find(topic => topic.id === id)?.keywords.join(' · ') ?? 'No clear topic'
+}
+
+export function clip(text: string, length = 140) {
+  return text.length > length ? text.slice(0, length).trimEnd() + '…' : text
+}

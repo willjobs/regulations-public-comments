@@ -1,0 +1,128 @@
+<script lang="ts">
+  import type { CommentRecord, Dataset, Message } from './contracts'
+  import { type DateField, type Filter, percent, topicLabel, unassigned } from './selectors'
+
+  let { records, dataset, index, apply, grouped }: {
+    records: CommentRecord[]; dataset: Dataset; index: Map<string, Message>
+    apply: (filter: Filter) => void; grouped: boolean
+  } = $props()
+
+  const dayMs = 86_400_000
+  const iso = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10)
+  const dateLabel = (day: number) => new Date(day * dayMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  let field = $state<DateField>('posted')
+  let width = $state(0)
+  let share = $state(false)
+  let breakdown = $state('repeat')
+  const gray = '#788781'
+  let dated = $derived(records.flatMap(record => record[field] ? [{ record, day: Date.parse(record[field]!) / dayMs }] : []))
+  let range = $derived(dated.reduce(([first, last], { day }) => [Math.min(day, first), Math.max(day, last)], [Infinity, -Infinity]))
+  let days = $derived(range[1] - range[0] + 1)
+  let interval = $derived(Math.max(width || (days <= 45 ? 1 : days <= 180 ? 7 : 30), Math.ceil(days / 366)))
+  let groupLeaders = $derived.by(() => {
+    const totals = new Map<string, number>()
+    for (const record of records) {
+      const message = index.get(record.id)
+      if (message?.groupId) totals.set(message.representative, (totals.get(message.representative) ?? 0) + 1)
+    }
+    return [...totals].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => id)
+  })
+  let legend = $derived([
+    ...(breakdown === 'topic' && dataset.topics.length
+      ? [...dataset.topics.map(topic => ({ id: topic.id, label: topicLabel(dataset, topic.id), color: topic.color })),
+          { id: unassigned, label: 'No clear topic', color: gray }]
+      : breakdown === 'group' && grouped
+        ? [...groupLeaders.map((id, i) => ({ id, label: `Group represented by ${id}`, color: ['#286753', '#9b5229', '#475f92'][i] })),
+            { id: 'other', label: 'Other inline text', color: gray }]
+        : [...(grouped ? [{ id: 'repeat', label: 'Repeated-text group', color: '#286753' }] : []),
+            { id: 'other', label: grouped ? 'Outside repeated-text groups' : 'Inline text', color: gray }]),
+    { id: 'missing', label: 'No inline text', color: '#c59b55' },
+  ])
+  let bins = $derived.by(() => {
+    if (!dated.length) return []
+    const result = Array.from({ length: Math.ceil(days / interval) }, (_, i) => {
+      const start = range[0] + i * interval
+      return { start, end: Math.min(start + interval - 1, range[1]), counts: new Map<string, number>(), total: 0 }
+    })
+    for (const { record, day } of dated) {
+      const message = index.get(record.id)
+      const group = message?.groupId ? message.representative : undefined
+      let series = 'other'
+      if (!record.text) series = 'missing'
+      else if (breakdown === 'topic' && dataset.topics.length) series = message?.topic ?? unassigned
+      else if (breakdown === 'group' && grouped) series = group && groupLeaders.includes(group) ? group : 'other'
+      else if (group) series = 'repeat'
+      const bin = result[Math.floor((day - range[0]) / interval)]
+      bin.total++
+      bin.counts.set(series, (bin.counts.get(series) ?? 0) + 1)
+    }
+    return result
+  })
+  let axis = $derived(share ? 100 : Math.max(1, ...bins.map(bin => bin.total)))
+  function select(start: number, end: number) {
+    apply({ category: 'date', value: `${field}/${iso(start)}/${iso(end)}`,
+      label: `${field === 'posted' ? 'Posted' : 'Received'} ${iso(start)}${start !== end ? ` to ${iso(end)}` : ''}` })
+  }
+</script>
+
+<section class="timeline" aria-label="Comment activity">
+  <div class="section-head">
+    <div><h2>Comment activity</h2><p class="muted">{records.length - dated.length} without a {field} date are excluded.</p></div>
+    <div class="controls">
+      <label>Date
+        <select bind:value={field}><option value="posted">Posted</option><option value="received">Received</option></select>
+      </label>
+      <label>Bin width
+        <select bind:value={width}>
+          <option value={0}>Auto</option><option value={1}>Daily</option><option value={7}>7 days</option><option value={30}>30 days</option>
+        </select>
+      </label>
+      <label>Split by
+        <select bind:value={breakdown}>
+          <option value="repeat">{grouped ? 'Repeated text' : 'Text availability'}</option>
+          {#if grouped}<option value="group">Major groups</option>{/if}
+          {#if dataset.topics.length}<option value="topic">Topics</option>{/if}
+        </select>
+      </label>
+      <label>Scale
+        <select bind:value={share}><option value={false}>Count</option><option value={true}>Share</option></select>
+      </label>
+    </div>
+  </div>
+  {#if bins.length}
+    <div class="legend">{#each legend as item (item.id)}<span><i style:background={item.color}></i>{item.label}</span>{/each}</div>
+    <p class="muted small">{interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {share ? 'Share of dated records within each bin. Empty bins have no share.' : `Peak bin: ${axis} submissions.`}</p>
+    <div class="chart-scroll">
+      <div class="bars" style:grid-template-columns={`repeat(${bins.length}, minmax(24px, 1fr))`}>
+        {#each bins as bin, i (bin.start)}
+          {const label = $derived(`${iso(bin.start)}${bin.start === bin.end ? '' : ` to ${iso(bin.end)}`}: ${bin.total} total; ${legend.map(item => `${item.label}: ${bin.counts.get(item.id) ?? 0}`).join('; ')}`)}
+          <button class="bar" title={label} aria-label={label} onclick={() => select(bin.start, bin.end)}>
+            {#each legend as item (item.id)}
+              {const count = $derived(bin.counts.get(item.id) ?? 0)}
+              <span style:background={item.color} style:height={`${share ? percent(count, bin.total) : 100 * count / axis}%`}></span>
+            {/each}
+            {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && i % Math.ceil(bins.length / 5) === 0)}
+              <small aria-hidden="true">{dateLabel(bin.start)}</small>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    </div>
+    <details><summary>Activity counts by date</summary>
+      <div class="chart-scroll"><table>
+        <thead><tr><th scope="col">Date</th><th scope="col">Total</th>{#each legend as item (item.id)}<th scope="col">{item.label}</th>{/each}</tr></thead>
+        <tbody>{#each bins as bin (bin.start)}
+          <tr><th scope="row"><button class="link" onclick={() => select(bin.start, bin.end)}>{iso(bin.start)}{bin.start !== bin.end ? ` – ${iso(bin.end)}` : ''}</button></th>
+            <td>{bin.total}</td>
+            {#each legend as item (item.id)}
+              {const count = $derived(bin.counts.get(item.id) ?? 0)}
+              <td>{share ? bin.total ? `${percent(count, bin.total)}%` : '—' : count}</td>
+            {/each}</tr>
+        {/each}</tbody>
+      </table></div>
+    </details>
+    {#if dataset.deadline}<p class="small">Official comment deadline <time datetime={dataset.deadline}>{dataset.deadline}</time></p>{/if}
+  {:else}
+    <p class="empty">No {field} dates in this selection.</p>
+  {/if}
+</section>
