@@ -1,0 +1,133 @@
+name: Analytics validation
+
+on:
+  pull_request:
+  schedule:
+    - cron: '27 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: uv sync --locked --extra analytics
+      - name: Install browser and build the wheel
+        run: |
+          scratch="$RUNNER_TEMP/analytics"
+          mkdir -p "$scratch"
+          npm install --ignore-scripts --prefix "$scratch" pyodide@0.28.3 umap-js@1.4.0 playwright-core@1.66.1
+          "$scratch/node_modules/.bin/playwright-core" install --with-deps chromium
+          node --input-type=commonjs -e 'console.log("CHROMIUM=" + require(process.argv[1]).chromium.executablePath())' "$scratch/node_modules/playwright-core" >> "$GITHUB_ENV"
+          uv build --wheel --out-dir "$scratch"
+      - name: Prepare browser inference assets
+        if: github.event_name != 'pull_request'
+        run: |
+          scratch="$RUNNER_TEMP/analytics"
+          npm install --ignore-scripts --prefix "$scratch" @huggingface/transformers@3.7.2
+          uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$scratch/model"
+          model_url=https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9
+          for file in config.json tokenizer_config.json; do
+            curl -fLSs --retry 2 "$model_url/$file" -o "$scratch/model/$file"
+          done
+      - name: Check native and browser parity and worker lifecycle
+        run: |
+          scratch="$RUNNER_TEMP/analytics"
+          wheel=("$scratch"/regulations_public_comments-*.whl)
+          model_args=()
+          if [[ -d "$scratch/model" ]]; then
+            model_args=("$scratch/model")
+            uv sync --locked --extra analytics --extra inference
+          fi
+          ANALYTICS_SPIKE_SESSION=1 node scripts/analytics_spike/run.mjs "$scratch" "${wheel[0]}" "${model_args[@]}" > "$scratch/browser.json"
+          uv run --no-sync python scripts/analytics_example.py > "$scratch/native.json"
+          compare_args=()
+          if (( ${#model_args[@]} )); then compare_args=(--model-dir "${model_args[0]}"); fi
+          uv run --no-sync python scripts/analytics_spike/compare.py "$scratch/native.json" "$scratch/browser.json" "${compare_args[@]}"
+      - name: Run browser workloads
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ANALYTICS_SPIKE_TIMEOUT_MS: '300000'
+        run: |
+          scratch="$RUNNER_TEMP/analytics"
+          wheel=("$scratch"/regulations_public_comments-*.whl)
+          workloads=(workload-smoke)
+          if [[ "$EVENT_NAME" != pull_request ]]; then workloads=(workloads workloads-stress); fi
+          status=0
+          for name in "${workloads[@]}"; do
+            ANALYTICS_SPIKE_WORKLOADS="scripts/analytics_spike/$name.json" node scripts/analytics_spike/run.mjs "$scratch" "${wheel[0]}" > "$scratch/$name.json" || status=1
+          done
+          exit "$status"
+      - name: Verify smoke workload and preflight guard
+        if: github.event_name == 'pull_request'
+        run: |
+          uv run --no-sync python - "$RUNNER_TEMP/analytics/workload-smoke.json" <<'PY'
+          import json
+          import math
+          import sys
+
+          with open(sys.argv[1]) as report:
+              smoke, guard = json.load(report)["results"]
+          assert smoke["options"]["name"] == "smoke"
+          metrics = smoke["performance"]["metrics"]
+          for mode in ("keyword", "semantic", "smart"):
+              for coverage in (1, 10, 50, 90, 100):
+                  series = metrics[f"{mode}_{coverage}"]
+                  assert series["selected_count"] == 10 * coverage
+                  assert math.isfinite(series["p95_ms"]) and series["p95_ms"] >= 0
+                  assert len(series["samples_ms"]) == 5
+                  hits = series["first_hit_ids"]
+                  if mode == "keyword" and coverage == 1:
+                      # The first document includes only two of the five query phrases.
+                      assert [hit is not None for hit in hits] == [True, False, False, False, True]
+                  else:
+                      assert all(hits)
+          assert guard["options"]["name"] == "matrix-budget"
+          assert guard["skipped"] == "matrix budget"
+          PY
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: chromium-analytics
+          path: |
+            ${{ runner.temp }}/analytics/browser.json
+            ${{ runner.temp }}/analytics/native.json
+            ${{ runner.temp }}/analytics/workload*.json
+
+  native-extras:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.13'
+      - run: uv sync --locked --extra analytics --extra projection --extra inference
+      - name: Verify native inference and projection
+        run: |
+          model="$RUNNER_TEMP/minilm"
+          uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$model"
+          uv run --no-sync python -c 'import onnxruntime, tokenizers, umap'
+          ANALYTICS_MINILM_MODEL_DIR="$model" uv run --offline --no-sync pytest -m 'not live' -q -o "junit_family=xunit2" --junitxml="$RUNNER_TEMP/analytics-tests.xml"
+          uv run --no-sync python scripts/benchmark_analytics.py --only quality --model-dir "$model" > "$RUNNER_TEMP/analytics-quality.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-analytics
+          path: |
+            ${{ runner.temp }}/analytics-tests.xml
+            ${{ runner.temp }}/analytics-quality.json

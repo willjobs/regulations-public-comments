@@ -26,7 +26,7 @@ def next_csv_row(reader: Iterator[Row]) -> Row | None:
 
 
 def read_csv_rows(csv_filename: FilePath) -> Iterator[dict[str, str]]:
-    with open(csv_filename, encoding="utf8", newline="") as source:
+    with open(csv_filename, encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source, strict=True)
         try:
             for row in iter(lambda: next_csv_row(reader), None):

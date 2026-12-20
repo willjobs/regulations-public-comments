@@ -1,0 +1,696 @@
+{
+  "dataset": {
+    "id": "synthetic-explorer",
+    "scope": "docket",
+    "comments": [
+      {
+        "id": "SYN-00",
+        "text": "Our neighborhood asks the agency to restore wetland buffers beside the lower river. Vegetated banks slow floodwater, shelter juvenile salmon and retain sediment before it reaches the estuary. Please fund three years of monitoring and publish seasonal water quality results alongside the restored acreage. Respectfully, Rowan.",
+        "posted_at": "2025-05-01T10:00:00Z",
+        "received_at": "2025-04-26",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-00",
+        "author": "Rowan",
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-01",
+        "text": "Our neighborhood asks the agency to restore wetland buffers beside the lower river. Vegetated banks slow floodwater, shelter juvenile salmon and retain sediment before it reaches the estuary. Please fund three years of monitoring and publish seasonal water quality results alongside the restored acreage. Respectfully, Rowan.",
+        "posted_at": "2025-05-02T10:00:00Z",
+        "received_at": "2025-04-27",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-01",
+        "author": "Rowan",
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-02",
+        "text": "Our neighborhood asks the agency to restore wetland buffers beside the lower river. Vegetated banks slow floodwater, shelter juvenile salmon and retain sediment before it reaches the estuary. Please fund three years of monitoring and publish seasonal water quality results alongside the restored acreage. Respectfully, Morgan.",
+        "posted_at": "2025-05-03T10:00:00Z",
+        "received_at": "2025-04-28",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-02",
+        "author": "Morgan",
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-03",
+        "text": "Maintain wide wetland buffers to improve habitat connectivity for juvenile salmon.",
+        "posted_at": "2025-05-04T10:00:00Z",
+        "received_at": null,
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-03",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-04",
+        "text": "Restore tidal wetlands and plant native sedges around spawning tributaries.",
+        "posted_at": "2025-05-01T10:00:00Z",
+        "received_at": "2025-04-26",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-04",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-05",
+        "text": "Estuary habitat restoration should include wetland buffers and floodplain access.",
+        "posted_at": "2025-05-02T10:00:00Z",
+        "received_at": "2025-04-27",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-05",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-06",
+        "text": "Electric buses need overnight charging depots and reliable grid connections.",
+        "posted_at": "2025-05-03T10:00:00Z",
+        "received_at": "2025-04-28",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-06",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-07",
+        "text": "Build covered charging depots for electric buses near bus routes.",
+        "posted_at": "2025-05-04T10:00:00Z",
+        "received_at": "2025-04-29",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-07",
+        "author": null,
+        "organization": "Transit Council",
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-08",
+        "text": "Electric bus charging infrastructure should reserve depot capacity in winter.",
+        "posted_at": "2025-05-01T10:00:00Z",
+        "received_at": "2025-04-26",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-08",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-09",
+        "text": "Allocate overnight depot charging to electric buses on the busiest routes.",
+        "posted_at": "2025-05-02T10:00:00Z",
+        "received_at": "2025-04-27",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-09",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-10",
+        "text": "Protect patient privacy by limiting retention of clinic appointment records.",
+        "posted_at": "2025-05-03T10:00:00Z",
+        "received_at": "2025-04-28",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-10",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-11",
+        "text": "Set a patient data retention limit and restrict access to medical records.",
+        "posted_at": "2025-05-04T10:00:00Z",
+        "received_at": "2025-04-29",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-11",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-12",
+        "text": "Clinic privacy audits should track requests to access confidential patient records.",
+        "posted_at": "2025-05-01T10:00:00Z",
+        "received_at": "2025-04-26",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-12",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-13",
+        "text": "Make clinic record deletion verifiable and inform patients about retention.",
+        "posted_at": "2025-05-02T10:00:00Z",
+        "received_at": "2025-04-27",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-13",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-14",
+        "text": "The permit schedule overlaps the local harvest festival.",
+        "posted_at": "2025-05-03T10:00:00Z",
+        "received_at": "2025-04-28",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-14",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-15",
+        "text": "My exhibits are in the attached PDF.",
+        "posted_at": "2025-05-04T10:00:00Z",
+        "received_at": "2025-04-29",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-15",
+        "author": null,
+        "organization": null,
+        "attachment_count": 1,
+        "attachment_urls": [
+          "https://example.invalid/exhibits/1"
+        ],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-16",
+        "text": null,
+        "posted_at": null,
+        "received_at": "2025-04-26",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-16",
+        "author": null,
+        "organization": null,
+        "attachment_count": 1,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-17",
+        "text": "I support it.",
+        "posted_at": "2025-05-02T10:00:00Z",
+        "received_at": "2025-04-27",
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-17",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-18",
+        "text": "I do not support it.",
+        "posted_at": "2025-05-03T10:00:00Z",
+        "received_at": null,
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-1",
+        "document_object_id": "source-doc-1",
+        "source_url": "https://example.invalid/comments/SYN-18",
+        "author": null,
+        "organization": null,
+        "attachment_count": 0,
+        "attachment_urls": [],
+        "source_fields": {}
+      },
+      {
+        "id": "SYN-19",
+        "text": null,
+        "posted_at": null,
+        "received_at": null,
+        "docket_id": "SYN-DOCKET",
+        "document_id": "SYN-DOC-2",
+        "document_object_id": "source-doc-2",
+        "source_url": "https://example.invalid/comments/SYN-19",
+        "author": null,
+        "organization": null,
+        "attachment_count": null,
+        "attachment_urls": [],
+        "source_fields": {}
+      }
+    ],
+    "docket": {
+      "id": "SYN-DOCKET",
+      "title": "Civic planning consultation",
+      "url": "https://example.invalid/docket"
+    },
+    "documents": [
+      {
+        "id": "SYN-DOC-1",
+        "title": "Draft",
+        "url": null
+      },
+      {
+        "id": "SYN-DOC-2",
+        "title": "Revision",
+        "url": null
+      }
+    ],
+    "collected_at": "2025-05-06T11:45:00Z",
+    "status": "partial",
+    "provenance": "Synthetic Phase 1 fixture",
+    "reported_count": 22,
+    "problems": [
+      "Two hypothetical records were unavailable."
+    ],
+    "schema_version": "1.0"
+  },
+  "model": {
+    "name": "synthetic-vectors",
+    "revision": "1",
+    "dimensions": 4
+  },
+  "passage_rows": [
+    {
+      "passage": {
+        "variant_id": "v-22cbc2b6a558a15e61965632dce938a99364999e349d2268689c644e784d26c2",
+        "start": 0,
+        "end": 76
+      },
+      "vector": [
+        0,
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-3f193b67c69835ca092bcfd4534af7deffe3deb89a8c203e2b023b1f8a086e06",
+        "start": 0,
+        "end": 77
+      },
+      "vector": [
+        0.06,
+        0.98,
+        0,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-52f38523f0d68b0ce70e5e470ff2c82ffdb49c7fd871d282d4fe4b59a2a689c7",
+        "start": 0,
+        "end": 75
+      },
+      "vector": [
+        0.99,
+        -0.03,
+        0.04,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-5686c61276c3745629020985c9df944f001fcc87be21b90276acf440787b4be3",
+        "start": 0,
+        "end": 74
+      },
+      "vector": [
+        0,
+        0.98,
+        -0.03,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-60f744c99fa4a72df88aa10a050d1b764e39dad665db27716faee024dfedd904",
+        "start": 0,
+        "end": 83
+      },
+      "vector": [
+        0,
+        -0.02,
+        0.99,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-8876759976c34ade40c9afaf96f06711c17c6af5cb271d79deec959c73f4bbe5",
+        "start": 0,
+        "end": 75
+      },
+      "vector": [
+        0.05,
+        0,
+        0.98,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-896a0687ea9d106572d34ba00d7ed82fa4a7e0af8002adec700968039d4e0fc6",
+        "start": 0,
+        "end": 65
+      },
+      "vector": [
+        0,
+        0.99,
+        0.06,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-9c9a312a1908d60efe19711e05996c6d10c36c40b01abdc33e2ae06b96f810c8",
+        "start": 0,
+        "end": 74
+      },
+      "vector": [
+        0,
+        0.04,
+        0.98,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-b91f8e8d34888304b2d803c22839ffa269de3b6291641c1ce20e2432c85939e0",
+        "start": 0,
+        "end": 82
+      },
+      "vector": [
+        1,
+        0.03,
+        0,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-d0368c7365633c9224361171265822115fabf33762245e8899d51e3dd9f5dd45",
+        "start": 0,
+        "end": 81
+      },
+      "vector": [
+        0.98,
+        0,
+        -0.03,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-d7ab983a41412ec9ba48e723b8191e1439a80c4289d595f92f3613334a93a193",
+        "start": 0,
+        "end": 56
+      },
+      "vector": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-d8f4f403bfbc4e26a46385044143203e075cacf816ed3affa283619ce563cef8",
+        "start": 0,
+        "end": 76
+      },
+      "vector": [
+        0,
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-d94bc522bb515f3a63204aa71f7df39a8b9d8cbdeb258f86e11d63e14fd0b30b",
+        "start": 0,
+        "end": 325
+      },
+      "vector": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "passage": {
+        "variant_id": "v-daf9e746b03eafba26bb58650d82518a9f9f1b7325faf79d6dd6feb267c0fe6b",
+        "start": 0,
+        "end": 326
+      },
+      "vector": [
+        0.99,
+        0.08,
+        0,
+        0
+      ]
+    }
+  ],
+  "settings": {
+    "topics": {
+      "min_cluster_size": 3,
+      "min_samples": 2
+    },
+    "projection": {
+      "method": "pca"
+    }
+  },
+  "expected": {
+    "counts": {
+      "submissions": 20,
+      "text_eligible": 18,
+      "repeated": 3,
+      "distinct_messages": 16,
+      "with_attachments": 2,
+      "attachment_count_unknown": 1
+    },
+    "repeated_members": [
+      "SYN-00",
+      "SYN-01",
+      "SYN-02"
+    ],
+    "sample_points": [
+      {
+        "record_id": "SYN-00",
+        "x": -0.123601,
+        "y": 0.801488
+      },
+      {
+        "record_id": "SYN-03",
+        "x": -0.142661,
+        "y": 0.785681
+      },
+      {
+        "record_id": "SYN-04",
+        "x": -0.073461,
+        "y": 0.803884
+      },
+      {
+        "record_id": "SYN-05",
+        "x": -0.146813,
+        "y": 0.810342
+      },
+      {
+        "record_id": "SYN-06",
+        "x": -0.637731,
+        "y": -0.515913
+      },
+      {
+        "record_id": "SYN-07",
+        "x": -0.590556,
+        "y": -0.533218
+      },
+      {
+        "record_id": "SYN-08",
+        "x": -0.644078,
+        "y": -0.465922
+      },
+      {
+        "record_id": "SYN-09",
+        "x": -0.660703,
+        "y": -0.506443
+      },
+      {
+        "record_id": "SYN-10",
+        "x": 0.760278,
+        "y": -0.302449
+      },
+      {
+        "record_id": "SYN-11",
+        "x": 0.733646,
+        "y": -0.323205
+      },
+      {
+        "record_id": "SYN-12",
+        "x": 0.772998,
+        "y": -0.291984
+      },
+      {
+        "record_id": "SYN-13",
+        "x": 0.753004,
+        "y": -0.261177
+      },
+      {
+        "record_id": "SYN-14",
+        "x": -0.000321,
+        "y": -0.001084
+      }
+    ],
+    "topics": [
+      {
+        "id": "t-043e64fd2872ddd90d1e2ca6c3ed37acc6f2b7fc50863e4feb9f01eba4abe7fb",
+        "keywords": [
+          "clinic",
+          "patient",
+          "records",
+          "retention",
+          "privacy",
+          "access"
+        ],
+        "representative_ids": [
+          "SYN-10",
+          "SYN-12",
+          "SYN-11"
+        ],
+        "submission_count": 4,
+        "distinct_message_count": 4
+      },
+      {
+        "id": "t-e4986657d70631de8ece6b96d79184bcff14d89f87552eedef571e7072b26eec",
+        "keywords": [
+          "buffers",
+          "wetland",
+          "wetland buffers",
+          "estuary",
+          "habitat",
+          "juvenile"
+        ],
+        "representative_ids": [
+          "SYN-00",
+          "SYN-03",
+          "SYN-05"
+        ],
+        "submission_count": 6,
+        "distinct_message_count": 4
+      },
+      {
+        "id": "t-f9088b42097195f87bafe11b4bac22b1fdcb53504951c9e553e2f78159cf37fb",
+        "keywords": [
+          "charging",
+          "electric",
+          "buses",
+          "electric buses",
+          "bus",
+          "charging depots"
+        ],
+        "representative_ids": [
+          "SYN-06",
+          "SYN-09",
+          "SYN-08"
+        ],
+        "submission_count": 4,
+        "distinct_message_count": 4
+      }
+    ],
+    "hybrid_record_ids": [
+      "SYN-00",
+      "SYN-04",
+      "SYN-08",
+      "SYN-06"
+    ]
+  },
+  "empty_case": {
+    "id": "empty",
+    "scope": "import",
+    "comments": [],
+    "docket": null,
+    "documents": [],
+    "collected_at": null,
+    "status": "error",
+    "provenance": null,
+    "reported_count": null,
+    "problems": [
+      "Sample invalid import."
+    ],
+    "schema_version": "1.0"
+  },
+  "inference_texts": [
+    "Wetland buffers protect juvenile salmon.",
+    "Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. Wetland buffers protect juvenile salmon. A late passage describes electric bus depot charging."
+  ]
+}

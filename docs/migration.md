@@ -4,7 +4,7 @@ Version 2.0 packages the downloader as an installable Python library and command
 
 ## Installation and imports
 
-Use Python 3.11 or newer and follow the [installation guide](installation.md). The downloader no longer requires pandas at runtime. Pandas and Jupyter remain useful for working with the example notebooks.
+Use Python 3.11 through 3.14 and follow the [installation guide](installation.md). The downloader no longer requires pandas at runtime. Pandas and Jupyter remain useful for working with the example notebooks.
 
 Update imports in your Python scripts to use the installed package.
 

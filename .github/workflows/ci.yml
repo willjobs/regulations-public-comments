@@ -16,18 +16,18 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
-      - run: uv sync --locked
-      - run: uv run --locked ruff check .
-      - run: uv run --locked ruff format --check .
-      - run: uv run --locked mypy
-      - run: uv run --locked python scripts/generate_api_docs.py --check
+      - run: uv sync --locked --extra analytics
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy --python-version 3.13
+      - run: uv run --no-sync python scripts/generate_api_docs.py --check
 
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - os: windows-latest
             python: "3.13"
@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
-      - run: uv sync --locked
+      - run: uv sync --locked --extra analytics
       - run: uv run --offline --no-sync pytest -m "not live" --cov=regulations_public_comments --cov-branch --cov-fail-under=90
         env:
           PYTHONTZPATH: ""
@@ -62,6 +62,7 @@ jobs:
             (
               cd "$RUNNER_TEMP"
               "$env_dir/bin/python" -c "from regulations_public_comments import CommentsDownloader"
+              "$env_dir/bin/python" -c 'import sys; from regulations_public_comments import analytics; assert "numpy" not in sys.modules; assert "sklearn" not in sys.modules'
               uv run --locked --project "$GITHUB_WORKSPACE" mypy \
                 --python-executable "$env_dir/bin/python" --strict \
                 -c 'from typing import assert_type; from regulations_public_comments import CommentsDownloader; assert_type(CommentsDownloader("demo").get_requests_remaining(), int | None)'

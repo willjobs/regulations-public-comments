@@ -2,7 +2,7 @@
 
 ## Install with pip
 
-Use Python 3.11 through 3.15. From a clone, create a virtual environment and install the package with pip.
+Use Python 3.11 through 3.14. From a clone, create a virtual environment and install the package with pip.
 
 ```sh
 git clone https://github.com/willjobs/regulations-public-comments.git
@@ -41,6 +41,11 @@ regulations-public-comments --help
 If your shell cannot find the command, run `uv tool update-shell` and open a new terminal.
 
 The direct installation commands use the `2.0.0` release tag for reproducibility. Omit `@2.0.0` to install from the default branch instead.
+
+## Install the analytics tools
+
+Install the optional analytics extras to find repeated wording, search comments, and explore
+topics. [Analytics quick start](analytics.md)
 
 ## Set your API key
 
