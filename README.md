@@ -13,10 +13,10 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 With Git and Python 3.11 or newer, run this in a virtual environment:
 
 ```sh
-python -m pip install git+https://github.com/willjobs/regulations-public-comments.git
+python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@2.0.0
 ```
 
-See [Installation](docs/installation.md) for uv, Windows setup, and editable installs.
+See [Installation](docs/installation.md) for uv, Windows setup, and editable installs. Upgrading from 1.x? See the [migration guide](docs/migration.md).
 
 If you have a document ID, you can download its comments from the command line:
 
