@@ -4,7 +4,48 @@ function report(phase, data) {
   self.postMessage({phase, ...data});
 }
 
+function heapCapacity(py) {
+  return py._module.HEAPU8?.buffer.byteLength ?? null;
+}
+
+async function transferProbe(kind) {
+  const values = new Float32Array(262144);
+  values.fill(0.125);
+  const start = performance.timeOrigin + performance.now();
+  const receivedAt = await new Promise(resolve => {
+    self.addEventListener("message", event => resolve(event.data.receivedAt), {once: true});
+    const payload = kind === "json" ? JSON.stringify(Array.from(values)) : values.buffer;
+    self.postMessage({phase: "transfer", kind, payload}, kind === "buffer" ? [payload] : []);
+  });
+  return receivedAt - start;
+}
+
+async function runPerformanceCase(py, options) {
+  const startup = performance.now() - started;
+  const source = await (await fetch("/performance.py")).text();
+  py.globals.set("workload_config", JSON.stringify(options));
+  py.runPython(source + "\nsteps = workload(json.loads(workload_config))");
+  const metrics = {};
+  let peak = heapCapacity(py);
+  for (;;) {
+    const entry = JSON.parse(py.runPython("next_measurement(steps)"));
+    if (!entry) break;
+    const capacity = heapCapacity(py);
+    if (capacity !== null) peak = Math.max(peak ?? 0, capacity);
+    const [stage, result] = entry;
+    if (stage !== "sample") metrics[stage] = {...result, python_wasm_capacity_bytes: capacity};
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  report("performance", {
+    startup_ms: startup,
+    sampled_peak_python_wasm_capacity_bytes: peak,
+    metrics,
+    transfer_1mib: {json_ms: await transferProbe("json"), array_buffer_ms: await transferProbe("buffer")},
+  });
+}
+
 self.onmessage = async ({data}) => {
+  if (data.phase === "transfer_ack") return;
   try {
     console.info("Worker loading Pyodide");
     const {loadPyodide} = await import("/pyodide/pyodide.mjs");
@@ -18,6 +59,11 @@ import json, sys, sqlite3, numpy, sklearn, requests
 from regulations_public_comments import CommentsDownloader
 CommentsDownloader("demo")
 `);
+    if (data.performanceCase) {
+      await runPerformanceCase(py, data.performanceCase);
+      report("done", {});
+      return;
+    }
     py.FS.mkdir("/scripts");
     py.FS.writeFile("/scripts/example.py", await (await fetch("/example.py")).text());
     py.FS.writeFile("/fixture.json", await (await fetch("/fixture.json")).text());
@@ -88,7 +134,7 @@ benchmark = runpy.run_path("/scripts/benchmark.py")
 json.dumps(benchmark["search_benchmark"](10000, 30))
 `));
       report("search_benchmark", {
-        ...metrics, python_wasm_heap_bytes: py._module.HEAPU8?.buffer.byteLength ?? null,
+        ...metrics, python_wasm_heap_bytes: heapCapacity(py),
       });
       const synthetic = JSON.parse(py.runPython('json.dumps(benchmark["projection_inputs"]().tolist())'));
       const large = await project(synthetic, 15);
@@ -104,42 +150,15 @@ benchmark["neighborhood_overlap"](benchmark["projection_inputs"](),
 
     if (data.inference) {
       const t1 = performance.now();
-      const {AutoModel, AutoTokenizer, Tensor, env, mean_pooling} =
-        await import("/transformers/transformers.js");
-      env.allowRemoteModels = false;
-      env.allowLocalModels = true;
-      env.localModelPath = "/model/";
-      env.useBrowserCache = false;
-      env.backends.onnx.wasm.numThreads = 1;
-      env.backends.onnx.wasm.wasmPaths = "/transformers/";
-      const tokenizer = await AutoTokenizer.from_pretrained("minilm");
-      const model = await AutoModel.from_pretrained("minilm", {device: "wasm", dtype: "q8"});
+      const {loadMiniLM} = await import("/minilm.mjs");
+      const model = await loadMiniLM();
       const initialization_ms = performance.now() - t1;
       const evaluations = [];
       for (const text of data.inferenceTexts) {
         const t2 = performance.now();
-        const ids = tokenizer.encode(text, {add_special_tokens: false});
-        const windows = [];
-        for (let start = 0; start < ids.length; start += 222) {
-          const chunk = ids.slice(start, start + 254);
-          const input = [101, ...chunk, 102];
-          const shape = [1, input.length];
-          const mask = new Tensor("int64", new BigInt64Array(input.length).fill(1n), shape);
-          const output = await model({
-            input_ids: new Tensor("int64", BigInt64Array.from(input, BigInt), shape),
-            attention_mask: mask,
-            token_type_ids: new Tensor("int64", new BigInt64Array(input.length), shape),
-          });
-          const values = mean_pooling(output.last_hidden_state, mask).data;
-          const norm = Math.hypot(...values);
-          windows.push(Array.from(values, value => value / norm));
-          if (start + 254 >= ids.length) break;
-        }
-        const vector = windows[0].map((_, index) =>
-          windows.reduce((total, window) => total + window[index], 0) / windows.length);
-        const norm = Math.hypot(...vector);
-        evaluations.push({vector: vector.map(value => value / norm), token_count: ids.length,
-          elapsed_ms: performance.now() - t2, passages: windows.length});
+        const {vector, tokenCount, passages} = await model.embed(text);
+        evaluations.push({vector: Array.from(vector), token_count: tokenCount,
+          elapsed_ms: performance.now() - t2, passages});
       }
       report("inference", {initialization_ms, evaluations});
     }

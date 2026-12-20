@@ -1,0 +1,4 @@
+[
+  {"name": "smoke", "records": 1000, "duplicate_fraction": 0.2, "passages": 2, "queries": 5, "dimensions": 32, "fit_records": 50},
+  {"name": "matrix-budget", "records": 250000, "passages": 4, "max_matrix_mib": 64}
+]

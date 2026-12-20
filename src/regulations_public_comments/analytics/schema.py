@@ -1,13 +1,15 @@
 """Versioned source records and adapters for downloader exports."""
 
+import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from typing import Literal
 from urllib.parse import quote
 
-from .._models import JSONValue
+from .._exports.csv import read_csv_rows
+from .._models import FilePath, JSONValue
 
 SCHEMA_VERSION = "1.0"
 
@@ -45,6 +47,19 @@ class Source:
 
 
 @dataclass(frozen=True)
+class CollectionSummary:
+    scope: Literal["docket", "document", "import"]
+    collected_count: int
+    status: Literal["complete", "partial", "unknown", "error"]
+    reported_count: int | None
+    collected_at: str | None
+    provenance: str | None
+    problems: tuple[str, ...]
+    docket: Source | None
+    documents: tuple[Source, ...]
+
+
+@dataclass(frozen=True)
 class Dataset:
     id: str
     scope: Literal["docket", "document", "import"]
@@ -69,6 +84,33 @@ class Dataset:
     @property
     def collected_count(self) -> int:
         return len(self.comments)
+
+    def summary(self) -> CollectionSummary:
+        """Preserve collection coverage and provenance without copying comments."""
+        return CollectionSummary(
+            self.scope,
+            self.collected_count,
+            self.status,
+            self.reported_count,
+            self.collected_at,
+            self.provenance,
+            tuple(self.problems),
+            self.docket,
+            tuple(self.documents),
+        )
+
+    def fingerprint(self) -> str:
+        """Fingerprint source data and metadata independently of input comment order."""
+        digest = hashlib.sha256()
+        digest.update(_canonical_json((self.schema_version, self.id, asdict(self.summary()))))
+        for comment in sorted(self.comments, key=lambda record: record.id):
+            digest.update(b"\n")
+            digest.update(_canonical_json(asdict(comment)))
+        return f"dataset-1:{digest.hexdigest()}"
+
+
+def _canonical_json(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def index_comments(comments: Iterable[Comment]) -> dict[str, Comment]:
@@ -152,3 +194,8 @@ def comments_from_rows(rows: Iterable[Mapping[str, JSONValue]]) -> tuple[Comment
             )
         )
     return tuple(index_comments(comments).values())
+
+
+def comments_from_csv(path: FilePath) -> tuple[Comment, ...]:
+    """Load a downloader CSV, including large fields and an optional UTF-8 BOM."""
+    return comments_from_rows(read_csv_rows(path))

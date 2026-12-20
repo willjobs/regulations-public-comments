@@ -112,12 +112,9 @@ The sample has **3 submissions**, **2 distinct messages**, and **2 submissions w
 If you have a CSV made by the Regulations.gov downloader, place it next to the script. Add these imports and replace the sample `comments = [...]` block with the following. Change the filename and the search term to match your project.
 
 ```python
-import csv
+from regulations_public_comments.analytics import comments_from_csv
 
-from regulations_public_comments.analytics import comments_from_rows
-
-with open("comments.csv", encoding="utf-8-sig", newline="") as file:
-    comments = comments_from_rows(csv.DictReader(file))
+comments = comments_from_csv("comments.csv")
 ```
 
 For a downloader CSV, the script prints the Regulations.gov link under each match. Repeated wording can point to a form-letter campaign. Read a representative comment and check its source before drawing conclusions. Records with missing inline text still count as submissions. Keyword and topic analysis use the inline text, and attachments can be counted when their metadata is available.

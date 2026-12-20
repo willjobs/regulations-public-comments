@@ -4,8 +4,9 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, MutableMapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from importlib import import_module
+from numbers import Integral
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -194,22 +195,32 @@ def make_embeddings(
     rows = _unit_rows(raw, dimensions=model.dimensions)
     if len(rows) != len(passages):
         raise ValueError("Expected one vector per passage")
-    if len({passage.id for passage in passages}) != len(passages):
-        raise ValueError("Duplicate passage offsets")
-    order = sorted(
-        range(len(passages)),
-        key=lambda i: (passages[i].variant_id, passages[i].start, passages[i].end),
-    )
-    ordered = tuple(passages[i] for i in order)
-    rows = rows[order]
-    by_variant: dict[str, list[int]] = defaultdict(list)
-    for i, passage in enumerate(ordered):
+    validated: list[Passage] = []
+    for passage in passages:
         if passage.variant_id not in by_id:
             raise ValueError(f"Unknown passage variant: {passage.variant_id!r}")
         comment = records[by_id[passage.variant_id].representative_id]
         assert comment.text is not None
-        if not 0 <= passage.start < passage.end <= len(comment.text):
+        if (
+            not isinstance(passage.start, Integral)
+            or isinstance(passage.start, bool)
+            or not isinstance(passage.end, Integral)
+            or isinstance(passage.end, bool)
+            or not 0 <= passage.start < passage.end <= len(comment.text)
+        ):
             raise ValueError(f"Invalid passage offsets: {passage.id!r}")
+        validated.append(replace(passage, start=int(passage.start), end=int(passage.end)))
+
+    if len({passage.id for passage in validated}) != len(validated):
+        raise ValueError("Duplicate passage offsets")
+    order = sorted(
+        range(len(validated)),
+        key=lambda i: (validated[i].variant_id, validated[i].start, validated[i].end),
+    )
+    ordered = tuple(validated[i] for i in order)
+    rows = rows[order]
+    by_variant: dict[str, list[int]] = defaultdict(list)
+    for i, passage in enumerate(ordered):
         by_variant[passage.variant_id].append(i)
 
     covered: list[str] = []

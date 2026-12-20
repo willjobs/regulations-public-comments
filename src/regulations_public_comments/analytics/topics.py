@@ -4,18 +4,18 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 from typing import TYPE_CHECKING, Literal
 
-from .duplicates import DuplicateResult, message_ids, normalize_text, text_digest
+from .duplicates import DuplicateResult, normalize_text, text_digest, validate_duplicates
 from .embeddings import _unit_rows
-from .schema import Comment
+from .schema import Comment, has_text
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
-TOPIC_VERSION = "ctfidf-1"
+TOPIC_VERSION = "ctfidf-2"
 _TERMS = re.compile(r"[^\W\d_][^\W_]+")
 _GENERIC = frozenset(
     "agency comment comments docket proposal proposed regulation rule thank writing".split()
@@ -66,6 +66,7 @@ class TopicResult:
     unassigned_ids: tuple[str, ...]
     settings: TopicSettings
     version: str = TOPIC_VERSION
+    representative_substitutions: dict[str, str] = field(default_factory=dict)
 
 
 def _terms(text: str, stop_words: frozenset[str]) -> Iterable[str]:
@@ -82,7 +83,9 @@ def _labels(matrix: "ArrayLike", settings: TopicSettings) -> list[int]:
     import numpy as np
 
     values = np.asarray(matrix)
-    if len(values) < max(settings.min_samples, settings.min_cluster_size):
+    if len(values) < settings.min_cluster_size or (
+        settings.algorithm == "hdbscan" and len(values) < settings.min_samples
+    ):
         return [-1] * len(values)
     if np.max(np.ptp(values, axis=0)) <= 1e-6:
         return [-1] * len(values)
@@ -136,12 +139,37 @@ def cluster_topics(
     records = index_comments(comments)
     if vectors.keys() - records.keys():
         raise ValueError("Topic vectors contain unknown comment IDs")
-    distinct = message_ids(records, duplicates)
+    group_members: dict[str, tuple[str, ...]] = {}
+    substitutions: dict[str, str] = {}
+    if duplicates is not None:
+        validate_duplicates(records, duplicates)
+        for group in duplicates.groups:
+            canonical = group.representative_id
+            chosen = canonical
+            if canonical not in vectors:
+                chosen = next((key for key in group.record_ids if key in vectors), canonical)
+            if chosen != canonical:
+                substitutions[canonical] = chosen
+            group_members[chosen] = group.record_ids
+    distinct = tuple(
+        key
+        for key, record in records.items()
+        if has_text(record)
+        and (duplicates is None or duplicates.assignments[key] is None or key in group_members)
+    )
     fitted = tuple(key for key in distinct if key in vectors)
     missing = tuple(key for key in distinct if key not in vectors)
     assignments: dict[str, str | None] = dict.fromkeys(records)
     if not fitted:
-        return TopicResult((), assignments, fitted, missing, distinct, settings)
+        return TopicResult(
+            (),
+            assignments,
+            fitted,
+            missing,
+            distinct,
+            settings,
+            representative_substitutions=substitutions,
+        )
 
     rows = _unit_rows(np.asarray([vectors[key] for key in fitted], dtype=np.float32))
     buckets: dict[int, list[int]] = defaultdict(list)
@@ -150,7 +178,15 @@ def cluster_topics(
             buckets[label].append(index)
     groups = [indices for indices in buckets.values() if len(indices) >= settings.min_cluster_size]
     if not groups:
-        return TopicResult((), assignments, fitted, missing, distinct, settings)
+        return TopicResult(
+            (),
+            assignments,
+            fitted,
+            missing,
+            distinct,
+            settings,
+            representative_substitutions=substitutions,
+        )
     sklearn_stops = import_module("sklearn.feature_extraction.text").ENGLISH_STOP_WORDS
     stops = (
         frozenset(sklearn_stops)
@@ -167,11 +203,6 @@ def cluster_topics(
     for counter in classes:
         global_frequency.update(counter)
     avg_size = global_frequency.total() / len(classes)
-    by_group = (
-        {group.representative_id: group.record_ids for group in duplicates.groups}
-        if duplicates
-        else {}
-    )
     topics = []
     assigned_representatives: set[str] = set()
     for indices, counts in zip(groups, classes, strict=True):
@@ -190,7 +221,9 @@ def cluster_topics(
         topic_id = "t-" + text_digest(json.dumps(representative_ids, ensure_ascii=False))
         members = tuple(
             sorted(
-                record_id for key in representative_ids for record_id in by_group.get(key, (key,))
+                record_id
+                for key in representative_ids
+                for record_id in group_members.get(key, (key,))
             )
         )
         for key in members:
@@ -209,4 +242,5 @@ def cluster_topics(
         missing,
         tuple(key for key in distinct if key not in assigned_representatives),
         settings,
+        representative_substitutions=substitutions,
     )

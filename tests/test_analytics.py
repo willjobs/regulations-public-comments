@@ -17,11 +17,13 @@ from regulations_public_comments.analytics import (
     SearchQueryError,
     SearchSettings,
     Selection,
+    StatisticsIndex,
     Token,
     TopicSettings,
     analyze_dataset,
     build_search_index,
     cluster_topics,
+    comments_from_csv,
     comments_from_rows,
     compute_breakdown,
     compute_submission_timeline,
@@ -94,6 +96,60 @@ def test_workflow_matches_boundary_fixture(fixture):
         assert observed["x"] == pytest.approx(expected["x"], abs=1e-5)
         assert observed["y"] == pytest.approx(expected["y"], abs=1e-5)
     assert json.loads(json.dumps(result, allow_nan=False))["analysis"]["schema_version"] == "1.0"
+
+
+def test_analysis_preserves_coverage_and_fingerprints_inputs():
+    comments = (Comment("a", "wetland buffers"), Comment("b", "salmon"))
+    dataset = Dataset(
+        "sample",
+        "docket",
+        comments,
+        status="partial",
+        reported_count=20,
+        provenance="downloaded snapshot",
+        problems=("one page failed",),
+    )
+    result = analyze_dataset(dataset).to_dict()
+    assert result["collection"] == {
+        "scope": "docket",
+        "status": "partial",
+        "collected_count": 2,
+        "reported_count": 20,
+        "provenance": "downloaded snapshot",
+        "collected_at": None,
+        "problems": ("one page failed",),
+        "docket": None,
+        "documents": (),
+    }
+    reordered = replace(dataset, comments=comments[::-1])
+    assert dataset.fingerprint() == reordered.fingerprint() == result["dataset_fingerprint"]
+    assert analyze_dataset(reordered).analysis_fingerprint == result["analysis_fingerprint"]
+    assert dataset.fingerprint() != replace(dataset, status="complete").fingerprint()
+    assert (
+        dataset.fingerprint()
+        != replace(dataset, comments=(Comment("a", "charging"), comments[1])).fingerprint()
+    )
+    assert (
+        analyze_dataset(dataset, duplicate_settings=DuplicateSettings(seed=5)).analysis_fingerprint
+        != result["analysis_fingerprint"]
+    )
+
+
+def test_analysis_fingerprint_includes_custom_projection_outputs(originals, embeddings):
+    class Projection:
+        name = "custom"
+
+        def __init__(self, x):
+            self.x = x
+
+        def project(self, vectors, settings):
+            return [[self.x, 1.0] for _ in vectors]
+
+    dataset = Dataset("fixture", "import", originals)
+    first = analyze_dataset(dataset, embeddings=embeddings, projection_provider=Projection(0))
+    second = analyze_dataset(dataset, embeddings=embeddings, projection_provider=Projection(1))
+    assert first.dataset_fingerprint == second.dataset_fingerprint
+    assert first.analysis_fingerprint != second.analysis_fingerprint
 
 
 def test_source_adapter_preserves_fields_and_attachment_count():
@@ -175,7 +231,7 @@ def test_exact_normalization_preserves_variants_and_selects_popular_original():
 
 
 def test_near_duplicate_verification_requires_similarity_to_fixed_representative():
-    words = [f"word{i}" for i in range(40)]
+    words = [f"word{first}{second}" for first in "ab" for second in "abcdefghijklmnopqrst"]
     first = " ".join(words)
     center = " ".join(["personal", *words[1:-1], "signature"])
     last = " ".join(["personal", "altered", *words[2:-2], "new", "signature"])
@@ -183,10 +239,56 @@ def test_near_duplicate_verification_requires_similarity_to_fixed_representative
     inputs = [Comment("a", first), Comment("b", center), Comment("c", last), Comment("d", negation)]
     settings = DuplicateSettings(shingle_size=1, threshold=0.85)
     # Increase the difference between the endpoints while keeping each adjacent pair close.
-    inputs[2] = replace(inputs[2], text=last.replace("word2", "extra").replace("word3", "other"))
+    inputs[2] = replace(inputs[2], text=last.replace(words[2], "extra").replace(words[3], "other"))
     group = group_similar_comments(inputs, settings)
     assert group.groups[0].record_ids == ("a", "b")
     assert group.assignments["c"] is None and group.assignments["d"] is None
+
+
+@pytest.mark.parametrize("shingle_kind", ["word", "character"])
+@pytest.mark.parametrize(
+    ("first", "altered"),
+    [
+        ("0.5 ppm", "0–5 ppm"),
+        ("<10 mg", ">10 mg"),
+        ("+5%", "-5%"),
+        ("10 mg", "10 µg"),
+        ("10 mg/L", "10 mg/m³"),
+        ("$2 million", "$2 billion"),
+        ("§ 1910.15", "§ 1910.51"),
+        ("at least 30 days", "at most 30 days"),
+        ("we oppose any increase", "we oppose any decrease"),
+    ],
+)
+def test_near_duplicate_guard_preserves_policy_differences(shingle_kind, first, altered):
+    prefix = (
+        "We ask the commission to retain the detailed monitoring procedures in the current "
+        "proposal. These procedures make reporting consistent across facilities and give "
+        "residents a clear way to provide feedback throughout the review process. Please keep "
+        "the reporting calendar and public inspection arrangements in the text we received. "
+        "Regarding the final conditions, our filing specifies "
+    )
+    comments = [
+        Comment("a", prefix + first + ". Signed Alice."),
+        Comment("b", prefix + first + ". Signed Brian."),
+        Comment("c", prefix + altered + ". Signed Alice."),
+    ]
+    settings = DuplicateSettings(shingle_kind=shingle_kind)
+    result = group_similar_comments(comments, settings)
+    assert [group.record_ids for group in result.groups] == [("a", "b")]
+    assert result.version == "minhash-jaccard-2"
+
+
+def test_exact_normalization_distinguishes_megawatts_and_milliwatts():
+    comments = [
+        Comment("a", "The limit is 2 MW."),
+        Comment("b", "  The limit is 2 MW. "),
+        Comment("c", "The limit is 2 mW."),
+        Comment("d", "  The limit is 2 mW. "),
+    ]
+    result = group_similar_comments(comments)
+    assert {group.record_ids for group in result.groups} == {("a", "b"), ("c", "d")}
+    assert len(set(result.assignments.values())) == 2
 
 
 def test_character_shingles_and_invalid_settings(originals):
@@ -224,9 +326,9 @@ def test_selection_counts_and_set_semantics(originals):
     assert (
         len(select_comments(originals, Selection(date_field="received_at", unknown_date=True))) == 3
     )
+    topics = dict.fromkeys((record.id for record in originals), None) | {"SYN-00": "t"}
     assert [
-        x.id
-        for x in select_comments(originals, Selection(topic_ids=("t",)), topics={"SYN-00": "t"})
+        x.id for x in select_comments(originals, Selection(topic_ids=("t",)), topics=topics)
     ] == ["SYN-00"]
 
 
@@ -249,7 +351,8 @@ def test_timeline_denominators_and_other(originals):
         compute_breakdown(originals, "group", duplicates=duplicates).buckets[-1].counts.repeated
         == 3
     )
-    assert compute_breakdown(originals, "topic").buckets[0].key is None
+    topics = dict.fromkeys(record.id for record in originals)
+    assert compute_breakdown(originals, "topic", topics=topics).buckets[0].key is None
     assert compute_submission_timeline([], mode="share").buckets[0].submission_value is None
     stacked = compute_submission_timeline(
         originals, duplicates=duplicates, stack_by="document", top=1, mode="share"
@@ -366,6 +469,8 @@ def test_supplied_rows_validate_ids_shape_nonzero_and_offsets():
         ((passage, passage), [[1, 1], [1, 2]], model),
         ((passage,), [[1, 1], [1, 2]], model),
         ((replace(passage, end=4),), [[1, 1]], model),
+        ((replace(passage, start=0.5),), [[1, 1]], model),
+        ((replace(passage, end=True),), [[1, 1]], model),
         ((replace(passage, variant_id="bad"),), [[1, 1]], model),
     ]
     for passages, rows, metadata in cases:
@@ -539,3 +644,172 @@ def test_minilm_optional_local_assets():
         provider.embed_query(" ")
     with pytest.raises(ValueError):
         provider.encode([[1] * 255])
+
+
+def test_csv_adapter_accepts_large_fields_and_bom(tmp_path):
+    path = tmp_path / "comments.csv"
+    raw = "x" * 140_000
+    path.write_text(f"commentId,comment,rawAttributes\na,Hello,{raw}\n", encoding="utf-8-sig")
+    (result,) = comments_from_csv(path)
+    assert result.id == "a"
+    assert result.text == "Hello"
+    assert result.source_fields["rawAttributes"] == raw
+
+
+def test_duplicate_results_validate_original_texts():
+    comments = [Comment("a", "yes"), Comment("b", "yes")]
+    groups = group_similar_comments(comments)
+    edited = [comments[0], replace(comments[1], text="no")]
+    with pytest.raises(ValueError, match="same original"):
+        build_search_index(edited, duplicates=groups)
+    with pytest.raises(ValueError, match="same original"):
+        summarize_comments(edited[1:], duplicates=groups)
+    assert summarize_comments(comments[1:], duplicates=groups).repeated == 1
+
+
+def test_category_filters_require_coverage():
+    comments = [Comment("a", "yes"), Comment("b", "yes")]
+    with pytest.raises(ValueError, match="Group analysis"):
+        select_comments(comments, Selection(group_ids=(None,)))
+    with pytest.raises(ValueError, match="Topic assignments"):
+        select_comments(comments, Selection(topic_ids=(None,)), topics={"a": None})
+    with pytest.raises(ValueError, match="Topic analysis"):
+        compute_submission_timeline(comments, stack_by="topic")
+    assert select_comments(comments, Selection(topic_ids=())) == ()
+
+
+@pytest.mark.parametrize(
+    "mode, syntax", [("keyword", "phrase"), ("keyword", "literal"), ("semantic", "phrase")]
+)
+def test_search_ties_are_consistent_across_candidate_pool_boundaries(mode, syntax):
+    comments = [Comment(f"{i:02d}", f"water {i}") for i in range(20)]
+    passages = [Passage(variant.id, 0, 5) for variant in text_variants(comments)]
+    embeddings = make_embeddings(
+        comments, passages, [[1, 0]] * len(passages), EmbeddingModel("test", "1", 2)
+    )
+    with build_search_index(
+        comments, embeddings=embeddings, settings=SearchSettings(candidate_pool=2)
+    ) as index:
+        options = {"mode": mode, "syntax": syntax, "vector": [1, 0]}
+        short = index.query("water", limit=1, **options).hits
+        long = index.query("water", limit=20, **options).hits
+    assert short == long[:1]
+    assert short[0].record_id == "00"
+    assert (short[0].semantic_rank or short[0].lexical_rank) == 1
+
+
+def test_fts_evidence_offsets_with_nul():
+    comment = Comment("a", "🌊\x00hello water")
+    with build_search_index([comment]) as index:
+        (hit,) = index.query("hello", mode="keyword").hits
+        evidence = hit.evidence
+        assert evidence.match_start == 2
+        assert comment.text[evidence.match_start : evidence.match_end] == "hello"
+        with pytest.raises(SearchQueryError, match="NUL"):
+            index.query("hello\x00missing", mode="keyword")
+        assert index.query("\x00hello", mode="keyword", syntax="literal").hits
+
+
+def test_kmeans_ignores_min_samples_and_fits_covered_group_member():
+    pytest.importorskip("sklearn")
+    comments = [Comment("a", "water rules"), Comment("b", "water rules")] + [
+        Comment(str(i), f"comment {i}") for i in range(9)
+    ]
+    duplicates = group_similar_comments(comments)
+    vectors = {str(i): [1, 0] if i < 4 else [0, 1] for i in range(9)} | {"b": [1, 0]}
+    settings = TopicSettings(algorithm="minibatch-kmeans", min_samples=20, kmeans_clusters=2)
+    result = cluster_topics(comments, vectors, duplicates=duplicates, settings=settings)
+    assert len(result.topics) == 2
+    assert result.representative_substitutions == {"a": "b"}
+    assert "b" in result.fitted_ids
+    assert result.assignments["a"] == result.assignments["b"] is not None
+    assert not result.missing_embedding_ids
+
+
+def test_fts_highlights_only_final_hits():
+    comments = [Comment(f"{i:03}", f"wetlands {i}") for i in range(200)]
+    statements = []
+    with build_search_index(comments) as index:
+        index._db.set_trace_callback(statements.append)
+        hits = index.query("wetlands", mode="keyword", limit=2).hits
+    assert [hit.record_id for hit in hits] == ["000", "001"]
+    assert sum("highlight(lex" in statement for statement in statements) == 2
+
+
+@pytest.mark.parametrize("eligible_count", [2, 40, 100])
+def test_semantic_partial_ranking_preserves_best_passage_and_filtered_ties(eligible_count):
+    comments = [Comment(f"{i:03}", f"head tail {i:03}") for i in range(100)]
+    passages = []
+    rows = []
+    for variant in text_variants(comments):
+        item = int(variant.representative_id)
+        passages.extend([Passage(variant.id, 0, 4), Passage(variant.id, 5, 9)])
+        rows.extend([[0, 1], [1, 0] if item % 2 else [0, -1]])
+    embeddings = make_embeddings(comments, passages, rows, EmbeddingModel("test", "1", 2))
+    selection = Selection(record_ids=tuple(comment.id for comment in comments[:eligible_count]))
+    with build_search_index(comments, embeddings=embeddings) as index:
+        small = index.query(mode="semantic", vector=[1, 0], selection=selection, limit=2)
+        large = index.query(
+            mode="semantic", vector=[1, 0], selection=selection, limit=eligible_count
+        )
+    assert small.hits == large.hits[:2]
+    assert small.hits[0].record_id == "001"
+    assert small.hits[0].evidence.text == "tail"
+
+
+@pytest.mark.parametrize("mode", ["count", "share"])
+def test_sparse_stacks_preserve_occupied_buckets_and_denominators(originals, mode):
+    duplicates = group_similar_comments(originals)
+    options = {"duplicates": duplicates, "stack_by": "document", "top": 1, "mode": mode}
+    dense = compute_submission_timeline(originals, **options)
+    sparse = compute_submission_timeline(originals, sparse=True, **options)
+    assert dense.totals == sparse.totals
+    assert any(
+        len(bucket.categories) < len(full.categories)
+        for bucket, full in zip(sparse.buckets, dense.buckets, strict=True)
+    )
+    for bucket, full in zip(sparse.buckets, dense.buckets, strict=True):
+        assert bucket == replace(
+            full,
+            categories=tuple(
+                category for category in full.categories if category.counts.submissions
+            ),
+        )
+
+
+def test_semantic_filter_preserves_disjoint_passage_ranges():
+    comments = [Comment("a", "wet land"), Comment("b", "electric bus")]
+    variants = text_variants(comments)
+    passages = [Passage(v.id, start, end) for v in variants for start, end in [(0, 2), (4, 6)]]
+    values = [[1, 0], [0, 1], [-1, 0], [-1, 0]]
+    embeddings = make_embeddings(comments, passages, values, EmbeddingModel("test", "1", 2))
+    order = [0, 2, 1, 3]
+    interleaved = replace(
+        embeddings,
+        passages=tuple(embeddings.passages[i] for i in order),
+        passage_vectors=embeddings.passage_vectors[order],
+    )
+    with build_search_index(comments, embeddings=interleaved) as index:
+        (hit,) = index.query(
+            mode="semantic",
+            vector=[1, 0],
+            selection=Selection(record_ids=(variants[0].representative_id,)),
+        ).hits
+    assert hit.evidence.passage_id == passages[0].id
+
+
+def test_statistics_index_matches_standalone_aggregations_for_changing_selections(originals):
+    duplicates = group_similar_comments(originals)
+    index = StatisticsIndex(originals, duplicates=duplicates)
+    for selection in (Selection(), Selection(document_ids=("D1",)), Selection(record_ids=())):
+        selected = select_comments(originals, selection, duplicates=duplicates)
+        assert index.select(selection) == selected
+        assert index.summarize(selection) == summarize_comments(selected, duplicates=duplicates)
+        assert index.breakdown("document", selection=selection) == compute_breakdown(
+            selected, "document", duplicates=duplicates
+        )
+        assert index.timeline(
+            selection=selection, stack_by="document", sparse=True
+        ) == compute_submission_timeline(
+            selected, duplicates=duplicates, stack_by="document", sparse=True
+        )

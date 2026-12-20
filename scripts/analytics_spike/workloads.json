@@ -1,0 +1,5 @@
+[
+  {"name": "small", "records": 1000, "duplicate_fraction": 0, "passages": 1, "documents": 100},
+  {"name": "reference", "records": 10000, "duplicate_fraction": 0.2, "passages": 2, "documents": 100},
+  {"name": "large", "records": 50000, "duplicate_fraction": 0.5, "passages": 3, "documents": 1000}
+]

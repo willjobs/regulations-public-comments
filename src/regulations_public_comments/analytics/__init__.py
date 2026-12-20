@@ -30,7 +30,15 @@ from .projection import (
     ProjectionSettings,
     project_embeddings,
 )
-from .schema import SCHEMA_VERSION, Comment, Dataset, Source, comments_from_rows
+from .schema import (
+    SCHEMA_VERSION,
+    CollectionSummary,
+    Comment,
+    Dataset,
+    Source,
+    comments_from_csv,
+    comments_from_rows,
+)
 from .search import (
     Evidence,
     SearchHit,
@@ -45,6 +53,7 @@ from .statistics import (
     Bucket,
     Counts,
     Selection,
+    StatisticsIndex,
     compute_breakdown,
     compute_submission_timeline,
     select_comments,
@@ -60,6 +69,7 @@ __all__ = [
     "Breakdown",
     "Bucket",
     "ChunkSettings",
+    "CollectionSummary",
     "Comment",
     "Counts",
     "Dataset",
@@ -82,6 +92,7 @@ __all__ = [
     "SearchResults",
     "SearchSettings",
     "Selection",
+    "StatisticsIndex",
     "Source",
     "TextVariant",
     "Token",
@@ -91,6 +102,7 @@ __all__ = [
     "analyze_dataset",
     "build_search_index",
     "cluster_topics",
+    "comments_from_csv",
     "comments_from_rows",
     "compute_breakdown",
     "compute_submission_timeline",

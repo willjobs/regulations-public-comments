@@ -19,6 +19,8 @@ FIXTURE = Path(__file__).resolve().parents[2] / "examples" / "analytics" / "synt
 def compare(native, browser, model_dir):
     workflow = browser["analytics"]["workflow"]
     for key in (
+        "collection",
+        "dataset_fingerprint",
         "counts",
         "duplicates",
         "topics",

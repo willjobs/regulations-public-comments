@@ -1,0 +1,5 @@
+[
+  {"name": "very-large", "records": 100000, "duplicate_fraction": 0.75, "passages": 4, "documents": 1000, "queries": 11},
+  {"name": "high-duplication", "records": 250000, "duplicate_fraction": 0.95, "passages": 3, "documents": 5000, "queries": 11},
+  {"name": "matrix-budget", "records": 250000, "duplicate_fraction": 0, "passages": 4, "documents": 5000, "queries": 11}
+]

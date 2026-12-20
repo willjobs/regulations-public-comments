@@ -1,0 +1,283 @@
+{
+  "duplicates": {
+    "cap-original": {
+      "label": "cap",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of 0.5 ppm. Signed Ada."
+    },
+    "cap-exact": {
+      "label": "cap",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of 0.5 ppm. Signed Ada."
+    },
+    "cap-personalized": {
+      "label": "cap",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of 0.5 ppm. Signed José."
+    },
+    "cap-ocr": {
+      "label": "cap",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying rneasurements online. For the final rule we request a reading of 0.5 ppm. Signed Ada."
+    },
+    "range": {
+      "label": "range",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of 0–5 ppm. Signed Ada."
+    },
+    "unit": {
+      "label": "unit",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of 0.5 ppb. Signed Ada."
+    },
+    "sign-positive": {
+      "label": "positive",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of +0.5 ppm. Signed Ada."
+    },
+    "sign-negative": {
+      "label": "negative",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of −0.5 ppm. Signed Ada."
+    },
+    "less": {
+      "label": "less",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of <0.5 ppm. Signed Ada."
+    },
+    "greater": {
+      "label": "greater",
+      "text": "The maximum emission limit should remain in place for all compressor stations. Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. For the final rule we request a reading of >0.5 ppm. Signed Ada."
+    },
+    "reordered": {
+      "label": "cap",
+      "text": "Please retain the monitoring network beside homes and schools so families can review seasonal reports, evaluate cumulative pollution and raise specific concerns with inspectors. The commission should release laboratory methods and the underlying measurements online. The maximum emission limit should remain in place for all compressor stations. For the final rule we request a reading of 0.5 ppm. Signed Ada."
+    },
+    "polarity-for": {
+      "label": "for",
+      "text": "Please retain the sampling and reporting system throughout the existing compliance period. A public archive lets residents find the original readings, compare results across seasons and contact the laboratory when a measurement requires clarification. For the revised guidance we endorse retaining the inspection standard in all districts."
+    },
+    "polarity-against": {
+      "label": "against",
+      "text": "Please retain the sampling and reporting system throughout the existing compliance period. A public archive lets residents find the original readings, compare results across seasons and contact the laboratory when a measurement requires clarification. For the revised guidance we oppose retaining the inspection standard in all districts."
+    },
+    "boiler-wetland": {
+      "label": "wetland",
+      "text": "We submit these comments in response to the agency notice published for public review. We appreciate the opportunity to participate and request that the full text of this submission be entered in the public docket. Please provide a written response to the issues raised below. Replace the flood wall with marsh vegetation and reopen the fish passage."
+    },
+    "boiler-bus": {
+      "label": "bus",
+      "text": "We submit these comments in response to the agency notice published for public review. We appreciate the opportunity to participate and request that the full text of this submission be entered in the public docket. Please provide a written response to the issues raised below. Schedule depot charging after midnight to reduce peak draw on the municipal grid."
+    },
+    "spanish-original": {
+      "label": "spanish",
+      "text": "Pedimos una red de vigilancia cerca de las viviendas y escuelas para que las familias puedan consultar los informes anuales y solicitar una revisión cuando aumenten las emisiones. La comisión debe publicar los métodos de medición y los resultados completos antes de la próxima audiencia. Atentamente, Luisa."
+    },
+    "spanish-personalized": {
+      "label": "spanish",
+      "text": "Pedimos una red de vigilancia cerca de las viviendas y escuelas para que las familias puedan consultar los informes anuales y solicitar una revisión cuando aumenten las emisiones. La comisión debe publicar los métodos de medición y los resultados completos antes de la próxima audiencia. Atentamente, Pedro."
+    },
+    "short-original": {
+      "label": "short",
+      "text": "Clean water now."
+    },
+    "short-format": {
+      "label": "short",
+      "text": "  CLEAN WATER NOW.  "
+    },
+    "short-negated": {
+      "label": "short-negated",
+      "text": "No clean water now."
+    }
+  },
+  "records": {
+    "wetland-1": {
+      "topic": "wetland",
+      "text": "Restore riparian buffers with native sedges along the floodplain. Vegetated riverbanks can absorb floods and provide salmon habitat."
+    },
+    "wetland-2": {
+      "topic": "wetland",
+      "text": "The proposed wetland restoration should establish a conservation zone next to the stream. Regrowth along the bank helps migrating fish."
+    },
+    "wetland-3": {
+      "topic": "wetland",
+      "text": "Replant reeds and willow on the channel margin to reduce erosion and protect the spawning gravel used by salmon."
+    },
+    "wetland-4": {
+      "topic": "wetland",
+      "text": "Acquire a permanent floodplain easement to reconnect wetlands and provide high water refuge for aquatic species."
+    },
+    "wetland-5": {
+      "topic": "wetland",
+      "text": "Protect streamside vegetation during construction. Maintain a shaded corridor along the creek so juvenile fish survive in summer."
+    },
+    "wetland-6": {
+      "topic": "wetland",
+      "text": "Remove the obsolete levee and restore tidal marsh habitat. Reconnecting the estuary improves flood storage and nursery habitat."
+    },
+    "transport-1": {
+      "topic": "transport",
+      "text": "Schedule electric bus depot charging overnight. Charging after midnight would move demand away from the evening peak."
+    },
+    "transport-2": {
+      "topic": "transport",
+      "text": "Transit fleet electrification requires more utility capacity at the garage. The distribution transformer needs an upgrade before new buses arrive."
+    },
+    "transport-3": {
+      "topic": "transport",
+      "text": "Set requirements for battery buses to share chargers at the maintenance yard, with managed charging to avoid a coincident demand spike."
+    },
+    "transport-4": {
+      "topic": "transport",
+      "text": "Please budget for the depot substation and the extra grid connection needed to draw power for electric transit buses."
+    },
+    "transport-5": {
+      "topic": "transport",
+      "text": "Require charger redundancy and an overnight load management plan before buying battery-electric coaches."
+    },
+    "transport-6": {
+      "topic": "transport",
+      "text": "Count deadhead mileage between the charging depot and bus routes when estimating how many charging stations the fleet will need."
+    },
+    "privacy-1": {
+      "topic": "privacy",
+      "text": "Require clinics to delete patient records once the mandatory retention period expires. Keeping medical files indefinitely creates privacy risk."
+    },
+    "privacy-2": {
+      "topic": "privacy",
+      "text": "Limit how long hospitals store identifiable health histories. Patients should know when providers erase records that are no longer required."
+    },
+    "privacy-3": {
+      "topic": "privacy",
+      "text": "Healthcare providers should purge old clinical charts and stop selling information that can be linked to individual patients."
+    },
+    "privacy-4": {
+      "topic": "privacy",
+      "text": "Restrict third-party access to medical data stored by clinics. Adopt a limited retention schedule and require secure disposal."
+    },
+    "privacy-5": {
+      "topic": "privacy",
+      "text": "Set a deadline to delete sensitive patient information held by telehealth platforms. Preserve an audit trail of deletions."
+    },
+    "privacy-6": {
+      "topic": "privacy",
+      "text": "My concern is the disclosure of private medical records. Require consent before outpatient providers share diagnoses with advertisers."
+    },
+    "runway-1": {
+      "topic": "runway",
+      "text": "Move the airport runway threshold farther from the residential blocks. Departures at night are waking families."
+    },
+    "runway-2": {
+      "topic": "runway",
+      "text": "Adopt a nighttime curfew for aircraft using the runway and keep the published noise contours available to neighbors."
+    },
+    "runway-3": {
+      "topic": "runway",
+      "text": "Permit fewer cargo takeoffs after midnight. Engine noise during overnight flights interrupts sleep near the airport."
+    },
+    "runway-4": {
+      "topic": "runway",
+      "text": "Preserve the existing runway configuration. A longer landing strip would shift aircraft noise toward the primary school."
+    },
+    "runway-5": {
+      "topic": "runway",
+      "text": "Install sound monitors near homes beneath the airport approach path. Include data from arrivals as well as takeoffs."
+    },
+    "runway-6": {
+      "topic": "runway",
+      "text": "Aircraft noise projections should include early morning freight traffic and low altitude approach over residential areas."
+    },
+    "meeting": {
+      "topic": null,
+      "text": "Please change the hearing date. The notice conflicts with the county fair and there is no way to testify remotely."
+    },
+    "mineral": {
+      "topic": null,
+      "text": "The proposed royalty rate for lithium extraction should reflect the cost of reclaiming hard-rock mines."
+    },
+    "customs": {
+      "topic": null,
+      "text": "Barcode standards on international parcel manifests must match the current customs declaration format."
+    },
+    "depot-long": {
+      "topic": "transport",
+      "text": "The northwest depot service transformer needs replacement before the overnight electric bus charging rollout.",
+      "repeat_prefix": "We submit these comments in response to the agency notice published for public review. We appreciate the opportunity to participate and request that the full text of this submission be entered in the public docket. Please provide a written response to the issues raised below. ",
+      "prefix_repetitions": 27
+    },
+    "depot-template": {
+      "topic": "transport",
+      "text": "Please budget for the depot substation and the extra grid connection needed to draw power for electric transit buses. Please add a project schedule, budget authority, procurement milestone and an annual update for riders in the service area. Engineering staff should publish the assumptions used in the utility interconnection estimate. Signed Eli."
+    },
+    "depot-personalized": {
+      "topic": "transport",
+      "text": "Please budget for the depot substation and the extra grid connection needed to draw power for electric transit buses. Please add a project schedule, budget authority, procurement milestone and an annual update for riders in the service area. Engineering staff should publish the assumptions used in the utility interconnection estimate. Signed Kai from Alder Lane."
+    }
+  },
+  "queries": [
+    {
+      "query": "riparian buffers",
+      "grades": {
+        "wetland-1": 3,
+        "wetland-2": 2,
+        "wetland-3": 2,
+        "wetland-5": 2
+      }
+    },
+    {
+      "query": "trees keep the creek cool",
+      "grades": {
+        "wetland-5": 3,
+        "wetland-3": 2,
+        "wetland-1": 1
+      }
+    },
+    {
+      "query": "airplane departures at night",
+      "grades": {
+        "runway-1": 3,
+        "runway-2": 3,
+        "runway-3": 3,
+        "runway-6": 1
+      }
+    },
+    {
+      "query": "retention period",
+      "grades": {
+        "privacy-1": 3,
+        "privacy-2": 2,
+        "privacy-3": 2,
+        "privacy-4": 2,
+        "privacy-5": 2
+      }
+    },
+    {
+      "query": "getting rid of people's old medical files",
+      "grades": {
+        "privacy-1": 3,
+        "privacy-2": 3,
+        "privacy-3": 3,
+        "privacy-4": 2,
+        "privacy-5": 2
+      }
+    },
+    {
+      "query": "northwest depot service transformer",
+      "grades": {
+        "depot-long": 3
+      },
+      "evidence": "northwest depot service transformer"
+    },
+    {
+      "query": "Alder Lane",
+      "grades": {
+        "depot-personalized": 3
+      },
+      "evidence": "Alder Lane"
+    },
+    {
+      "query": "power for overnight electric bus charging",
+      "grades": {
+        "depot-long": 3,
+        "transport-1": 3,
+        "transport-2": 2,
+        "transport-3": 2,
+        "transport-4": 2,
+        "transport-5": 2,
+        "depot-template": 2,
+        "depot-personalized": 2
+      }
+    }
+  ]
+}
