@@ -1,0 +1,229 @@
+<script lang="ts">
+  import type { CommentRecord, Dataset, Message } from './contracts'
+  import { clip, topicLabel, unassigned } from './selectors'
+
+  let {
+    dataset,
+    points,
+    representatives,
+    selected,
+    selectedTopic,
+    inspect,
+    selectTopics,
+  }: {
+    dataset: Dataset
+    points: Message[]
+    representatives: Map<string, CommentRecord>
+    selected?: string
+    selectedTopic?: string
+    inspect: (message: Message) => void
+    selectTopics: (topic: string) => void
+  } = $props()
+
+  let canvas: HTMLCanvasElement
+  let width = $state(600)
+  let height = $state(320)
+  let zoom = $state(1)
+  let pan = $state({ x: 0, y: 0 })
+  let mode = $state<'inspect' | 'pan' | 'area'>('inspect')
+  let hovered = $state<Message>()
+  let area = $state<{ x: number; y: number; endX: number; endY: number }>()
+  let drag: { x: number; y: number; originalX: number; originalY: number } | undefined
+  let areaIds = $state<string[]>()
+  let listPage = $state(0)
+  let listed = $derived(areaIds ? points.filter((point) => areaIds?.includes(point.representative)) : points)
+  let page = $derived(Math.min(listPage, Math.max(0, Math.ceil(listed.length / 10) - 1)))
+  const position = (point: readonly [number, number]) => ({
+    x: width / 2 + (point[0] - 0.5) * (width - 44) * zoom + pan.x,
+    y: height / 2 + (point[1] - 0.5) * (height - 36) * zoom + pan.y,
+  })
+
+  $effect(() => {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const ratio = window.devicePixelRatio || 1
+    canvas.width = width * ratio
+    canvas.height = height * ratio
+    ctx.scale(ratio, ratio)
+    for (const message of points) {
+      if (!message.point) continue
+      const { x, y } = position(message.point)
+      const active =
+        message.representative === selected ||
+        message === hovered ||
+        areaIds?.includes(message.representative)
+      ctx.beginPath()
+      ctx.arc(x, y, active ? 9 : 6, 0, 2 * Math.PI)
+      ctx.fillStyle = dataset.topics.find((topic) => topic.id === message.topic)?.color ?? '#788781'
+      ctx.globalAlpha = selectedTopic && (message.topic ?? unassigned) !== selectedTopic ? 0.25 : 1
+      ctx.fill()
+      if (active) {
+        ctx.strokeStyle = '#213c38'
+        ctx.lineWidth = 2
+        ctx.stroke()
+      }
+    }
+    ctx.globalAlpha = 1
+    if (area) {
+      ctx.strokeStyle = '#213c38'
+      ctx.strokeRect(area.x, area.y, area.endX - area.x, area.endY - area.y)
+    }
+  })
+
+  function coordinates(event: PointerEvent) {
+    const bounds = canvas.getBoundingClientRect()
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+  }
+  function nearest(x: number, y: number) {
+    return points.find((message) => {
+      const point = position(message.point!)
+      return Math.hypot(x - point.x, y - point.y) < 15
+    })
+  }
+  function start(event: PointerEvent) {
+    const { x, y } = coordinates(event)
+    if (mode === 'inspect') {
+      const message = nearest(x, y)
+      if (message) inspect(message)
+      return
+    }
+    canvas.setPointerCapture(event.pointerId)
+    if (mode === 'area') area = { x, y, endX: x, endY: y }
+    else drag = { x, y, originalX: pan.x, originalY: pan.y }
+  }
+  function move(event: PointerEvent) {
+    const { x, y } = coordinates(event)
+    if (area) area = { ...area, endX: x, endY: y }
+    else if (drag) pan = { x: drag.originalX + x - drag.x, y: drag.originalY + y - drag.y }
+    else hovered = mode === 'inspect' ? nearest(x, y) : undefined
+  }
+  function end() {
+    if (area) {
+      const { x, y, endX, endY } = area
+      areaIds = points
+        .filter((message) => {
+          const point = position(message.point!)
+          return (
+            point.x >= Math.min(x, endX) &&
+            point.x <= Math.max(x, endX) &&
+            point.y >= Math.min(y, endY) &&
+            point.y <= Math.max(y, endY)
+          )
+        })
+        .map((point) => point.representative)
+      listPage = 0
+      area = undefined
+    }
+    drag = undefined
+  }
+</script>
+
+<section aria-label="Topic map">
+  <div class="section-head">
+    <div>
+      <h2>Topic map</h2>
+      <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
+    </div>
+    <a
+      href="#topic-list"
+      onclick={(event) => {
+        event.preventDefault()
+        document.getElementById('topic-list')?.focus()
+      }}
+    >
+      Jump to topic list
+    </a>
+  </div>
+  <details
+    class="map-tools"
+    ontoggle={(event) => {
+      if (!event.currentTarget.open) mode = 'inspect'
+    }}
+  >
+    <summary>Map tools</summary>
+    <div class="controls">
+      <label>
+        Pointer mode <select bind:value={mode}>
+          <option value="inspect">Inspect</option><option value="pan">Pan</option><option value="area">
+            Select area
+          </option>
+        </select>
+      </label>
+      <button aria-label="Zoom in" disabled={zoom >= 4} onclick={() => (zoom = Math.min(4, zoom * 1.35))}>
+        +
+      </button>
+      <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom / 1.35))}>
+        −
+      </button>
+      <button
+        onclick={() => {
+          zoom = 1
+          pan = { x: 0, y: 0 }
+          areaIds = undefined
+          mode = 'inspect'
+        }}
+      >
+        Reset map
+      </button>
+    </div>
+  </details>
+  <div class="map-frame" bind:clientWidth={width} bind:clientHeight={height}>
+    <canvas
+      bind:this={canvas}
+      aria-hidden="true"
+      onpointerdown={start}
+      onpointermove={move}
+      onpointerup={end}
+      onpointercancel={() => {
+        area = undefined
+        drag = undefined
+      }}
+      onpointerleave={() => (hovered = undefined)}
+      style:touch-action={mode === 'inspect' ? 'pan-y' : 'none'}
+    ></canvas>
+  </div>
+  <p class="map-preview muted" aria-live="polite">
+    {hovered
+      ? clip(representatives.get(hovered.representative)?.text ?? hovered.representative)
+      : 'Select a point or open the map message list to inspect its text.'}
+  </p>
+  <p class="muted">
+    Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
+    differences precisely.
+  </p>
+  {#if areaIds}<button
+      onclick={() => {
+        areaIds = undefined
+        listPage = 0
+      }}
+    >
+      Clear area selection ({listed.length})
+    </button>{/if}
+  <details open={areaIds !== undefined}>
+    <summary>Map message list ({listed.length})</summary>
+    <ul class="point-list">
+      {#each listed.slice(page * 10, page * 10 + 10) as message (message.representative)}
+        <li>
+          <button
+            class="link"
+            aria-pressed={selected === message.representative}
+            onclick={() => inspect(message)}
+          >
+            {clip(representatives.get(message.representative)?.text ?? message.representative, 90)}
+          </button>
+          <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
+            Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
+          </button>
+        </li>
+      {/each}
+    </ul>
+    {#if listed.length > 10}
+      <div class="controls">
+        <button disabled={!page} onclick={() => (listPage = page - 1)}>Previous</button>
+        <button disabled={(page + 1) * 10 >= listed.length} onclick={() => (listPage = page + 1)}>
+          Next
+        </button>
+      </div>
+    {/if}
+  </details>
+</section>
