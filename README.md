@@ -8,9 +8,15 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 - [API reference](https://willjobs.com/regulations-public-comments/documentation.html)
 - [Skill for Codex and Claude Code](docs/agent-skill.md)
 
+## Python analytics
+
+Start with three sample comments or analyze your own CSV export. The quick start covers
+installation directly from GitHub and a one-command download for the optional local text model.
+[Analytics quick start](docs/analytics.md) · [Advanced reference](docs/analytics-reference.md)
+
 ## Quick start
 
-With Git and Python 3.11 or newer, run this in a virtual environment:
+With Git and Python 3.11 through 3.14, run this in a virtual environment:
 
 ```sh
 python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@2.0.0

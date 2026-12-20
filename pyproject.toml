@@ -5,7 +5,7 @@ description = "Download public comments, documents, and dockets from Regulations
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
     "requests>=2.32.5",
     "tzdata",
@@ -16,8 +16,12 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Programming Language :: Python :: 3.15",
 ]
+
+[project.optional-dependencies]
+analytics = ["numpy>=2.2,<3", "scikit-learn>=1.7,<2"]
+projection = ["umap-learn>=0.5.7,<0.6"]
+inference = ["numpy>=2.2,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
 
 [project.urls]
 Repository = "https://github.com/willjobs/regulations-public-comments"

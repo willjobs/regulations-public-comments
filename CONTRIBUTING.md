@@ -7,13 +7,15 @@ See the [quick start](README.md#quick-start) for examples of using the downloade
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from a clone.
 
 ```sh
-uv sync --locked
-uv run ruff check .
-uv run ruff format .
-uv run mypy
+uv sync --locked --extra analytics
+uv run --no-sync ruff check .
+uv run --no-sync ruff format .
+uv run --no-sync mypy --python-version 3.13
 uv run --offline --no-sync pytest
 uv run --offline --no-sync pytest --cov=regulations_public_comments
 ```
+
+The mypy command targets Python 3.13 for compatibility with the NumPy type stubs.
 
 The test suite replays sanitized API recordings and uses mock responses. It runs without an API key and blocks network connections. To build a wheel and source distribution locally, run `uv build --no-sources`.
 

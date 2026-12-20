@@ -1,0 +1,541 @@
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from regulations_public_comments.analytics import (
+    AnalysisCancelled,
+    ChunkSettings,
+    Comment,
+    Dataset,
+    DuplicateSettings,
+    EmbeddingModel,
+    Passage,
+    ProjectionSettings,
+    SearchQueryError,
+    SearchSettings,
+    Selection,
+    Token,
+    TopicSettings,
+    analyze_dataset,
+    build_search_index,
+    cluster_topics,
+    comments_from_rows,
+    compute_breakdown,
+    compute_submission_timeline,
+    embed_comments,
+    group_similar_comments,
+    make_embeddings,
+    normalize_text,
+    project_embeddings,
+    select_comments,
+    summarize_comments,
+    text_variants,
+)
+from scripts.analytics_example import FIXTURE, run
+
+
+@pytest.fixture
+def fixture():
+    return json.loads(FIXTURE.read_text())
+
+
+@pytest.fixture
+def originals(fixture):
+    return tuple(Comment(**record) for record in fixture["dataset"]["comments"])
+
+
+@pytest.fixture
+def embeddings(fixture, originals):
+    rows = fixture["passage_rows"]
+    return make_embeddings(
+        originals,
+        [Passage(**row["passage"]) for row in rows],
+        [row["vector"] for row in rows],
+        EmbeddingModel(**fixture["model"]),
+    )
+
+
+def test_workflow_matches_boundary_fixture(fixture):
+    pytest.importorskip("sklearn")
+    result = run(fixture)
+    analysis = result["analysis"]
+    assert analysis["counts"] == fixture["expected"]["counts"]
+    assert (
+        list(analysis["duplicates"]["groups"][0]["record_ids"])
+        == fixture["expected"]["repeated_members"]
+    )
+    counts = analysis["counts"]
+    assert analysis["repeated_share"] == counts["repeated"] / counts["text_eligible"]
+    assert {keyword for topic in analysis["topics"]["topics"] for keyword in topic["keywords"]} >= {
+        "clinic",
+        "wetland",
+        "charging",
+    }
+    assert (
+        analysis["topics"]["assignments"]["SYN-02"] == analysis["topics"]["assignments"]["SYN-00"]
+    )
+    assert analysis["topics"]["assignments"]["SYN-14"] is None
+    assert analysis["topics"]["assignments"]["SYN-16"] is None
+    assert "SYN-14" in {item["record_id"] for item in analysis["projection"]["points"]}
+    assert "SYN-02" not in {item["record_id"] for item in analysis["projection"]["points"]}
+    assert [hit["record_id"] for hit in result["search"]["hits"]] == fixture["expected"][
+        "hybrid_record_ids"
+    ]
+    assert {topic["id"] for topic in analysis["topics"]["topics"]} == {
+        item["id"] for item in fixture["expected"]["topics"]
+    }
+    for observed, expected in zip(
+        analysis["projection"]["points"], fixture["expected"]["sample_points"], strict=True
+    ):
+        assert observed["record_id"] == expected["record_id"]
+        assert observed["x"] == pytest.approx(expected["x"], abs=1e-5)
+        assert observed["y"] == pytest.approx(expected["y"], abs=1e-5)
+    assert json.loads(json.dumps(result, allow_nan=False))["analysis"]["schema_version"] == "1.0"
+
+
+def test_source_adapter_preserves_fields_and_attachment_count():
+    rows = [
+        {
+            "commentId": "abc/1",
+            "comment": " Café\n",
+            "postedDate": "2025-05-01",
+            "receiveDate": "2025-04-30",
+            "firstName": "Ada",
+            "lastName": "Chen",
+            "commentOn": "internal",
+            "commentOnDocumentId": "public",
+            "attachments": '[{"attributes": {}}, {"attributes": {}}]',
+            "attachmentLinks": "https://example.invalid/1|https://example.invalid/2",
+        },
+        {"id": "xyz", "attributes": {"comment": None, "attachmentCount": "0"}},
+    ]
+    a, b = comments_from_rows(rows)
+    assert a.text == " Café\n"
+    assert a.source_fields == rows[0]
+    assert a.source_url.endswith("abc%2F1")
+    assert a.document_id == "public" and a.document_object_id == "internal"
+    assert a.author == "Ada Chen" and a.posted_at != a.received_at
+    assert a.attachment_count == 2 and len(a.attachment_urls) == 2
+    assert b.text is None and b.attachment_count == 0
+    assert comments_from_rows([{"commentId": "x"}])[0].attachment_count is None
+    with pytest.raises(ValueError, match="commentId"):
+        comments_from_rows([{}])
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"id": " "}, "nonblank"),
+        ({"posted_at": "whenever"}, "Invalid ISO"),
+        ({"attachment_count": -1}, "nonnegative"),
+    ],
+)
+def test_invalid_comments(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        Comment(**{"id": "c", **kwargs})
+
+
+def test_error_and_empty_analysis(fixture):
+    dataset = Dataset(**fixture["empty_case"])
+    assert dataset.status == "error" and dataset.collected_count == 0
+    result = analyze_dataset(dataset)
+    assert result.counts.submissions == 0 and result.counts.repeated_share is None
+    assert result.topics is None and result.projection is None
+    assert result.posted_timeline.buckets[0].key is None
+    for overrides in ({"schema_version": "99"}, {"reported_count": -1}):
+        with pytest.raises(ValueError):
+            Dataset("invalid", "import", **overrides)
+    with pytest.raises(ValueError, match="Duplicate comment ID"):
+        Dataset("duplicate IDs", "import", (Comment("c"), Comment("c")))
+
+
+def test_exact_normalization_preserves_variants_and_selects_popular_original():
+    inputs = [
+        Comment("a", " CAFE\u0301 "),
+        Comment("z", "Café"),
+        Comment("y", "Café"),
+        Comment("d", " No café "),
+        Comment("e", "  "),
+        Comment("f"),
+    ]
+    assert normalize_text(inputs[0].text) == "café"
+    result = group_similar_comments(inputs)
+    assert result == group_similar_comments(reversed(inputs))
+    (group,) = result.groups
+    assert (group.representative_id, group.representative_text, group.record_ids) == (
+        "y",
+        "Café",
+        ("a", "y", "z"),
+    )
+    assert len(group.variant_ids) == 2
+    assert result.ungrouped_ids == ("d", "e", "f")
+
+
+def test_near_duplicate_verification_requires_similarity_to_fixed_representative():
+    words = [f"word{i}" for i in range(40)]
+    first = " ".join(words)
+    center = " ".join(["personal", *words[1:-1], "signature"])
+    last = " ".join(["personal", "altered", *words[2:-2], "new", "signature"])
+    negation = " ".join([*words[:15], "not", *words[15:]])
+    inputs = [Comment("a", first), Comment("b", center), Comment("c", last), Comment("d", negation)]
+    settings = DuplicateSettings(shingle_size=1, threshold=0.85)
+    # Increase the difference between the endpoints while keeping each adjacent pair close.
+    inputs[2] = replace(inputs[2], text=last.replace("word2", "extra").replace("word3", "other"))
+    group = group_similar_comments(inputs, settings)
+    assert group.groups[0].record_ids == ("a", "b")
+    assert group.assignments["c"] is None and group.assignments["d"] is None
+
+
+def test_character_shingles_and_invalid_settings(originals):
+    result = group_similar_comments(
+        originals, DuplicateSettings(shingle_kind="character", shingle_size=5)
+    )
+    assert result.groups[0].size == 3
+    for opts in ({"threshold": 0}, {"shingle_kind": "other"}, {"bands": 0}):
+        with pytest.raises(ValueError):
+            DuplicateSettings(**opts)
+
+
+def test_selection_counts_and_set_semantics(originals):
+    duplicates = group_similar_comments(originals)
+    gid = duplicates.groups[0].id
+    selected = select_comments(
+        originals,
+        Selection(
+            record_ids=("SYN-00", "SYN-01", "SYN-10"),
+            group_ids=(gid, None),
+            document_ids=("SYN-DOC-2",),
+            start="2025-05-02",
+            end="2025-05-03",
+        ),
+        duplicates=duplicates,
+    )
+    assert [comment.id for comment in selected] == ["SYN-01"]
+    counts = summarize_comments(selected, duplicates=duplicates)
+    assert (counts.submissions, counts.distinct_messages, counts.repeated_share) == (1, 1, 1)
+    assert select_comments(originals, Selection(document_ids=())) == ()
+    assert len(select_comments(originals, Selection(has_inline_text=False))) == 2
+    assert len(select_comments(originals, Selection(has_attachments=True))) == 2
+    assert len(select_comments(originals, Selection(has_attachments=False))) == 17
+    assert len(select_comments(originals, Selection(unknown_date=True))) == 2
+    assert (
+        len(select_comments(originals, Selection(date_field="received_at", unknown_date=True))) == 3
+    )
+    assert [
+        x.id
+        for x in select_comments(originals, Selection(topic_ids=("t",)), topics={"SYN-00": "t"})
+    ] == ["SYN-00"]
+
+
+def test_timeline_denominators_and_other(originals):
+    duplicates = group_similar_comments(originals)
+    report = compute_submission_timeline(
+        originals,
+        duplicates=duplicates,
+        granularity="week",
+        mode="share",
+    )
+    assert sum(bucket.submission_value for bucket in report.buckets) == pytest.approx(1)
+    assert report.buckets[-1].key is None and report.buckets[-1].counts.submissions == 2
+    report = compute_submission_timeline(originals, date_field="received_at", granularity="month")
+    assert [bucket.key for bucket in report.buckets] == ["2025-04-01", None]
+    report = compute_breakdown(originals, "document", top=0, duplicates=duplicates)
+    assert report.buckets[0].other
+    assert report.buckets[0].counts == report.totals
+    assert (
+        compute_breakdown(originals, "group", duplicates=duplicates).buckets[-1].counts.repeated
+        == 3
+    )
+    assert compute_breakdown(originals, "topic").buckets[0].key is None
+    assert compute_submission_timeline([], mode="share").buckets[0].submission_value is None
+    stacked = compute_submission_timeline(
+        originals, duplicates=duplicates, stack_by="document", top=1, mode="share"
+    )
+    for bucket in stacked.buckets:
+        assert len(bucket.categories) == 2 and bucket.categories[-1].other
+        assert (
+            sum(category.counts.submissions for category in bucket.categories)
+            == bucket.counts.submissions
+        )
+        assert sum(category.submission_value for category in bucket.categories) == pytest.approx(1)
+    utc = Comment("date", posted_at="2025-05-01T00:30:00+03:00")
+    assert compute_submission_timeline([utc]).buckets[0].key == "2025-04-30"
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        Selection(date_field="missing"),
+        Selection(start="2025-05-02", end="2025-05-01"),
+        Selection(start="2025-05-01", unknown_date=True),
+    ],
+)
+def test_invalid_selection(selection):
+    with pytest.raises(ValueError):
+        select_comments([], selection)
+
+
+@pytest.mark.parametrize(
+    "options", [{"granularity": "year"}, {"mode": "bad"}, {"date_field": "bad"}]
+)
+def test_invalid_timeline(options):
+    with pytest.raises(ValueError):
+        compute_submission_timeline([], **options)
+
+
+@pytest.mark.parametrize(
+    "field, options", [("bad", {}), ("group", {"top": -1}), ("topic", {"mode": "bad"})]
+)
+def test_invalid_breakdown(field, options):
+    with pytest.raises(ValueError):
+        compute_breakdown([], field, **options)
+
+
+class SyntheticProvider:
+    model = EmbeddingModel("synthetic", "1", 2)
+    max_tokens = 256
+
+    def __init__(self):
+        self.calls = []
+
+    def tokenize(self, text):
+        return [Token(int(m.group()[-1]), *m.span()) for m in re.finditer(r"\d+", text)]
+
+    def encode(self, token_ids):
+        self.calls.append(token_ids)
+        return [[1.0, max(word_ids)] for word_ids in token_ids]
+
+
+def test_token_windows_cache_and_partial_coverage():
+    pytest.importorskip("numpy")
+    comments = [
+        Comment("a", "0 1 2 3 4 5 6 7 8 9"),
+        Comment("b", "0 1 2 3 4 5 6 7 8 9"),
+        Comment("c", "no tokens"),
+        Comment("d"),
+        Comment("e", "5 4"),
+    ]
+    settings = ChunkSettings(6, 2)
+    cache, progress = {}, []
+    provider = SyntheticProvider()
+    result = embed_comments(
+        comments,
+        provider,
+        settings=settings,
+        batch_size=2,
+        cache=cache,
+        progress=lambda current, total: progress.append((current, total)),
+    )
+    assert len(result.passages) == 5 and max(map(len, provider.calls)) == 2
+    assert result.indexed_record_ids == ("a", "b", "e")
+    assert result.missing_record_ids == ("c",)
+    assert (
+        result.vectors_by_record()["a"] is result.vectors_by_record()["a"]
+        or (result.vectors_by_record()["a"] == result.vectors_by_record()["b"]).all()
+    )
+    assert progress[-1] == (3, 3) and progress == sorted(progress)
+    assert result.manifest()["document_shape"] == [2, 2]
+    cached = SyntheticProvider()
+    embed_comments(comments, cached, settings=settings, cache=cache)
+    assert not cached.calls
+    embed_comments(comments, cached, settings=ChunkSettings(7, 2), cache=cache)
+    assert cached.calls
+    assert any(passage.end == 19 for passage in result.passages)
+    with pytest.raises(AnalysisCancelled):
+        embed_comments(comments, provider, cancelled=lambda: True)
+    with pytest.raises(ValueError, match="batch"):
+        embed_comments(comments, provider, batch_size=0)
+    with pytest.raises(ValueError, match="Overlap"):
+        ChunkSettings(6, 4)
+
+
+def test_supplied_rows_validate_ids_shape_nonzero_and_offsets():
+    np = pytest.importorskip("numpy")
+    comments = [Comment("c", "αβγ")]
+    (variant,) = text_variants(comments)
+    passage = Passage(variant.id, 0, 2)
+    model = EmbeddingModel("v", "1", 2)
+    cases = [
+        ((passage,), [[0, 0]], model),
+        ((passage,), [[1]], model),
+        ((passage,), [[np.nan, 1]], model),
+        ((passage,), [[1, 1]], replace(model, normalization="other")),
+        ((passage, passage), [[1, 1], [1, 2]], model),
+        ((passage,), [[1, 1], [1, 2]], model),
+        ((replace(passage, end=4),), [[1, 1]], model),
+        ((replace(passage, variant_id="bad"),), [[1, 1]], model),
+    ]
+    for passages, rows, metadata in cases:
+        with pytest.raises(ValueError):
+            make_embeddings(comments, passages, rows, metadata)
+    result = make_embeddings(comments, [], [], model)
+    assert result.passage_vectors.shape == (0, 2)
+    assert result.missing_record_ids == ("c",)
+    result = make_embeddings(
+        comments, [Passage(variant.id, 1, 2), passage], [[-1, 0], [1, 0]], model
+    )
+    assert result.document_vectors.tolist() == [[1, 0]]
+    assert not result.passage_vectors.flags.writeable
+
+
+def test_search_phrase_boolean_unicode_punctuation_and_group_provenance():
+    comments = [
+        Comment("a", "Café (O’Neil) asks for safe water: Grade A+.", document_id="1"),
+        Comment("b", "Café (O’Neil) asks for safe water: Grade A+.", document_id="2"),
+        Comment("c", "Water is safe near Café O’Neil.", document_id="1"),
+        Comment("d", None, attachment_urls=("https://example.invalid/a.pdf",)),
+    ]
+    duplicates = group_similar_comments(comments)
+    with build_search_index(comments, duplicates=duplicates) as index:
+        result = index.query("cafe O’Neil", mode="keyword")
+        assert {hit.record_id for hit in result.hits} == {"a", "c"}
+        assert index.query("safe water", mode="keyword").hits[0].record_id == "a"
+        hits = index.query('cafe AND "safe water" NOT unsafe', mode="keyword", syntax="fts").hits
+        assert [hit.record_id for hit in hits] == ["a"]
+        hits = index.query("A+.", mode="keyword", syntax="literal").hits
+        assert hits[0].evidence.text.endswith("A+.")
+        search = index.query("safe water", selection=Selection(document_ids=("2",)), limit=1)
+        (hit,) = search.hits
+        assert hit.evidence.record_id == hit.record_id == "b"
+        assert hit.group_id == duplicates.groups[0].id and hit.group_size == 2
+        assert search.selected_count == search.lexical_eligible_count == 1
+        assert comments[1].text[hit.evidence.match_start : hit.evidence.match_end] == "safe water"
+        assert len(index.query("safe water", collapse_groups=False).hits) == 2
+        assert not index.query("pdf").hits
+        assert not index.query("safe water", limit=0).hits
+        with pytest.raises(SearchQueryError):
+            index.query("cafe AND (", syntax="fts")
+        for kwargs in ({"mode": "bad"}, {"limit": -1}, {"vector": [1]}, {"mode": "semantic"}):
+            with pytest.raises(ValueError):
+                index.query("cafe", **kwargs)
+        with pytest.raises(ValueError):
+            SearchSettings(candidate_pool=0)
+
+
+def test_semantic_filters_before_top_k_and_uses_actual_passage(originals, embeddings):
+    duplicates = group_similar_comments(originals)
+    with build_search_index(originals, embeddings=embeddings, duplicates=duplicates) as index:
+        search = index.query(
+            vector=[1, 0, 0, 0],
+            mode="semantic",
+            limit=1,
+            selection=Selection(record_ids=("SYN-02", "SYN-10")),
+        )
+        (hit,) = search.hits
+        assert hit.record_id == "SYN-02"
+        assert "Morgan" in hit.evidence.text and "Rowan" not in hit.evidence.text
+        assert hit.evidence.passage_id and hit.semantic_rank == 1
+        assert search.semantic_eligible_count == 2
+        with pytest.raises(ValueError, match="one-dimensional"):
+            index.query(vector=[[1, 0, 0, 0]], mode="semantic")
+    with pytest.raises(ValueError, match="same original"):
+        build_search_index(originals[:-2], embeddings=embeddings)
+    with pytest.raises(ValueError, match="same comment"):
+        build_search_index(originals[:-1], duplicates=duplicates)
+    with pytest.raises(ValueError, match="same original"):
+        analyze_dataset(Dataset("bad", "import", originals[:-2]), embeddings=embeddings)
+
+
+def test_topics_no_fit_baseline_views_and_stable_assignments(originals, embeddings):
+    pytest.importorskip("sklearn")
+    duplicates = group_similar_comments(originals)
+    vectors = embeddings.vectors_by_record()
+    result = cluster_topics(originals, vectors, duplicates=duplicates, settings=TopicSettings(3, 2))
+    assert result == cluster_topics(
+        reversed(originals), vectors, duplicates=duplicates, settings=TopicSettings(3, 2)
+    )
+    assert "SYN-15" in result.missing_embedding_ids
+    assert result.assignments["SYN-01"] == result.assignments["SYN-00"]
+    assert not cluster_topics(originals, {}, duplicates=duplicates).topics
+    assert not cluster_topics(originals, {key: [1, 0] for key in vectors}).topics
+    result = cluster_topics(
+        originals,
+        vectors,
+        duplicates=duplicates,
+        settings=TopicSettings(
+            min_cluster_size=2,
+            algorithm="minibatch-kmeans",
+            kmeans_clusters=3,
+            pca_dimensions=3,
+            kmeans_min_similarity=0.95,
+        ),
+    )
+    assert result.topics and result.unassigned_ids
+    with pytest.raises(ValueError, match="unknown"):
+        cluster_topics(originals, {"stranger": [1, 1]})
+    for opts in (
+        {"min_cluster_size": 1},
+        {"algorithm": "bad"},
+        {"pca_dimensions": 0},
+        {"keyword_count": 0},
+        {"kmeans_min_similarity": 2},
+    ):
+        with pytest.raises(ValueError):
+            TopicSettings(**opts)
+
+
+def test_projection_fallback_provider_and_validation(monkeypatch):
+    np = pytest.importorskip("numpy")
+    vectors = {"b": [1, 0], "a": [0, 1], "c": [0.3, 1], "d": [-1, -1]}
+    pca = ProjectionSettings(method="pca")
+    projection = project_embeddings(vectors, settings=pca)
+    assert [point.record_id for point in projection.points] == list("abcd")
+    assert projection == project_embeddings(dict(reversed(list(vectors.items()))), settings=pca)
+    assert project_embeddings({}, settings=pca).method == "none"
+    assert project_embeddings({"a": [1]}).fallback_reason
+    with pytest.raises(ValueError, match="unique and covered"):
+        project_embeddings(vectors, record_ids=["a", "a"])
+    with pytest.raises(ValueError):
+        ProjectionSettings(neighbors=1)
+
+    class Provider:
+        name = "custom"
+
+        def project(self, rows, settings):
+            assert rows.dtype == np.float32
+            return rows
+
+    assert project_embeddings(vectors, provider=Provider()).method == "custom"
+    with pytest.raises(ValueError, match="finite"):
+        project_embeddings({key: [1] for key in vectors}, provider=Provider())
+
+    monkeypatch.setattr(
+        "regulations_public_comments.analytics.projection.import_module",
+        lambda _: (_ for _ in ()).throw(ImportError()),
+    )
+    assert project_embeddings(vectors).fallback_reason.startswith("Native UMAP")
+
+
+def test_native_umap_when_installed():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("umap")
+    vectors = {str(i): row for i, row in enumerate(np.random.default_rng(42).normal(size=(30, 6)))}
+    settings = ProjectionSettings(neighbors=5)
+    result = project_embeddings(vectors, settings=settings)
+    assert result.method == "umap" and len(result.points) == 30
+    assert result == project_embeddings(vectors, settings=settings)
+
+
+def test_minilm_optional_local_assets():
+    import os
+
+    path = os.environ.get("ANALYTICS_MINILM_MODEL_DIR")
+    if not path:
+        pytest.skip("Set ANALYTICS_MINILM_MODEL_DIR to test local ONNX inference")
+    np = pytest.importorskip("numpy")
+    from regulations_public_comments.analytics import MiniLMProvider
+
+    provider = MiniLMProvider(Path(path))
+    text = "Wetland buffers protect juvenile salmon. " * 48
+    result = embed_comments([Comment("long", text)], provider)
+    assert len(result.passages) > 1
+    assert result.document_vectors.shape == (1, 384)
+    assert np.linalg.norm(provider.embed_query("wetland buffers")) == pytest.approx(1)
+    assert provider.encode([]).shape == (0, 384)
+    with pytest.raises(ValueError):
+        provider.embed_query(" ")
+    with pytest.raises(ValueError):
+        provider.encode([[1] * 255])
