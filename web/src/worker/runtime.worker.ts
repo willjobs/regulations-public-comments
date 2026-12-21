@@ -222,7 +222,7 @@ async function run(command: Command) {
       const query = payload as { query: string; smart: boolean }
       const vector = query.smart ? await (await getInference(runtime)).query(query.query) : undefined
       result = python(py, action, payload, vector && new Uint8Array(vector.buffer))
-    } else if (['resolve', 'validate', 'collect', 'next', 'closeCollection'].includes(action)) {
+    } else if (['resolve', 'freshness', 'validate', 'collect', 'next', 'closeCollection'].includes(action)) {
       const pending = acquisitionQueue.then(() => acquisition(py, action, payload))
       acquisitionQueue = pending.catch(() => undefined)
       result = await pending

@@ -262,6 +262,9 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await expect(page.getByText(/2 comment details were unavailable/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  await expect(page.getByLabel('Search mode')).toHaveValue('fts')
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await expect(
     page.getByRole('heading', { name: '2 of 2 comments with text share repeated wording' }),
   ).toBeVisible({ timeout: 30_000 })
@@ -473,4 +476,280 @@ test('opt-in large import and export with the runtime unavailable', async ({ pag
   console.log(
     `Synthetic JSON import: ${Math.round(imported - started)} ms. Export: ${Math.round(exported - imported)} ms, ${payload.length} bytes.`,
   )
+})
+
+test('selection URLs restore the explorer and browser history walks through changes', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (url: string) => sessionStorage.setItem('copied-selection', url) },
+    })
+  })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Open example' }).click()
+  await page.getByRole('button', { name: 'View 16 submissions' }).click()
+  const group = page.getByRole('heading', { name: 'Representative comment' })
+  await expect(group).toBeVisible()
+  await page.getByRole('button', { name: 'View 16 matching comments' }).click()
+  const comments = page.getByRole('heading', { name: 'Original comments' })
+  const chip = page.getByRole('button', { name: /Remove group filter/ })
+  await expect(comments).toBeVisible()
+  await expect(chip).toBeVisible()
+  await page.getByLabel('Sort').selectOption('newest')
+  await expect(page).toHaveURL(/sort=newest/)
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(page.getByText('Link copied.', { exact: true })).toBeVisible()
+  const shared = await page.evaluate(() => sessionStorage.getItem('copied-selection'))
+  expect(shared).toBe(page.url())
+
+  await page.goBack()
+  await expect(page.getByLabel('Sort')).toHaveValue('relevance')
+  await page.goBack()
+  await expect(group).toBeVisible()
+  await expect(chip).toHaveCount(0)
+  await page.goForward()
+  await expect(comments).toBeVisible()
+  await expect(chip).toBeVisible()
+  await page.goForward()
+  await expect(page.getByLabel('Sort')).toHaveValue('newest')
+
+  const recipient = await page.context().newPage()
+  await recipient.goto(shared!)
+  await expect(recipient.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  await expect(recipient.getByRole('button', { name: /Remove group filter/ })).toBeVisible()
+  await expect(recipient.getByLabel('Sort')).toHaveValue('newest')
+  await expect(recipient.getByRole('checkbox', { name: 'Group similar submissions' })).not.toBeChecked()
+})
+
+test('an uncached docket link prompts for download without calling Regulations.gov', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('api.regulations.gov')) requests.push(request.url())
+  })
+  await page.goto('./?data=live&source=EPA-HQ-OAR-2024-0001&scope=docket&limit=4&view=comments')
+  await expect(page.getByRole('button', { name: 'Download comments' })).toBeEnabled()
+  await expect(page.getByText(/Download comments for EPA-HQ-OAR-2024-0001/)).toBeVisible()
+  await expect(page.getByLabel('Collection scope')).toHaveValue('docket')
+  await expect(page.getByLabel('Record limit')).toHaveValue('4')
+  expect(requests).toEqual([])
+})
+
+test('a matching saved collection restores a shared selection without downloading comments', async ({
+  page,
+}) => {
+  const requests: string[] = []
+  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }))
+  page.on('request', (request) => {
+    if (request.url().includes('api.regulations.gov')) requests.push(request.url())
+  })
+  await seedSavedCollection(page)
+  await page.goto('./?data=live&source=EPA-HQ-OAR-2024-0001&scope=docket&limit=4&view=comments&q=water')
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  await expect(page.getByLabel('Search inline text')).toHaveValue('water')
+  await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
+  expect(requests).toEqual([])
+})
+
+test('local imports survive skip navigation and history traversal', async ({ page }) => {
+  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }))
+  await seedSavedCollection(page)
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'local-history.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([{ id: 'LOCAL-1', text: 'Water monitoring' }])),
+  })
+  const title = page.getByRole('heading', { name: 'local-history.json' })
+  await expect(title).toBeVisible()
+  await page.getByRole('link', { name: 'Skip to content' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('main')).toBeFocused()
+  await expect(title).toBeVisible()
+  await page.evaluate(() => {
+    location.hash = 'main'
+  })
+  await expect(page).toHaveURL(/#main$/)
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.goBack()
+  await expect(title).toBeVisible()
+  await page.goForward()
+  await page.getByRole('button', { name: 'Public Comment Explorer' }).click()
+  await page.goBack()
+  await expect(title).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Reopen your local file to restore this selection.')).toBeVisible()
+  await expect(page.locator('.dataset-head')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Public Comment Explorer' }).click()
+  expect(await page.evaluate(() => history.state)).toBeNull()
+})
+
+test('shared timeline links preserve chart settings and warn about different records', async ({ page }) => {
+  await page.goto('./?data=example&version=other')
+  await expect(page.getByText(/different version of these records/)).toBeVisible()
+  await page.locator('.timeline select').first().selectOption('received')
+  await page.getByText('Chart options').click()
+  await page.getByLabel('Bin width').selectOption('7')
+  await page.getByLabel('Scale').selectOption({ label: 'Share' })
+  await expect(page).toHaveURL(/scale=share/)
+  await page.goBack()
+  await expect(page.getByLabel('Scale')).toHaveValue('false')
+  await page.goForward()
+  await page.reload()
+  await expect(page.locator('.timeline select').first()).toHaveValue('received')
+  await page.getByText('Chart options').click()
+  await expect(page.getByLabel('Bin width')).toHaveValue('7')
+  await expect(page.getByLabel('Scale')).toHaveValue('true')
+})
+
+test('a shared FTS search waits for keyword expression search to be available', async ({ page }) => {
+  await page.route('**/example.json', (route) => route.fulfill({ path: 'tests/fixtures/snapshot.json' }))
+  await page.goto('./?data=snapshot&view=comments&mode=fts&q=water+OR+utilities')
+  await expect(page.getByLabel('Search mode')).toHaveValue('fts')
+  await expect(page.getByText(/Enable the selected search mode/)).toBeVisible()
+  await expect(page.getByText('No comments match this search and selection.')).toHaveCount(0)
+  await page.getByLabel('Search mode').selectOption('exact')
+  await expect(page.getByText('No comments match this search and selection.')).toBeVisible()
+})
+
+async function seedSavedCollection(page: Page, startedAt?: string) {
+  await page.goto('./')
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await indexedDB.databases()).some(({ name }) => name === 'public-comment-explorer'),
+      ),
+    )
+    .toBe(true)
+  await page.evaluate(async (startedAt) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('public-comment-explorer', 2)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const id = 'shared-test'
+    const docket = 'EPA-HQ-OAR-2024-0001'
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction(['checkpoint', 'records'], 'readwrite')
+      tx.objectStore('checkpoint').put(
+        {
+          request: {
+            id,
+            source: {
+              id: docket,
+              docket,
+              kind: 'docket',
+              title: 'Saved test docket',
+              url: `https://www.regulations.gov/docket/${docket}`,
+            },
+            scope: 'docket',
+            limit: 4,
+            since: '',
+            persist: true,
+            startedAt,
+          },
+          complete: true,
+        },
+        'active',
+      )
+      tx.objectStore('records').put(
+        { commentId: 'SAVED-001', comment: 'A saved comment about water monitoring' },
+        [id, 'SAVED-001'],
+      )
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+    })
+    database.close()
+  }, startedAt)
+}
+
+test('saved collection freshness and refresh preserve data until a replacement succeeds', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  await page.route('**/models/minilm/**', (route) => route.abort())
+  await seedSavedCollection(page, '2024-01-01T00:00:00Z')
+  test.skip(!(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)))
+  let unavailable = true
+  let checks = 0
+  const document = 'EPA-HQ-OAR-2024-0001-0001'
+  const firstComment = 'EPA-HQ-OAR-2024-0001-0004'
+  const secondComment = 'EPA-HQ-OAR-2024-0001-0003'
+  await page.route('https://api.regulations.gov/v4/**', async (route) => {
+    const url = new URL(route.request().url())
+    const headers = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'X-Api-Key',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    }
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+    const listing = (data: object[]) => ({
+      data,
+      meta: {
+        totalElements: data.length,
+        pageNumber: 1,
+        totalPages: 1,
+        lastPage: true,
+        firstPage: true,
+        pageSize: 250,
+        numberOfElements: data.length,
+      },
+    })
+    const documentResource = {
+      type: 'documents',
+      id: document,
+      attributes: { objectId: 'doc-internal-1' },
+    }
+    if (url.pathname === '/v4/documents') return route.fulfill({ headers, json: listing([documentResource]) })
+    if (url.pathname.startsWith('/v4/documents/'))
+      return route.fulfill({ headers, json: { data: documentResource } })
+    if (url.pathname === '/v4/comments') {
+      if (url.searchParams.get('sort') === '-lastModifiedDate') checks++
+      return route.fulfill({
+        headers,
+        json: listing([
+          { type: 'comments', id: firstComment, attributes: { lastModifiedDate: '2025-01-01T00:00:00Z' } },
+          { type: 'comments', id: secondComment, attributes: { lastModifiedDate: '2025-01-01T00:00:00Z' } },
+        ]),
+      })
+    }
+    if (unavailable) return route.fulfill({ headers, status: 429, json: {} })
+    return route.fulfill({
+      headers,
+      json: {
+        data: {
+          type: 'comments',
+          id: url.pathname.endsWith(firstComment) ? firstComment : secondComment,
+          attributes: {
+            postedDate: '2025-01-01T00:00:00Z',
+            comment: url.pathname.endsWith(firstComment)
+              ? 'Refreshed water monitoring comment'
+              : 'Restored water quality record',
+          },
+        },
+      },
+    })
+  })
+  const link = './?data=live&source=EPA-HQ-OAR-2024-0001&scope=docket&limit=4&view=comments&q=water'
+  await page.goto(link)
+  await expect(page.getByText('Updates available', { exact: true })).toBeVisible({ timeout: 55_000 })
+  await page.reload()
+  await expect(page.getByText('Updates available', { exact: true })).toBeVisible()
+  expect(checks).toBe(1)
+  const refresh = page.getByRole('button', { name: 'Refresh data' })
+  await refresh.click()
+  await expect(page.getByLabel('API key', { exact: true })).toBeFocused()
+  await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
+  await page.getByRole('button', { name: 'Validate key' }).click()
+  await expect(page.getByText(/Refresh failed/)).toBeVisible({ timeout: 55_000 })
+  await expect(page.getByText('A saved comment about water monitoring')).toBeVisible()
+  unavailable = false
+  await refresh.click()
+  await expect(page.getByText('Comments refreshed.')).toBeVisible({ timeout: 55_000 })
+  await expect(page.getByText('Refreshed water monitoring comment')).toBeVisible()
+  const cards = page.locator('article strong')
+  await expect(cards).toHaveText([firstComment, secondComment])
+  await page.reload()
+  await expect(page.getByText('Refreshed water monitoring comment')).toBeVisible()
+  await expect(page.getByLabel('Search inline text')).toHaveValue('water')
+  await expect(cards).toHaveText([firstComment, secondComment])
+  await expect(page.getByText(/different version of these records/)).toHaveCount(0)
 })

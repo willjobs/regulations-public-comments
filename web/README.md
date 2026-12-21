@@ -32,9 +32,13 @@ The Explorer is the Pages home page. Use **Documentation** in the header to open
 
 Open the key-free example and start in **Overview** to see submission volume and repeated wording over time. In **Repeated messages**, select a group to compare its representative text with its submissions. Use **Topics** to browse the map or topic list, and **Comments** to search inline text, open official links, or export records. Filters follow you between views and can be cleared individually or together.
 
+Use **Share** in the dataset header to copy a link to the current view, filters, chart settings, and search. Recipients can open a matching saved collection or download the records from Regulations.gov. The Explorer flags record differences that may affect linked selections. To share the records themselves, download JSON and send the file for the recipient to import.
+
 Published snapshots show their source, collection date and coverage under **About this dataset**. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
 
 ## Data and recovery
+
+The Explorer checks saved collections at most once every 24 hours using comment counts and modification dates available from Regulations.gov. **Updates available** indicates that the check found a change. **Refresh data** uses a personal API key and replaces the saved collection after the download succeeds. Local file imports remain available through Back and Forward in the same tab. Reopen the file to restore an import after a reload.
 
 - Resolve a docket or document ID or an official Regulations.gov URL. FDA IDs such as `FDA-2025-N-1234` are supported. Document lookups default to collecting their docket. Choose a record limit and optionally a posted-date cutoff. The app shows the number collected as records arrive and the API-reported public record count for a document when available. The demo allows up to four records and eight collection requests. Actual API quotas may vary.
 - Get a personal key from GSA and validate it in the API connection controls. The key stays in memory unless you opt into remembering it on this device. A remembered key is stored by this browser origin and cleared when you disconnect. Changing or disconnecting the key pauses active collection so it can resume with the current connection. Collection requests send the key as a header to the official API, with redirects and cookies disabled. [GSA API registration](https://open.gsa.gov/api/regulationsgov/)

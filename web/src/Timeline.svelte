@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { timelineDefaults } from './navigation'
   import type { AnalysisClient, DailyCounts } from './analysis'
   import { SvelteMap } from 'svelte/reactivity'
   import type { CommentRecord, Dataset, Message } from './contracts'
-  import { type DateField, type Filter, percent, topicLabel, unassigned } from './selectors'
+  import { type Filter, percent, topicLabel, unassigned } from './selectors'
 
   let {
     records,
@@ -12,6 +13,7 @@
     grouped,
     selectedDate,
     analysis,
+    options = $bindable({ ...timelineDefaults }),
   }: {
     records: CommentRecord[]
     dataset: Dataset
@@ -20,16 +22,14 @@
     grouped: boolean
     selectedDate?: Filter
     analysis?: AnalysisClient
+    options?: typeof timelineDefaults
   } = $props()
 
   const dayMs = 86_400_000
   const iso = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10)
   const dateLabel = (day: number) =>
     new Date(day * dayMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-  let field = $state<DateField>('posted')
-  let width = $state(0)
-  let share = $state(false)
-  let breakdown = $state('repeat')
+  let { field, width, share, breakdown } = $derived(options)
   const gray = '#788781'
   let dated = $derived(
     records.flatMap((record) => (record[field] ? [{ record, day: Date.parse(record[field]!) / dayMs }] : [])),
@@ -162,7 +162,7 @@
     </div>
     <label>
       Date
-      <select bind:value={field}>
+      <select bind:value={options.field}>
         <option value="posted">Posted</option><option value="received">Received</option>
       </select>
     </label>
@@ -172,7 +172,7 @@
     <div class="controls">
       <label>
         Bin width
-        <select bind:value={width}>
+        <select bind:value={options.width}>
           <option value={0}>Auto</option><option value={1}>Daily</option><option value={7}>
             7 days
           </option><option value={30}>30 days</option>
@@ -180,7 +180,7 @@
       </label>
       <label>
         Split by
-        <select bind:value={breakdown}>
+        <select bind:value={options.breakdown}>
           <option value="repeat">{grouped ? 'Repeated text' : 'Text availability'}</option>
           {#if grouped}<option value="group">Major groups</option>{/if}
           {#if dataset.topics.length}<option value="topic">Topics</option>{/if}
@@ -188,7 +188,7 @@
       </label>
       <label>
         Scale
-        <select bind:value={share}>
+        <select bind:value={options.share}>
           <option value={false}>Count</option><option value={true}>Share</option>
         </select>
       </label>
