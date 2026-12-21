@@ -762,17 +762,18 @@ test('a topic map rectangle opens every represented comment and can be cleared',
   await page.getByText('Map tools', { exact: true }).click()
   await page.getByLabel('Pointer mode').selectOption('area')
   const canvas = page.locator('canvas')
-  const box = (await canvas.boundingBox())!
+  await canvas.evaluate((element) => element.scrollIntoView({ block: 'center' }))
   const drag = async (from: [number, number], to: [number, number]) => {
+    const size = (await canvas.boundingBox())!
     const position = ([x, y]: [number, number]) => ({
-      x: box.x + box.width / 2 + (x - 0.5) * (box.width - 44),
-      y: box.y + box.height / 2 + (y - 0.5) * (box.height - 36),
+      x: size.width / 2 + (x - 0.5) * (size.width - 44),
+      y: size.height / 2 + (y - 0.5) * (size.height - 36),
     })
-    const start = position(from)
+    await canvas.hover({ position: position(from) })
+    const box = (await canvas.boundingBox())!
     const end = position(to)
-    await page.mouse.move(start.x, start.y)
     await page.mouse.down()
-    await page.mouse.move(end.x, end.y, { steps: 5 })
+    await page.mouse.move(box.x + end.x, box.y + end.y, { steps: 5 })
     await page.mouse.up()
   }
   await drag([0.03, 0.03], [0.1, 0.1])
