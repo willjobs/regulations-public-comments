@@ -416,7 +416,7 @@ def is_rate_limit(error):
     )
 
 
-def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
+def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featured_scopes=None):
     schema(db)
     today_iso = today.isoformat()
     total_limit = api.budget.limit
@@ -608,6 +608,12 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
                         "scope_progress",
                     ):
                         db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+    if featured_scopes is not None:
+        featured_scopes.extend(
+            {key: entry[key] for key in ("id", "title", "agency", "total")}
+            for entry in selected
+            if entry["coverage"] == "complete" and 30 <= entry["total"] <= 500
+        )
     provider = None
     tried_provider = False
     for entry in entries:
@@ -663,6 +669,7 @@ def main():
     parser.add_argument("--requests", type=int, default=600)
     parser.add_argument("--seconds", type=int, default=1500)
     parser.add_argument("--model-dir", type=Path)
+    parser.add_argument("--featured-scopes", type=Path)
     parser.add_argument("--topic-days", type=int, default=7)
     parser.add_argument("--topic-change", type=float, default=0.10)
     args = parser.parse_args()
@@ -679,6 +686,7 @@ def main():
     args.state.mkdir(parents=True, exist_ok=True)
     args.feed.parent.mkdir(parents=True, exist_ok=True)
     database = args.state / "discovery.sqlite3"
+    featured_scopes = []
     with (
         closing(sqlite3.connect(database)) as db,
         DiscoveryClient(os.environ["REGULATIONS_GOV_API_KEY"], args.requests, args.seconds) as api,
@@ -692,6 +700,7 @@ def main():
             args.model_dir,
             topic_days=args.topic_days,
             topic_change=args.topic_change,
+            featured_scopes=featured_scopes,
         )
         if (
             db.execute("PRAGMA freelist_count").fetchone()[0] * 4
@@ -707,6 +716,8 @@ def main():
             f"Observed {feed['candidateCount']} candidates using {api.budget.used} requests in {time.monotonic() - started:.1f}s"
         )
     write_json(args.feed, feed)
+    if args.featured_scopes:
+        write_json(args.featured_scopes, featured_scopes)
     write_json(
         args.state / "manifest.json",
         {

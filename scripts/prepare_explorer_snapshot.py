@@ -14,6 +14,7 @@ from regulations_public_comments import CommentsDownloader
 from regulations_public_comments.analytics import (
     Dataset,
     MiniLMProvider,
+    ProjectionSettings,
     TopicSettings,
     analyze_dataset,
     comments_from_rows,
@@ -30,14 +31,36 @@ COLORS = ("#286753", "#9b5229", "#475f92", "#795090", "#997019", "#337085")
 
 def prepare(document_id, title, limit, model_dir):
     started = time.monotonic()
-    date = datetime.now(UTC).date().isoformat()
-    docket = document_id.rsplit("-", 1)[0]
     with CommentsDownloader(
         os.environ["REGULATIONS_GOV_API_KEY"], rate_limit_wait_seconds=0
     ) as api:
         rows = list(
             islice(api.iter_comments_by_document(document_id, skip_missing=False), limit + 1)
         )
+    return prepare_rows(
+        document_id,
+        title,
+        limit,
+        rows,
+        MiniLMProvider(model_dir),
+        collection_seconds=time.monotonic() - started,
+    )
+
+
+def prepare_rows(
+    document_id,
+    title,
+    limit,
+    rows,
+    provider,
+    *,
+    collection_seconds=0,
+    reconciled=False,
+    cache=None,
+    cancelled=None,
+):
+    date = datetime.now(UTC).date().isoformat()
+    docket = document_id.rsplit("-", 1)[0]
     # Keep only the fields needed by Explorer. Inline text can still contain personal information.
     public = [row for row in rows[:limit] if row.get("withdrawn") in (None, False, 0, "false", "0")]
     included = [row for row in public if not CONTACT_PATTERN.search(str(row.get("comment") or ""))]
@@ -45,15 +68,15 @@ def prepare(document_id, title, limit, model_dir):
         replace(comment, source_fields={}, author=None, organization=None, attachment_urls=())
         for comment in comments_from_rows(included)
     )
-    collection_seconds = time.monotonic() - started
     started = time.monotonic()
-    embeddings = embed_comments(comments, MiniLMProvider(model_dir))
+    embeddings = embed_comments(comments, provider, cache=cache, cancelled=cancelled)
     inference_seconds = time.monotonic() - started
     started = time.monotonic()
     result = analyze_dataset(
         Dataset(document_id, "document", comments, collected_at=date, status="partial"),
         embeddings=embeddings,
         topic_settings=TopicSettings(extra_stop_words=MARKUP_TERMS),
+        projection_settings=ProjectionSettings(method="pca" if reconciled else "umap"),
     )
     analysis_seconds = time.monotonic() - started
     if not result.topics or not result.projection or not result.projection.points:
@@ -127,8 +150,12 @@ def prepare(document_id, title, limit, model_dir):
             "title": title or f"Public comments on {document_id}",
             "description": (
                 f"{len(records)} public submissions collected on {date} from one document in {docket}. "
-                f"Collection visited up to the first {limit} detail records in API traversal order "
-                "and excluded records flagged as withdrawn or with apparent email addresses or phone numbers. "
+                + (
+                    "The public document inventory was reconciled before publication. "
+                    if reconciled
+                    else f"Collection visited up to the first {limit} detail records in API traversal order. "
+                )
+                + "This snapshot excludes records flagged as withdrawn or with apparent email addresses or phone numbers. "
                 "It covers only this document within the docket. Analysis uses inline text and "
                 "includes repeat groups and topics generated with MiniLM. Attachment contents are excluded."
             ),
