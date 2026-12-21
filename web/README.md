@@ -59,3 +59,9 @@ Stopping a worker terminates synchronous work. When stopping a semantic run, the
 ## Local verification measurements
 
 The Phase 1 harness was rerun with the current wheel and pinned model on headless Chromium 156. Fixed supplied-vector analytics matched native Python. MiniLM cosine similarity was 1.0000 and 0.9999 for the two comparison inputs (minimum 0.995). On 10,000 supplied passages, warm p95 was 19.6 ms for keyword retrieval and 21.8 ms for hybrid retrieval, excluding query inference and rendering. In the separate 1,000-record workload, the sampled peak renderer RSS was approximately 655 MiB and Python WASM capacity peaked at approximately 149 MiB. That worker's startup took 16.9 seconds. See the launch results for production-bundle browser checks and the synthetic UI export workload. [Phase 4 results](../docs/explorer-launch.md#phase-4-results)
+
+The homepage reads optional `discovery.json` and `featured.json` files relative to the
+Explorer base URL. Use synthetic fixtures for local UI testing. Featured assets load
+individually on demand and the loader verifies the approved checksum before opening them.
+See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
+for feed generation, snapshot approval and artifact recovery.

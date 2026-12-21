@@ -1,0 +1,246 @@
+"""Offline checks for acquisition dates and aggregate eligibility."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from refresh_discovery import activity_counts, rankings  # noqa: E402
+
+
+def test_activity_uses_complete_utc_days():
+    def posted(timestamp):
+        return {"attributes": {"postedDate": timestamp}}
+
+    history, recent, prior = activity_counts(
+        [
+            posted("2026-12-21T00:00:00Z"),
+            posted("2026-12-20T23:59:59Z"),
+            posted("2026-12-13T19:00:00-05:00"),
+            posted("2026-12-13T23:59:59Z"),
+            posted("2026-12-07T00:00:00Z"),
+            posted("2026-12-06T23:59:59Z"),
+        ],
+        date(2026, 12, 21),
+    )
+    assert len(history) == 30
+    assert (recent, prior) == (2, 2)
+    assert activity_counts([posted("unavailable")], date(2026, 12, 21)) == (None, None, None)
+
+
+def test_rankings_handle_nulls_and_zero_baselines():
+    entries = [
+        {"id": "B", "recent": 25, "prior": 0, "analyzable": 99, "repeated": 90},
+        {
+            "id": "A",
+            "coverage": "complete",
+            "recent": 25,
+            "prior": 0,
+            "analyzable": 100,
+            "repeated": 10,
+        },
+        {"id": "C", "coverage": "complete", "recent": None, "prior": None, "effectiveTopics": 2},
+        {"id": "D", "recent": 70, "prior": 56},
+    ]
+    result = rankings(entries)
+    assert [item["id"] for item in result["active"]] == ["D", "A", "B"]
+    assert [item["id"] for item in result["emerging"]] == ["A", "B"]
+    assert result["emerging"][0]["growth"] is None
+    assert result["repeated"][0]["repeatShare"] == 0.1
+    assert len(result["repeated"]) == 1
+    assert result["diverse"][0]["id"] == "C"
+
+
+def test_collection_resumes_and_reconciles_complete_inventory(monkeypatch):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    import refresh_discovery as pipeline
+    import requests
+
+    scope = "SYN-2025-0001-0001"
+    first = {"id": "C-01", "attributes": {"lastModifiedDate": "2026-12-20"}}
+    second = {"id": "C-02", "attributes": {"lastModifiedDate": "2026-12-20"}}
+    inventory = [first, second]
+    calls = []
+    limit_reached = True
+
+    class Client:
+        budget = SimpleNamespace(limit=100, used=0, deadline=time.monotonic() + 120)
+
+        def _fetch_detail(self, _collection, key, *_args, **_kwargs):
+            calls.append(key)
+            if key == "C-02" and limit_reached:
+                response = requests.Response()
+                response.status_code = 429
+                raise requests.HTTPError(response=response)
+            return {"commentId": key, "comment": "Repeated fictional comment."}
+
+    def metadata(_api, _candidate, _today):
+        return len(inventory), [{"attributes": {"postedDate": "2026-12-20T00:00:00Z"}}]
+
+    monkeypatch.setattr(
+        pipeline,
+        "initial_candidates",
+        lambda *_: [
+            {"id": scope, "objectId": "internal", "scope": "document", "title": "Synthetic"}
+        ],
+    )
+    monkeypatch.setattr(pipeline, "activity_inventory", metadata)
+    monkeypatch.setattr(pipeline, "comment_headers", lambda *_: inventory)
+    with closing(sqlite3.connect(":memory:")) as db:
+        partial = pipeline.refresh(Client(), db, date(2026, 12, 21), None)
+        assert partial["categories"]["active"][0]["coverage"] == "partial"
+        assert db.execute("SELECT id FROM records").fetchall() == [("C-01",)]
+        limit_reached = False
+        complete = pipeline.refresh(Client(), db, date(2026, 12, 22), None)
+        assert complete["categories"]["active"][0]["coverage"] == "complete"
+        assert calls == ["C-01", "C-02", "C-02"]
+
+        inventory[:] = [{"id": "C-02", "attributes": {"lastModifiedDate": "2026-12-22"}}]
+        pipeline.refresh(Client(), db, date(2026, 12, 23), None)
+        assert db.execute("SELECT id, revision FROM records").fetchall() == [("C-02", "2026-12-22")]
+        assert calls[-1] == "C-02"
+
+
+def test_text_metrics_exclude_blank_and_withdrawn_records():
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    from refresh_discovery import analyze, schema
+
+    rows = [
+        {"commentId": "C-01", "comment": "Repeated fictional comment"},
+        {"commentId": "C-02", "comment": "Repeated fictional comment"},
+        {"commentId": "C-03", "comment": "  "},
+        {"commentId": "C-04", "comment": "Repeated fictional comment", "withdrawn": True},
+        {"commentId": "C-05", "comment": "Different wording"},
+    ]
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [("scope", row["commentId"], "recent", json.dumps(row)) for row in rows],
+        )
+        metrics = analyze(db, "scope", None, time.monotonic() + 10)
+    assert metrics["analyzable"] == 3
+    assert metrics["repeated"] == 2
+    assert metrics["distinct"] == 2
+    assert metrics["missingInlineText"] == metrics["withdrawn"] == 1
+
+
+def test_restore_rejects_a_corrupt_newer_checkpoint(tmp_path, monkeypatch):
+    import io
+    import json
+    import sqlite3
+    import zipfile
+    from contextlib import closing
+
+    import discovery_assets
+    from refresh_discovery import file_digest, schema
+
+    database = tmp_path / "original.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        schema(db)
+    feed = {
+        "schemaVersion": 1,
+        "generatedAt": "2026-12-21T00:00:00Z",
+        "candidateCount": 1,
+        "categories": dict.fromkeys(("active", "emerging", "repeated", "diverse"), []),
+    }
+    (tmp_path / "source.json").write_text(json.dumps(feed), encoding="utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.write(database, "state/discovery.sqlite3")
+        archive.write(tmp_path / "source.json", "discovery.json")
+        archive.writestr(
+            "state/manifest.json",
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "generatedAt": feed["generatedAt"],
+                    "size": database.stat().st_size,
+                    "sha256": file_digest(database),
+                    "feedSha256": file_digest(tmp_path / "source.json"),
+                }
+            ),
+        )
+    repo = "example/synthetic"
+    artifacts = [
+        {
+            "id": key,
+            "expired": False,
+            "size_in_bytes": 1000,
+            "created_at": str(key),
+            "workflow_run": {"id": key, "head_branch": "master"},
+        }
+        for key in (1, 2)
+    ]
+
+    def github(path):
+        if "/artifacts?" in path:
+            return json.dumps({"artifacts": artifacts}).encode()
+        if path.endswith("/docs.yml"):
+            return b'{"id": 99}'
+        if "/runs/" in path:
+            return json.dumps(
+                {
+                    "id": int(path.rsplit("/", 1)[-1]),
+                    "status": "completed",
+                    "workflow_id": 99,
+                    "event": "schedule",
+                    "head_repository": {"full_name": repo},
+                    "head_branch": "master",
+                }
+            ).encode()
+        return b"corrupt" if path.endswith("/2/zip") else buffer.getvalue()
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", repo)
+    monkeypatch.setenv("GITHUB_RUN_ID", "3")
+    monkeypatch.setattr(discovery_assets, "github", github)
+    directory, destination = tmp_path / "state", tmp_path / "discovery.json"
+    discovery_assets.restore(directory, destination)
+    assert json.loads(destination.read_bytes()) == feed
+    assert file_digest(directory / "discovery.sqlite3") == file_digest(database)
+
+
+def test_topic_cadence_reuses_identical_inputs_and_defers_small_changes():
+    import hashlib
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+    from datetime import UTC, datetime
+
+    from refresh_discovery import analyze, schema
+
+    rows = [{"commentId": str(i), "comment": f"Record describes {i} locations."} for i in range(50)]
+    inputs = {row["commentId"]: hashlib.sha256(row["comment"].encode()).hexdigest() for row in rows}
+    previous = {"topicCount": 2, "assigned": 50, "effectiveTopics": 2}
+    now = datetime.now(UTC).isoformat()
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [("scope", row["commentId"], "recent", json.dumps(row)) for row in rows],
+        )
+        db.execute(
+            "INSERT INTO topic_runs VALUES (?, ?, ?, ?)",
+            ("scope", now, json.dumps(inputs), json.dumps(previous)),
+        )
+        # These paths must not call the provider.
+        reused = analyze(db, "scope", object(), time.monotonic() + 10)
+        assert reused["effectiveTopics"] == 2
+        assert reused["topicAnalyzedAt"] == now
+        replacement = {"commentId": "0", "comment": "A different fictional message"}
+        db.execute(
+            "UPDATE records SET row=? WHERE scope='scope' AND id='0'", (json.dumps(replacement),)
+        )
+        deferred = analyze(db, "scope", object(), time.monotonic() + 10)
+        assert deferred["topicDeferred"]
+        assert deferred["effectiveTopics"] is None
+        assert db.execute("SELECT fit FROM topic_runs").fetchone() == (now,)

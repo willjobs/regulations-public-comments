@@ -5,3 +5,6 @@ test-results/
 
 /public/runtime/
 /public/example.json
+/public/discovery.json
+/public/featured.json
+/public/featured/

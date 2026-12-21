@@ -4,7 +4,7 @@ Explore public comments in the browser, or use the command-line and Python tools
 
 ## Public Comment Explorer
 
-[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Start with the key-free example, import a CSV or JSON export, or collect comments for a Regulations.gov docket.
+[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Browse activity and text patterns across observed discussions, open a published analysis or the key-free example, import a CSV or JSON export, or collect comments for a Regulations.gov docket.
 
 - When were comments posted, and when did submissions peak?
 - How many submissions repeat the same wording, and what do those messages say?
