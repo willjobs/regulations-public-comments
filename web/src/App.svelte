@@ -7,6 +7,8 @@
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import { readSnapshot, snapshotFilename } from './snapshot'
+  import Discovery from './Discovery.svelte'
+  import { loadFeatured } from './discovery'
   import {
     clip,
     countUnits,
@@ -78,6 +80,8 @@
   let analysisIssue = $state('')
   let ready = $state(false)
   let snapshotSmartReady = $state(false)
+  let featuredId = $state<string | undefined>()
+  let latestScope = $state(false)
   let snapshotLoading = $state(false)
   let snapshotError = $state('')
   let snapshotController: AbortController | undefined
@@ -351,6 +355,7 @@
       topicPage,
       timeline,
     })
+    if (dataset.origin === 'snapshot' && featuredId) params.set('featured', featuredId)
     return activeCollection ? writeCollectionSpec(params, activeCollection) : params
   })
   let navigationKey = $derived(
@@ -421,7 +426,8 @@
       if (dataset?.origin !== 'synthetic') openExample()
       restoreSelection(params)
     } else if (params.get('data') === 'snapshot') {
-      if (dataset?.origin === 'snapshot') restoreSelection(params)
+      if (dataset?.origin === 'snapshot' && featuredId === (params.get('featured') ?? undefined))
+        restoreSelection(params)
       else {
         home()
         void openSnapshot(params)
@@ -811,22 +817,44 @@
     stage = 'topics'
   }
 
-  async function openSnapshot(link?: URLSearchParams) {
+  async function openSnapshot(link?: URLSearchParams, selectedId = link?.get('featured') ?? undefined) {
     if (snapshotController) return
     const controller = new AbortController()
     snapshotController = controller
     snapshotLoading = true
     snapshotError = ''
     try {
-      const response = await fetch(new URL(snapshotFilename, document.baseURI), { signal: controller.signal })
+      const item = selectedId
+        ? (await loadFeatured(controller.signal)).find((entry) => entry.id === selectedId)
+        : undefined
+      if (selectedId && !item) throw new Error('Featured analysis unavailable')
+      const filename = item ? `featured/${item.id}.json` : snapshotFilename
+      const response = await fetch(new URL(filename, document.baseURI), { signal: controller.signal })
       if (!response.ok) throw new Error('Snapshot unavailable')
-      const loaded = readSnapshot(await response.json())
+      const bytes = await response.arrayBuffer()
+      if (item) {
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        const checksum = Array.from(new Uint8Array(digest), (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join('')
+        if (checksum !== item.sha256) throw new Error('Snapshot checksum mismatch')
+      }
+      const loaded = readSnapshot(JSON.parse(new TextDecoder().decode(bytes)))
+      if (
+        item &&
+        (loaded.source !== `https://www.regulations.gov/document/${item.document}` ||
+          loaded.snapshot !== item.date ||
+          loaded.records.length !== item.records ||
+          loaded.title !== item.title)
+      )
+        throw new Error('Invalid featured snapshot metadata')
       if (controller.signal.aborted) return
       abandonCollection()
       request = undefined
       issue = ''
       reset()
       dataset = loaded
+      featuredId = selectedId
       stage = 'topics'
       if (link) {
         restoreSelection(link)
@@ -886,6 +914,7 @@
     resolving = false
     source = undefined
     input = ''
+    latestScope = false
     entryError = ''
     abandonCollection()
     dataset = undefined
@@ -895,7 +924,30 @@
     reset()
   }
 
-  async function resolve() {
+  async function selectDiscussion(url: string, latest = false) {
+    if (dataset && latest) {
+      source = adapter.resolve(url)
+      scope = 'document'
+      latestScope = true
+      limit = 100000
+      since = ''
+      needsConfirm = true
+      return
+    }
+    if (dataset) home()
+    input = url
+    source = undefined
+    pendingLink = undefined
+    checkingCollectionCache = false
+    latestScope = latest
+    limit = latest ? 100000 : demoLimit
+    since = ''
+    await tick()
+    document.getElementById('find-regulation')?.scrollIntoView({ block: 'nearest' })
+    await resolve(true)
+  }
+
+  async function resolve(documentScope = false) {
     const generation = ++resolveGeneration
     entryError = ''
     needsConfirm = false
@@ -904,7 +956,7 @@
       const resolved = await adapter.lookup(adapter.resolve(input), key || 'DEMO_KEY')
       if (generation !== resolveGeneration) return
       source = resolved
-      scope = 'docket'
+      scope = (documentScope || latestScope) && resolved.kind === 'document' ? 'document' : 'docket'
     } catch (error) {
       if (generation !== resolveGeneration) return
       source = undefined
@@ -1068,11 +1120,16 @@
   async function collect(resume = false) {
     if (busy || checkingCollectionCache) return
     const link = pendingLink
+    const preserveSnapshot = dataset?.origin === 'snapshot' && latestScope
     if (!resume) {
       if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
         return
       if (limit > 500 && !needsConfirm && key) {
         needsConfirm = true
+        return
+      }
+      if (latestScope && (!key || key === 'DEMO_KEY')) {
+        entryError = 'Connect a personal API key to collect the full document.'
         return
       }
       if (!key && limit > demoLimit) {
@@ -1088,11 +1145,13 @@
         persist,
         startedAt: new Date().toISOString(),
       }
-      reset()
+      if (!preserveSnapshot) {
+        reset()
+        dataset = undefined
+        stage = undefined
+      }
       pendingLink = link
       liveRows = new Map()
-      dataset = undefined
-      stage = undefined
       collected = 0
       expected = 0
       needsConfirm = false
@@ -1111,7 +1170,7 @@
     busy = true
     activity = 'Preparing collection'
     try {
-      const { complete } = await adapter.collect(
+      const result = await adapter.collect(
         current,
         key || 'DEMO_KEY',
         liveRows,
@@ -1134,12 +1193,20 @@
           } else if (event.type === 'activity') activity = event.message
           else issue = event.reason
         },
-        { resume },
+        { resume, publishDataset: !preserveSnapshot },
       )
       if (controller === run) {
         if (current.persist) hasCheckpoint = true
-        if (complete) request = undefined
-        if (dataset) void analyze(complete)
+        if (result.complete) {
+          request = undefined
+          if (preserveSnapshot) {
+            reset()
+            activeCollection = current
+            dataset = collectionDataset(current, [...liveRows.values()], !!result.issue, result.expected)
+            stage = 'loaded'
+          }
+        }
+        if (dataset && (!preserveSnapshot || result.complete)) void analyze(result.complete)
       }
     } catch (error) {
       if (controller === run) issue = error instanceof Error ? error.message : 'Collection failed.'
@@ -1404,9 +1471,15 @@
         submissions.
       </p>
     </section>
+    <Discovery
+      open={(id) => void openSnapshot(undefined, id)}
+      select={(url, latest) => void selectDiscussion(url, latest)}
+      busy={busy || snapshotLoading}
+    />
     <div class="entry-grid">
-      <section class="entry">
-        <h2>Explore a regulation</h2>
+      <section class="entry" id="find-regulation">
+        <h2>Find a regulation</h2>
+        <p><a href="https://www.regulations.gov/">Browse dockets on Regulations.gov</a></p>
         {#if pendingLink}
           <p role="status">
             {checkingCollectionCache
@@ -1429,6 +1502,7 @@
               bind:value={input}
               placeholder="EPA-HQ-OAR-2024-0001"
               oninput={() => {
+                latestScope = false
                 pendingLink = undefined
                 checkingCollectionCache = false
                 resolveGeneration++
@@ -1455,7 +1529,11 @@
             >
               <div class="controls">
                 <label>
-                  Collection scope <select bind:value={scope} onchange={() => (needsConfirm = false)}>
+                  Collection scope <select
+                    disabled={latestScope}
+                    bind:value={scope}
+                    onchange={() => (needsConfirm = false)}
+                  >
                     <option value="docket">Whole docket</option>{#if source.kind === 'document'}<option
                         value="document"
                       >
@@ -1463,32 +1541,46 @@
                       </option>{/if}
                   </select>
                 </label>
-                <label>
-                  Record limit <input
-                    type="number"
-                    min="1"
-                    max="100000"
-                    bind:value={limit}
-                    oninput={() => (needsConfirm = false)}
-                    required
-                  />
-                </label>
-                <label>
-                  Posted on or after <input
-                    type="date"
-                    bind:value={since}
-                    oninput={() => (needsConfirm = false)}
-                  />
-                </label>
+                {#if !latestScope}<label>
+                    Record limit <input
+                      type="number"
+                      min="1"
+                      max="100000"
+                      bind:value={limit}
+                      oninput={() => (needsConfirm = false)}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Posted on or after <input
+                      type="date"
+                      bind:value={since}
+                      oninput={() => (needsConfirm = false)}
+                    />
+                  </label>{/if}
               </div>
+              {#if latestScope}
+                <p class="muted">
+                  Collect all available public records for this document. A personal API key is required.
+                  Collections above the browser limit of 100,000 records remain partial.
+                </p>
+              {/if}
               <label class="check">
                 <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
               </label>
               {#if needsConfirm && typeof limit === 'number'}<p class="notice">
-                  A collection of {limit.toLocaleString()} records may take time and use substantial API quota.
+                  {latestScope
+                    ? 'A full collection may take time and use substantial API quota and device storage.'
+                    : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
                 </p>{/if}
               <button class="primary" disabled={busy || checkingCollectionCache}>
-                {needsConfirm ? 'Confirm collection' : pendingLink ? 'Download comments' : 'Start collection'}
+                {needsConfirm
+                  ? 'Confirm collection'
+                  : pendingLink
+                    ? 'Download comments'
+                    : latestScope
+                      ? 'Collect latest full dataset'
+                      : 'Start collection'}
               </button>
             </form>
           </div>
@@ -1609,6 +1701,32 @@
           </details>
         {/if}
         {#if dataset.source}<a href={dataset.source}>Requested official record</a>{/if}
+        {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
+          <p>
+            Collect this document’s current public records. A personal API key is required. Large collections
+            can take time and use substantial quota and storage.
+          </p>
+          <label class="check">
+            <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+          </label>
+          <div class="controls">
+            <button
+              class="primary"
+              disabled={!key || key === 'DEMO_KEY' || busy}
+              onclick={() => void collect()}
+            >
+              Confirm collection
+            </button>
+            <button onclick={() => (latestScope = false)}>Keep browsing</button>
+          </div>
+        {:else if dataset.origin === 'snapshot' && dataset.source && !request}
+          <button
+            disabled={busy}
+            onclick={() => dataset?.source && void selectDiscussion(dataset.source, true)}
+          >
+            Get latest full dataset
+          </button>
+        {/if}
         {#if activeCollection}
           <div class="controls">
             <button disabled={busy} onclick={() => void refreshCollection()}>Refresh data</button>

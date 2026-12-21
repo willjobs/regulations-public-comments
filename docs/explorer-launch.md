@@ -74,3 +74,97 @@ The existing harness ran with the branch wheel, Pyodide 0.28.3 and Chromium 156.
 | 50,000 / 73,404 | 48.0 / 61.7 | 52.5 / 57.3 | 102.9 / 332.8 | 11.0 s | 571 / 1,081 MiB |
 
 The harness recorded zero main-thread tasks of at least 50 ms while its worker ran. Topic fitting on 500 supplied vectors took 0.87–1.21 seconds and PCA took 0.19–0.41 seconds. Renderer RSS is sampled and can include shared memory. Some cases overlapped other validation jobs on this host. The existing auto-start cap stays at 500 records and 500,000 source characters. Above that threshold the site offers semantic analysis explicitly, and imports remain browsable with exact search if the runtime is unavailable. The harness sizes characterize the Python worker with supplied embeddings. They do not establish that those sizes are viable for browser model inference, collection or export on every device.
+
+## Discovery refresh and featured analyses
+
+The Pages workflow refreshes discovery daily at 13:24 UTC. To refresh immediately, dispatch
+**Documentation and Explorer Pages** on `master` with **Refresh the Regulations.gov discovery
+feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
+`EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 600 requests,
+including retries, and 1,500 seconds of collection and analysis. The workflow leaves time for
+upload and deploy. A code-only build restores the latest available verified feed.
+
+Each refresh observes up to 40 documents found through recent proposed rules, recent public
+activity, and retained candidates. The feed identifies each result as a single official
+document. Active ranks by records posted in the latest seven completed UTC days. Emerging
+compares the preceding seven days and requires at least 25 recent records and an increase
+of 15. A zero baseline appears as new activity. The list covers the observed candidates.
+The 30-day daily count series is recalculated so source corrections can be reflected.
+
+Deep collection polls complete comment inventories for manageable documents, rotates detail
+requests across up to 15 selected scopes, retains at most 20 detail corpora, and reuses details whose API modification
+timestamps match. Scopes above 3,000 public records are paused for text analysis. Activity
+can still qualify if the entire recent metadata window is available. A failed detail fetch
+does not confirm a withdrawal. A successful reconciled inventory removes records no longer
+listed, and a detail explicitly marked withdrawn is excluded from text analysis.
+
+Repeated messages divides the number of records in verified repeat groups, including
+representatives, by all analyzable inline-text records. The minimum is 100 analyzable
+records. Diverse discussions uses the effective number of assigned themes on distinct
+representatives, with a minimum of 50 distinct messages, two assigned themes, and at least
+half of distinct messages assigned. These are measures of textual participation. Each feed
+entry exposes the collection scope and measurement date, with incomplete scopes ineligible
+for text rankings. The topic score measures the balance of assigned themes. It carries no
+claim about opinion or submitter diversity.
+
+### Approval and publication
+
+Use the existing snapshot preparation and review process for each featured analysis. Store
+the approved JSON outside Git. Add 3–5 entries to the repository variable
+`EXPLORER_FEATURED_SNAPSHOTS`. Each entry has a stable lowercase `id`, HTTPS `url`, approved
+`sha256`, display `agency`, and short evidence-based `insight`. The build verifies the hash
+and publishes a manifest with the scope, date, and published record count. Replace the URL
+and hash together after review. An invalid configured asset fails the build, leaving the
+prior deployment available. The existing single-snapshot setting remains supported.
+
+**Explore analysis** opens precomputed views without a key. **Get latest full dataset**
+opens collection for the same document, requires the visitor’s personal key, and attempts
+the full public inventory up to the browser’s 100,000-record limit. The collection starts
+from the source because approved snapshots can omit or redact records. Local progress can
+be kept and resumed using the existing collection controls. Use **Download comments** for
+CSV or JSON of the records currently loaded.
+
+### Recovery
+
+The workflow uploads `explorer-discovery-v1` before Pages deployment. It restores from
+completed `master` runs of this workflow, including runs where the later Pages deployment
+failed. Artifacts expire after 14 days. Validating the feed and database together lets the
+next run fall back to an older checkpoint if a newer copy is damaged. If all checkpoints
+expire, a scheduled or manual collection bootstraps from fresh listings and incomplete
+backfills must finish again. Checkpoints contain public comment text and are downloadable by
+people with repository artifact access. Only the aggregate feed and approved snapshots are
+staged into the public site.
+
+To run a bounded live refresh in an authorized environment with the API key configured:
+
+```sh
+uv sync --locked --extra analytics --extra inference --python 3.13
+uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory scratch/model
+uv run --no-sync python scripts/refresh_discovery.py \
+  --state scratch/discovery-state --feed scratch/discovery.json \
+  --model-dir scratch/model --requests 150 --seconds 180
+```
+
+Reuse the same state directory on the next run to verify detail and embedding reuse.
+Keep generated state and snapshots outside version control.
+
+Activity windows with more than 500 list records are currently withheld if full metadata
+enumeration exceeds the request allowance. Discovery also withholds counts when posting
+dates are missing. Diversity analysis refits on a changed eligible corpus and reuses
+cached passage vectors. The feed carries aggregate topic metrics. Precomputed projections
+are published through the reviewed snapshot process.
+
+### Validation before rollout
+
+A bounded live refresh observed 22 candidate documents in 51 seconds using 202 requests
+and reused an unchanged detail from its checkpoint. It produced a 4.4 KiB feed and a
+4.4 MiB SQLite checkpoint, with populated Active and Emerging categories. The first trial
+fully collected two small document scopes. In a separate local workload using 180
+previously collected records, native analysis encoded 274 passages in 70.73 seconds. A
+metadata-only revision reused all 274 passage vectors and reran analysis in 0.77 seconds.
+Peak process memory across both analysis runs was approximately 475 MiB. These measurements
+document the tested workload. They do not establish a production throughput limit.
+
+Before broader rollout, review and configure the real featured snapshots, confirm a
+scheduled Actions run restores the preceding checkpoint, and verify all four categories
+against eligible public scopes at the deployed Pages origin.
