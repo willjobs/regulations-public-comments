@@ -6,6 +6,7 @@
   import { clearCheckpoint, loadCheckpoint, type RawRow } from './storage'
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
+  import { readSnapshot, snapshotFilename } from './snapshot'
   import {
     clip,
     countUnits,
@@ -63,6 +64,10 @@
   let analysisBusy = $state('')
   let analysisIssue = $state('')
   let ready = $state(false)
+  let snapshotSmartReady = $state(false)
+  let snapshotLoading = $state(false)
+  let snapshotError = $state('')
+  let snapshotController: AbortController | undefined
   let heavyOffer = $state(false)
   let runningSemantic = false
   let searchHits = $state.raw<SearchHit[]>([])
@@ -110,7 +115,9 @@
     summary?.with_attachments ?? matched.filter((record) => (record.attachmentCount ?? 0) > 0).length,
   )
   let grouped = $derived(stage === 'groups' || stage === 'smart' || stage === 'topics')
-  let smartReady = $derived(stage === 'smart' || stage === 'topics')
+  let smartReady = $derived(
+    dataset?.origin === 'snapshot' ? snapshotSmartReady : stage === 'smart' || stage === 'topics',
+  )
   let effectiveMode: typeof mode = $derived(
     (smartReady && mode === 'smart') || (ready && mode === 'fts') ? mode : 'exact',
   )
@@ -121,7 +128,13 @@
       !!query.trim() &&
       !Object.hasOwn(dataset?.smartQueries ?? {}, query.trim().toLocaleLowerCase()),
   )
-  let usesWorkerSearch = $derived(!!dataset && dataset.origin !== 'synthetic' && ready && !!query.trim())
+  let usesWorkerSearch = $derived(
+    !!dataset &&
+      dataset.origin !== 'synthetic' &&
+      ready &&
+      !!query.trim() &&
+      (dataset.origin !== 'snapshot' || effectiveMode !== 'exact'),
+  )
   let hitEvidence = $derived(new Map(searchHits.map((hit) => [hit.record_id, hit.evidence.text])))
   let returned = $derived(
     !dataset
@@ -229,7 +242,7 @@
     const resultStage = stage
     const ids = filters.length ? matched.map((record) => record.id) : null
     summary = undefined
-    if (!client || !ready || !resultStage) return
+    if (!client || !ready || !resultStage || dataset?.origin === 'snapshot') return
     let current = true
     void client
       .summarize(ids)
@@ -274,6 +287,7 @@
     analysis?.close()
     analysis = undefined
     ready = false
+    snapshotSmartReady = false
     summary = undefined
     analysisBusy = ''
     analysisIssue = ''
@@ -283,7 +297,7 @@
 
   async function analyze(startSemantic = true) {
     const initial = dataset
-    if (!initial || initial.origin === 'synthetic') return
+    if (!initial || initial.origin === 'synthetic' || initial.origin === 'snapshot') return
     closeAnalysis()
     const client = new AnalysisClient(crypto.randomUUID())
     analysis = client
@@ -358,6 +372,11 @@
   }
 
   function stopAnalysis() {
+    if (dataset?.origin === 'snapshot') {
+      closeAnalysis()
+      analysisIssue = 'Smart search stopped. Exact search is available.'
+      return
+    }
     const semantic = runningSemantic
     closeAnalysis()
     stage = dataset?.messages.length ? 'groups' : 'loaded'
@@ -472,6 +491,7 @@
   }
 
   onDestroy(() => {
+    snapshotController?.abort()
     clearTimeout(queryTimer)
     cancelImport()
     closeAnalysis()
@@ -522,6 +542,9 @@
   }
 
   function reset() {
+    snapshotController?.abort()
+    snapshotController = undefined
+    snapshotLoading = false
     closeAnalysis()
     cancelImport()
     exportIssue = ''
@@ -542,6 +565,62 @@
     mode = 'smart'
     dataset = adapter.example()
     stage = 'topics'
+  }
+
+  async function openSnapshot() {
+    if (snapshotController) return
+    const controller = new AbortController()
+    snapshotController = controller
+    snapshotLoading = true
+    snapshotError = ''
+    try {
+      const response = await fetch(new URL(snapshotFilename, document.baseURI), { signal: controller.signal })
+      if (!response.ok) throw new Error('Snapshot unavailable')
+      const loaded = readSnapshot(await response.json())
+      if (controller.signal.aborted) return
+      abandonCollection()
+      request = undefined
+      issue = ''
+      reset()
+      dataset = loaded
+      stage = 'topics'
+    } catch {
+      if (!controller.signal.aborted) snapshotError = 'The public snapshot could not be loaded. Try again.'
+    } finally {
+      if (snapshotController === controller) {
+        snapshotLoading = false
+        snapshotController = undefined
+      }
+    }
+  }
+
+  async function enableSnapshotSmartSearch() {
+    const initial = dataset
+    if (initial?.origin !== 'snapshot' || analysisBusy) return
+    closeAnalysis()
+    const client = new AnalysisClient(crypto.randomUUID())
+    analysis = client
+    const progress = (message: string) => {
+      if (analysis === client) analysisBusy = message
+    }
+    try {
+      progress('Loading the Python worker')
+      await client.load(initial, progress)
+      if (analysis !== client) return
+      ready = true
+      progress('Preparing Smart search')
+      const result = await client.embed(undefined, progress)
+      if (analysis !== client) return
+      if (!result) throw new Error('Inline text could not be embedded.')
+      snapshotSmartReady = true
+      mode = 'smart'
+      if (result.skipped)
+        analysisIssue = `${result.skipped} text variants could not be aligned for Smart search.`
+    } catch (error) {
+      if (analysis === client) analysisIssue = error instanceof Error ? error.message : 'Smart search failed.'
+    } finally {
+      if (analysis === client) analysisBusy = ''
+    }
   }
 
   function home() {
@@ -962,16 +1041,31 @@
           </div>
         {/if}
       </section>
-      <section class="entry sample">
-        <span class="tag">Synthetic example</span>
-        <h2>Drinking water rate notices</h2>
-        <p>
-          Explore 40 fictional submissions about rate increases, language access, and reporting for small
-          utilities.
-        </p>
-        <button class="primary" onclick={openExample}>Open example</button>
-        <p class="small muted">Snapshot dated April 30, 2025 · Two fictional documents · No API key needed</p>
-      </section>
+      {#if import.meta.env.EXPLORER_HAS_SNAPSHOT}
+        <section class="entry sample">
+          <span class="tag">Public snapshot</span>
+          <h2>Explore public comments</h2>
+          <p>Browse a bounded collection of real submissions with precomputed repeat groups and topics.</p>
+          <button class="primary" disabled={snapshotLoading} onclick={() => void openSnapshot()}>
+            {snapshotLoading ? 'Loading snapshot…' : 'Open public snapshot'}
+          </button>
+          <p class="small muted">No API key needed</p>
+          {#if snapshotError}<p role="alert">{snapshotError}</p>{/if}
+        </section>
+      {:else}
+        <section class="entry sample">
+          <span class="tag">Synthetic example</span>
+          <h2>Drinking water rate notices</h2>
+          <p>
+            Explore 40 fictional submissions about rate increases, language access, and reporting for small
+            utilities.
+          </p>
+          <button class="primary" onclick={openExample}>Open example</button>
+          <p class="small muted">
+            Snapshot dated April 30, 2025 · Two fictional documents · No API key needed
+          </p>
+        </section>
+      {/if}
       <section class="entry import">
         <h2>Import your data</h2>
         <p>
@@ -1019,7 +1113,7 @@
         {#if heavyOffer}
           <p>Smart search and topics use a roughly 23 MB model and process distinct inline text locally.</p>
           <button onclick={() => void runSemantic()}>Run Smart search and topics</button>
-        {:else if !ready}
+        {:else if !ready && dataset?.origin !== 'snapshot'}
           <button onclick={() => void analyze()}>Restart analysis</button>
         {/if}
       {/if}
@@ -1033,7 +1127,9 @@
             ? 'Synthetic example'
             : dataset.origin === 'live'
               ? 'Regulations.gov collection'
-              : 'Local import'}{dataset.partial ? ' · Partial collection' : ''}
+              : dataset.origin === 'snapshot'
+                ? 'Public snapshot'
+                : 'Local import'}{dataset.partial ? ' · Partial collection' : ''}
         </span>
         <h1>{dataset.title}</h1>
         {#if dataset.origin === 'import'}
@@ -1139,7 +1235,7 @@
           {index}
           {apply}
           {grouped}
-          analysis={ready ? analysis : undefined}
+          analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
           selectedDate={dateFilter}
         />
       </section>
@@ -1381,6 +1477,11 @@
               />
             </label>
           </div>
+          {#if dataset.origin === 'snapshot' && !snapshotSmartReady}
+            <button disabled={!!analysisBusy} onclick={() => void enableSnapshotSmartSearch()}>
+              Enable Smart search
+            </button>
+          {/if}
           {#if dataset.origin === 'synthetic' && smartMode}
             <p class="muted small">
               Try a Smart search example:

@@ -19,6 +19,7 @@ PAGES = {
     "docs/exports.md": ("docs/exports.html", "Exports"),
     "docs/export-columns.md": ("docs/export-columns.html", "Export columns"),
     "docs/large-downloads.md": ("docs/large-downloads.html", "Large downloads"),
+    "docs/explorer-launch.md": ("docs/explorer-launch.html", "Explorer launch"),
     "docs/agent-skill.md": ("docs/agent-skill.html", "Agent skill"),
     "documentation.html": ("documentation.html", "API reference"),
 }
@@ -66,6 +67,8 @@ def page_html(source: str, destination: str, title: str, markdown: str) -> str:
     links = " · ".join(
         f'<a href="{relpath(path, directory)}">{label}</a>' for path, label in PAGES.values()
     )
+    explorer = relpath("explorer", directory) + "/"
+    links += f' · <a href="{explorer}">Public Comment Explorer</a>'
     return f"""<!doctype html>
 <html lang="en">
 <head>

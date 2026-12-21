@@ -1,4 +1,4 @@
-name: Documentation
+name: Documentation and Explorer Pages
 
 on:
   pull_request:
@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -20,6 +25,43 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --locked --with mistune==3.4.0 python scripts/build_docs_site.py _site
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked Explorer dependencies
+        working-directory: web
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Stage the approved public snapshot
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        env:
+          SNAPSHOT_URL: ${{ vars.EXPLORER_SNAPSHOT_URL }}
+          SNAPSHOT_SHA256: ${{ vars.EXPLORER_SNAPSHOT_SHA256 }}
+        run: |
+          if [[ -z "$SNAPSHOT_URL" && -z "$SNAPSHOT_SHA256" ]]; then
+            echo "Building the Explorer preview with the synthetic example."
+            exit 0
+          fi
+          if [[ "$SNAPSHOT_URL" != https://* || ! "$SNAPSHOT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "The public snapshot requires an HTTPS URL and the approved SHA-256."
+            exit 1
+          fi
+          snapshot="$RUNNER_TEMP/explorer-example.json"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 5000000 --max-time 60 --output "$snapshot" -- "$SNAPSHOT_URL"
+          printf '%s  %s\n' "$SNAPSHOT_SHA256" "$snapshot" | sha256sum --check --status
+          install -D -m 644 "$snapshot" web/public/example.json
+      - name: Build Explorer with the repository wheel
+        working-directory: web
+        run: npm run build
+      - name: Assemble Pages artifact
+        run: |
+          mkdir -p _site/explorer
+          cp -R web/dist/. _site/explorer/
+          touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         with:
@@ -32,8 +74,6 @@ jobs:
     permissions:
       pages: write
       id-token: write
-    concurrency:
-      group: github-pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

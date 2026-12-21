@@ -8,6 +8,10 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 - [API reference](https://willjobs.com/regulations-public-comments/documentation.html)
 - [Skill for Codex and Claude Code](docs/agent-skill.md)
 
+## Public Comment Explorer
+
+Explore repeated messages, topics, and original records in a browser. Open the key-free example, import a CSV or JSON file, or collect public records from Regulations.gov. [Local build and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
+
 ## Python analytics
 
 Start with three sample comments or analyze your own CSV export. The quick start covers
