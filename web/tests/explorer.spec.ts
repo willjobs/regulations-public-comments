@@ -61,6 +61,9 @@ test('desktop analytical views, synchronized filters, original records, and down
     },
   })
   await expect(page.getByRole('heading', { name: 'Inspected message' })).toBeVisible()
+  await expect(
+    page.getByText('Representative comment for 16 submissions with repeated wording.'),
+  ).toBeVisible()
   await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
   await expect(page.getByText('10 distinct messages · Illustrative projection')).toBeVisible()
   await page.getByRole('button', { name: 'Filter by this topic' }).click()
@@ -752,4 +755,38 @@ test('saved collection freshness and refresh preserve data until a replacement s
   await expect(page.getByLabel('Search inline text')).toHaveValue('water')
   await expect(cards).toHaveText([firstComment, secondComment])
   await expect(page.getByText(/different version of these records/)).toHaveCount(0)
+})
+
+test('a topic map rectangle opens every represented comment and can be cleared', async ({ page }) => {
+  await page.goto('./?data=example&view=topics')
+  await page.getByText('Map tools', { exact: true }).click()
+  await page.getByLabel('Pointer mode').selectOption('area')
+  const canvas = page.locator('canvas')
+  await canvas.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  const drag = async (from: [number, number], to: [number, number]) => {
+    const size = (await canvas.boundingBox())!
+    const position = ([x, y]: [number, number]) => ({
+      x: size.width / 2 + (x - 0.5) * (size.width - 44),
+      y: size.height / 2 + (y - 0.5) * (size.height - 36),
+    })
+    await canvas.hover({ position: position(from) })
+    const box = (await canvas.boundingBox())!
+    const end = position(to)
+    await page.mouse.down()
+    await page.mouse.move(box.x + end.x, box.y + end.y, { steps: 5 })
+    await page.mouse.up()
+  }
+  await drag([0.03, 0.03], [0.1, 0.1])
+  const open = page.getByRole('button', { name: 'View selected comments' })
+  await expect(open).toBeDisabled()
+  await expect(page.getByText('No points in this area.')).toBeVisible()
+  await drag([0.12, 0.18], [0.35, 0.48])
+  await expect(page.getByRole('button', { name: 'Clear area selection (3)' })).toBeVisible()
+  await open.click()
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeFocused()
+  await expect(page.getByText('18 of 40 loaded records')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('18 of 40 loaded records')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove area filter: Topic map area' }).click()
+  await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
 })

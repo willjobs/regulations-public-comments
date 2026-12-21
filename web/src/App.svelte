@@ -11,17 +11,18 @@
   import LoadingIndicator from './LoadingIndicator.svelte'
   import { loadFeatured } from './discovery'
   import {
-    clip,
+    commentExcerpt,
     countUnits,
     groupResults,
     indexMessages,
     matches,
+    mapAreaFilter,
     percent,
     search,
     topicLabel,
     unassigned,
   } from './selectors'
-  import type { Category, Filter } from './selectors'
+  import type { Category, Filter, MapArea } from './selectors'
   import CommentCard from './Record.svelte'
   import Timeline from './Timeline.svelte'
   import TopicMap from './TopicMap.svelte'
@@ -696,7 +697,7 @@
 
   function filterGroup(message: Message) {
     const excerpt = byId.get(message.representative)?.text ?? message.representative
-    choose('group', message.groupId!, `Group · ${clip(excerpt, 40)}`)
+    choose('group', message.groupId!, `Group · ${commentExcerpt(excerpt, 40)}`)
   }
 
   function inspectTopic(id: string) {
@@ -740,6 +741,11 @@
     page = 0
     view = 'Comments'
     void focusHeading('comments-heading')
+  }
+
+  function viewMapComments(bounds: MapArea) {
+    apply(mapAreaFilter(bounds))
+    showComments()
   }
 
   function apply(filter: Filter) {
@@ -1393,7 +1399,7 @@
     }
   }
 
-  function choose(category: Category, value: string, label = value) {
+  function choose(category: Exclude<Category, 'area'>, value: string, label = value) {
     if (value) {
       if (category === 'group') inspectedGroupId = value
       apply({ category, value, label })
@@ -1484,7 +1490,7 @@
       </p>
     </section>
     <Discovery
-      open={(id) => void openSnapshot(undefined, id, true)}
+      open={(id, openComments) => void openSnapshot(undefined, id, openComments)}
       bind:showSyntheticExample
       busy={busy || snapshotLoading}
     />
@@ -1786,7 +1792,7 @@
     </section>
 
     <div class="view-switch" bind:offsetHeight={stickyHeight}>
-      <nav aria-label="Analysis views">
+      <nav class="analysis-tabs" aria-label="Analysis views">
         {#each views as name (name)}
           <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
             {name}
@@ -1837,7 +1843,7 @@
             )}
             <div class="finding">
               <h3>Most repeated message</h3>
-              {#if excerpt}<blockquote>“{clip(excerpt, 170)}”</blockquote>{/if}
+              {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 170)}”</blockquote>{/if}
               <button class="primary" onclick={() => inspectGroup(largestGroup.message)}>
                 View {largestGroup.count}
                 {largestGroup.count === 1 ? 'submission' : 'submissions'}
@@ -1892,7 +1898,9 @@
               aria-pressed={activeGroup?.message === message}
               onclick={() => inspectGroup(message)}
             >
-              <span>“{clip(excerpt)}”</span><strong>{count} · {percent(count, groupDenominator)}%</strong>
+              <span>“{commentExcerpt(excerpt)}”</span><strong>
+                {count} · {percent(count, groupDenominator)}%
+              </strong>
               <span class="rank-track" aria-hidden="true">
                 <i style:width={`${percent(count, groupDenominator)}%`}></i>
               </span>
@@ -1974,9 +1982,19 @@
             selectedTopic={activeTopic}
             {inspect}
             selectTopics={inspectTopic}
+            viewComments={viewMapComments}
           />
           {#if inspected && selection}
+            {const message = $derived(index.get(selection))}
             <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
+            {#if message && message.members.length > 1}
+              <p class="muted">
+                Representative comment for {message.members.length} submissions with repeated wording.
+              </p>
+              <button class="link" onclick={() => inspectGroup(message)}>View repeated message group</button>
+            {:else}
+              <p class="muted">This point represents one submission.</p>
+            {/if}
             {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
                 Example from outside the current selection.
               </p>{/if}
@@ -2190,7 +2208,7 @@
                   <option value="">Any group</option>
                   {#each dataset.messages.filter((message) => message.groupId) as message (message.representative)}
                     <option value={message.groupId}>
-                      {clip(byId.get(message.representative)?.text ?? message.representative, 65)}
+                      {commentExcerpt(byId.get(message.representative)?.text ?? message.representative, 65)}
                     </option>
                   {/each}
                 </select>

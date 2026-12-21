@@ -1,10 +1,17 @@
 import type { Collection, Dataset } from './contracts'
 import { parseSource } from './references'
-import { clip, topicLabel, unassigned, type Category, type Filter } from './selectors'
+import {
+  commentExcerpt,
+  mapAreaFilter,
+  topicLabel,
+  unassigned,
+  type Category,
+  type Filter,
+} from './selectors'
 
 export const views = ['Overview', 'Repeated messages', 'Topics', 'Comments'] as const
 const viewKeys = ['overview', 'repeats', 'topics', 'comments']
-const categories: Category[] = ['date', 'topic', 'group', 'parent', 'organization', 'attachment']
+const categories: Category[] = ['date', 'topic', 'group', 'parent', 'organization', 'attachment', 'area']
 const keys = [
   'data',
   'source',
@@ -116,6 +123,14 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
   for (const category of categories) {
     const value = params.get(category)
     if (!value) continue
+    if (category === 'area') {
+      const parts = value.split(',')
+      if (parts.length !== 4 || parts.some((part) => !part.trim())) continue
+      const [left, top, right, bottom] = parts.map(Number)
+      if ([left, top, right, bottom].every(Number.isFinite) && left < right && top < bottom)
+        state.filters.push(mapAreaFilter([left, top, right, bottom]))
+      continue
+    }
     let label = value
     switch (category) {
       case 'date': {
@@ -136,7 +151,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
       case 'group': {
         const representative = dataset.messages.find((message) => message.groupId === value)?.representative
         const excerpt = dataset.records.find((record) => record.id === representative)?.text
-        label = `Group · ${clip(excerpt ?? representative ?? value, 40)}`
+        label = `Group · ${commentExcerpt(excerpt ?? representative ?? value, 40)}`
         break
       }
     }

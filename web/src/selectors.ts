@@ -1,14 +1,14 @@
+import { formatCommentText } from './comment-text'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
-export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment'
-export interface Filter {
-  category: Category
-  value: string
-  label: string
-}
+export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment' | 'area'
+export type MapArea = [left: number, top: number, right: number, bottom: number]
+export type Filter =
+  | { category: Exclude<Category, 'area'>; value: string; label: string }
+  | { category: 'area'; value: string; label: string; bounds: MapArea }
 export type DateField = 'posted' | 'received'
 export const unassigned = 'unassigned'
-const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string }>()
+const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string; encoded?: string }>()
 
 export function indexMessages(messages: Message[]) {
   return new Map(messages.flatMap((message) => message.members.map((id) => [id, message] as const)))
@@ -25,10 +25,20 @@ export function groupResults(records: CommentRecord[], index: Map<string, Messag
   return [...groups.values()]
 }
 
+export function inMapArea(point: Message['point'], [left, top, right, bottom]: MapArea) {
+  return !!point && point[0] >= left && point[0] <= right && point[1] >= top && point[1] <= bottom
+}
+
+export function mapAreaFilter(bounds: MapArea): Filter {
+  return { category: 'area', value: bounds.join(','), label: 'Topic map area', bounds }
+}
+
 export function matches(record: CommentRecord, filters: Filter[], index: Map<string, Message>) {
   const message = index.get(record.id)
   return filters.every((filter) => {
     switch (filter.category) {
+      case 'area':
+        return inMapArea(message?.point, filter.bounds)
       case 'topic':
         return !!record.text && (message?.topic ?? unassigned) === filter.value
       case 'group':
@@ -56,10 +66,15 @@ export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart'
       if (!record.text) return false
       let cached = normalizedText.get(record)
       if (cached?.text !== record.text) {
-        cached = { text: record.text, normalized: record.text.toLocaleLowerCase() }
+        const formatted = formatCommentText(record.text)
+        cached = {
+          text: record.text,
+          normalized: formatted.toLocaleLowerCase(),
+          encoded: formatted === record.text ? undefined : record.text.toLocaleLowerCase(),
+        }
         normalizedText.set(record, cached)
       }
-      return cached.normalized.includes(needle)
+      return cached.normalized.includes(needle) || !!cached.encoded?.includes(needle)
     })
   }
   const byId = new Map(records.map((record) => [record.id, record]))
@@ -86,4 +101,8 @@ export function topicLabel(dataset: Dataset, id: string) {
 
 export function clip(text: string, length = 140) {
   return text.length > length ? text.slice(0, length).trimEnd() + '…' : text
+}
+
+export function commentExcerpt(text: string, length?: number) {
+  return clip(formatCommentText(text), length)
 }

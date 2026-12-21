@@ -9,7 +9,7 @@
     busy,
     showSyntheticExample = $bindable(false),
   }: {
-    open: (id: string) => void
+    open: (id: string, openComments?: boolean) => void
     busy: boolean
     showSyntheticExample: boolean
   } = $props()
@@ -129,7 +129,11 @@
         <ol class="discussion-list">
           {#each available as row (row.id)}
             <li>
-              <button class="link" disabled={busy} onclick={() => open(featuredByDocument.get(row.id)!.id)}>
+              <button
+                class="link"
+                disabled={busy}
+                onclick={() => open(featuredByDocument.get(row.id)!.id, true)}
+              >
                 {row.title}
               </button>
               {@render metadata(row)}

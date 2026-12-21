@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CommentRecord, Dataset, Message } from './contracts'
-  import { clip, topicLabel, unassigned } from './selectors'
+  import { commentExcerpt, inMapArea, topicLabel, unassigned, type MapArea } from './selectors'
 
   let {
     dataset,
@@ -10,6 +10,7 @@
     selectedTopic,
     inspect,
     selectTopics,
+    viewComments,
   }: {
     dataset: Dataset
     points: Message[]
@@ -18,6 +19,7 @@
     selectedTopic?: string
     inspect: (message: Message) => void
     selectTopics: (topic: string) => void
+    viewComments: (bounds: MapArea) => void
   } = $props()
 
   let canvas: HTMLCanvasElement
@@ -29,9 +31,11 @@
   let hovered = $state<Message>()
   let area = $state<{ x: number; y: number; endX: number; endY: number }>()
   let drag: { x: number; y: number; originalX: number; originalY: number } | undefined
-  let areaIds = $state<string[]>()
+  let selectedArea = $state<MapArea>()
   let listPage = $state(0)
-  let listed = $derived(areaIds ? points.filter((point) => areaIds?.includes(point.representative)) : points)
+  let listed = $derived(
+    selectedArea ? points.filter((message) => inMapArea(message.point, selectedArea!)) : points,
+  )
   let page = $derived(Math.min(listPage, Math.max(0, Math.ceil(listed.length / 10) - 1)))
   const position = (point: readonly [number, number]) => ({
     x: width / 2 + (point[0] - 0.5) * (width - 44) * zoom + pan.x,
@@ -51,7 +55,7 @@
       const active =
         message.representative === selected ||
         message === hovered ||
-        areaIds?.includes(message.representative)
+        (selectedArea && inMapArea(message.point, selectedArea))
       ctx.beginPath()
       ctx.arc(x, y, active ? 9 : 6, 0, 2 * Math.PI)
       ctx.fillStyle = dataset.topics.find((topic) => topic.id === message.topic)?.color ?? '#788781'
@@ -97,20 +101,20 @@
     else if (drag) pan = { x: drag.originalX + x - drag.x, y: drag.originalY + y - drag.y }
     else hovered = mode === 'inspect' ? nearest(x, y) : undefined
   }
-  function end() {
+  function end(event: PointerEvent) {
     if (area) {
-      const { x, y, endX, endY } = area
-      areaIds = points
-        .filter((message) => {
-          const point = position(message.point!)
-          return (
-            point.x >= Math.min(x, endX) &&
-            point.x <= Math.max(x, endX) &&
-            point.y >= Math.min(y, endY) &&
-            point.y <= Math.max(y, endY)
-          )
-        })
-        .map((point) => point.representative)
+      const { x, y } = area
+      const { x: endX, y: endY } = coordinates(event)
+      if (width > 44 && height > 36 && x !== endX && y !== endY) {
+        const projectedX = (pixel: number) => (pixel - width / 2 - pan.x) / ((width - 44) * zoom) + 0.5
+        const projectedY = (pixel: number) => (pixel - height / 2 - pan.y) / ((height - 36) * zoom) + 0.5
+        selectedArea = [
+          projectedX(Math.min(x, endX)),
+          projectedY(Math.min(y, endY)),
+          projectedX(Math.max(x, endX)),
+          projectedY(Math.max(y, endY)),
+        ]
+      }
       listPage = 0
       area = undefined
     }
@@ -159,7 +163,7 @@
         onclick={() => {
           zoom = 1
           pan = { x: 0, y: 0 }
-          areaIds = undefined
+          selectedArea = undefined
           mode = 'inspect'
         }}
       >
@@ -184,22 +188,30 @@
   </div>
   <p class="map-preview muted" aria-live="polite">
     {hovered
-      ? clip(representatives.get(hovered.representative)?.text ?? hovered.representative)
-      : 'Select a point or open the map message list to inspect its text.'}
+      ? commentExcerpt(representatives.get(hovered.representative)?.text ?? hovered.representative)
+      : 'Each point shows one comment. For repeated wording, it shows the group’s representative comment.'}
   </p>
   <p class="muted">
     Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
     differences precisely.
   </p>
-  {#if areaIds}<button
-      onclick={() => {
-        areaIds = undefined
-        listPage = 0
-      }}
-    >
-      Clear area selection ({listed.length})
-    </button>{/if}
-  <details open={areaIds !== undefined}>
+  {#if selectedArea}
+    <div class="controls">
+      <button class="primary" disabled={!listed.length} onclick={() => viewComments(selectedArea!)}>
+        View selected comments
+      </button>
+      <button
+        onclick={() => {
+          selectedArea = undefined
+          listPage = 0
+        }}
+      >
+        Clear area selection ({listed.length})
+      </button>
+      {#if !listed.length}<span role="status">No points in this area.</span>{/if}
+    </div>
+  {/if}
+  <details open={selectedArea !== undefined}>
     <summary>Map message list ({listed.length})</summary>
     <ul class="point-list">
       {#each listed.slice(page * 10, page * 10 + 10) as message (message.representative)}
@@ -209,7 +221,7 @@
             aria-pressed={selected === message.representative}
             onclick={() => inspect(message)}
           >
-            {clip(representatives.get(message.representative)?.text ?? message.representative, 90)}
+            {commentExcerpt(representatives.get(message.representative)?.text ?? message.representative, 90)}
           </button>
           <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
             Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
