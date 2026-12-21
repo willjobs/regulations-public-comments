@@ -149,9 +149,16 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             if len(raw) > MAX_SNAPSHOT:
                 continue
             dataset = snapshot["dataset"]
-            repeated = sum(
-                len(message["members"]) for message in dataset["messages"] if "groupId" in message
-            )
+            groups = [message for message in dataset["messages"] if "groupId" in message]
+            if groups:
+                repeated = sum(len(message["members"]) for message in groups)
+                insight = (
+                    f"{repeated:,} comments share repeated wording across {len(groups):,} groups."
+                )
+            elif dataset["topics"]:
+                insight = f"{len(dataset['topics']):,} topics identified in the published comments."
+            else:
+                insight = "Browse the published comments and their posting history."
             assets.append(
                 (
                     {
@@ -161,8 +168,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                         "agency": candidate["agency"],
                         "date": dataset["snapshot"],
                         "records": len(dataset["records"]),
-                        "insight": f"{repeated:,} comments share repeated wording across "
-                        f"{sum('groupId' in message for message in dataset['messages']):,} groups.",
+                        "insight": insight,
                         "sha256": hashlib.sha256(raw).hexdigest(),
                         "inputFingerprint": fingerprint,
                     },

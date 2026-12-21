@@ -312,3 +312,37 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
         db.execute("DELETE FROM records WHERE id = 'SYN-0'")
     automatic_featured.prepare_package(database, scopes, None, prior, current)
     assert automatic_featured.load_package(current) == []
+
+
+def test_automatic_snapshot_accepts_a_document_without_repeat_groups_or_topics():
+    from prepare_explorer_snapshot import prepare_rows
+
+    from regulations_public_comments.analytics import EmbeddingModel, Token
+
+    class Provider:
+        model = EmbeddingModel("synthetic", "1" * 40, 2)
+        max_tokens = 256
+
+        def tokenize(self, text):
+            return [Token(1, 0, len(text))]
+
+        def encode(self, batch):
+            return [[1.0, 0.0] for _ in batch]
+
+    snapshot = prepare_rows(
+        "SYN-2025-0001-0001",
+        "A fictional document",
+        1,
+        [{"commentId": "SYN-2025-0001-0002", "comment": "A single fictional submission."}],
+        Provider(),
+        reconciled=True,
+    )["dataset"]
+    assert len(snapshot["records"]) == 1
+    assert snapshot["topics"] == []
+    assert snapshot["messages"] == [
+        {
+            "representative": "SYN-2025-0001-0002",
+            "members": ["SYN-2025-0001-0002"],
+            "point": (0.5, 0.5),
+        }
+    ]

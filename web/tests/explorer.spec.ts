@@ -214,7 +214,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
     'This browser does not support JSPI acquisition.',
   )
-  await page.getByRole('button', { name: 'Demo mode' }).click()
+  await page.getByRole('button', { name: 'API key', exact: true }).click()
   await page.getByLabel('API key', { exact: true }).fill('invalid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
   await expect(page.getByRole('alert')).toContainText('runtime assets are unavailable')
@@ -243,7 +243,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   ).toHaveCount(1, { timeout: 30_000 })
   await page.getByLabel('Search mode').selectOption('fts')
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
-  await page.getByRole('button', { name: 'Demo mode' }).click()
+  await page.getByRole('button', { name: 'API key', exact: true }).click()
   await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 })

@@ -109,21 +109,22 @@ claim about opinion or submitter diversity.
 
 ### Opening a discussion
 
-Click a ranked discussion to open Comments. The Explorer uses the published snapshot
-when available and otherwise fetches a live preview for that document. A live preview
-loads up to four public records without a personal key or up to 100 with a connected
-key. Full collection is available from the preview. The homepage shows the synthetic
-example when real discovery and featured entries are unavailable. Existing synthetic
-example links still work.
+Featured and ranked discussions with a published snapshot open directly to Comments.
+The snapshot loads precomputed analytics without an API key or browser collection.
+Other ranked discussions are listed separately with links to Regulations.gov.
+**Get latest full dataset** is a separate action on an open snapshot that uses a
+personal key to fetch current records. The homepage shows the synthetic example
+when real discovery and featured entries are unavailable. Existing example links still work.
 
 ### Automatic featured analyses
 
 The daily discovery workflow automatically prepares and publishes up to five featured
 analyses using the existing `REGULATIONS_GOV_API_KEY` repository secret. It selects
-documents with 30–500 public records whose complete inventory was reconciled on that run,
+documents with 1–500 public records whose complete inventory was reconciled on that run,
 preferring a spread of agencies. The preparation step applies the existing withdrawal
 and email/phone pattern filters, omits submitter fields and attachment URLs, and
-publishes only snapshots with repeat groups, at least two topics, and a usable PCA map.
+publishes snapshots with analyzable inline text and a usable PCA map. Repeat groups and
+topics appear when the records support them.
 The filters are partial. Published inline text can contain personal information, and
 older copies may remain cached after replacement or removal.
 

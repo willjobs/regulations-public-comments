@@ -134,7 +134,7 @@ def prepare_rows(
         {"id": topic.id, "keywords": topic.keywords, "color": COLORS[i % len(COLORS)]}
         for i, topic in enumerate(result.topics.topics)
     ]
-    if not result.duplicates.groups or len(topics) < 2:
+    if not reconciled and (not result.duplicates.groups or len(topics) < 2):
         raise ValueError("Choose an example with repeated messages and at least two topics")
 
     print(
@@ -156,8 +156,8 @@ def prepare_rows(
                     else f"Collection visited up to the first {limit} detail records in API traversal order. "
                 )
                 + "This snapshot excludes records flagged as withdrawn or with apparent email addresses or phone numbers. "
-                "It covers only this document within the docket. Analysis uses inline text and "
-                "includes repeat groups and topics generated with MiniLM. Attachment contents are excluded."
+                "It covers only this document within the docket. MiniLM analyzes inline text "
+                "for the map and any topics that qualify. Attachment contents are excluded."
             ),
             "snapshot": date,
             "source": f"https://www.regulations.gov/document/{document_id}",

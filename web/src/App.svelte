@@ -8,7 +8,8 @@
   import { download, exportBlob, exportRows } from './files'
   import { readSnapshot, snapshotFilename } from './snapshot'
   import Discovery from './Discovery.svelte'
-  import { loadFeatured, type Discussion } from './discovery'
+  import LoadingIndicator from './LoadingIndicator.svelte'
+  import { loadFeatured } from './discovery'
   import {
     clip,
     countUnits,
@@ -83,7 +84,6 @@
   let featuredId = $state<string | undefined>()
   let latestScope = $state(false)
   let showSyntheticExample = $state(false)
-  let discussionPreviewId = $state<string>()
   let snapshotLoading = $state(false)
   let snapshotError = $state('')
   let snapshotController: AbortController | undefined
@@ -128,9 +128,6 @@
   let localDatasetId = $state('')
   let lastNavigation = ''
   let activeCollection = $state.raw<Collection>()
-  let canLoadFullDocument = $derived(
-    dataset?.origin === 'snapshot' || (!!discussionPreviewId && activeCollection?.id === discussionPreviewId),
-  )
   let pendingLink = $state.raw<{ params: URLSearchParams; spec: CollectionSpec }>()
   let checkingCollectionCache = $state(false)
   let shareStatus = $state('')
@@ -782,7 +779,6 @@
   function reset() {
     localDatasetId = crypto.randomUUID()
     activeCollection = undefined
-    discussionPreviewId = undefined
     missingImport = undefined
     freshnessController?.abort()
     freshnessController = undefined
@@ -826,7 +822,7 @@
   async function openSnapshot(
     link?: URLSearchParams,
     selectedId = link?.get('featured') ?? undefined,
-    discussion?: Discussion,
+    openComments = false,
   ) {
     if (snapshotController) return
     const controller = new AbortController()
@@ -866,16 +862,13 @@
       dataset = loaded
       featuredId = selectedId
       stage = 'topics'
-      if (discussion) showComments()
+      if (openComments) showComments()
       if (link) {
         restoreSelection(link)
         lastNavigation = navigationKey
       }
     } catch {
-      if (!controller.signal.aborted) {
-        if (discussion) void collect(false, discussion)
-        else snapshotError = 'The public snapshot could not be loaded. Try again.'
-      }
+      if (!controller.signal.aborted) snapshotError = 'The public snapshot could not be loaded. Try again.'
     } finally {
       if (snapshotController === controller) {
         snapshotLoading = false
@@ -1134,56 +1127,38 @@
     }
   }
 
-  async function collect(resume = false, discussion?: Discussion) {
-    if (busy || (checkingCollectionCache && !discussion)) return
-    const link = discussion ? undefined : pendingLink
-    const preserveDataset = !discussion && canLoadFullDocument && latestScope
+  async function collect(resume = false) {
+    if (busy || checkingCollectionCache) return
+    const link = pendingLink
+    const preserveSnapshot = dataset?.origin === 'snapshot' && latestScope
     if (!resume) {
-      const target = discussion ? { ...adapter.resolve(discussion.url), title: discussion.title } : source
-      const recordLimit = discussion
-        ? Math.max(1, Math.min(discussion.total, key && key !== 'DEMO_KEY' ? 100 : demoLimit))
-        : limit
-      if (
-        !target ||
-        typeof recordLimit !== 'number' ||
-        !Number.isInteger(recordLimit) ||
-        recordLimit < 1 ||
-        recordLimit > 100000
-      )
+      if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
         return
-      if (recordLimit > 500 && !needsConfirm && key) {
+      if (limit > 500 && !needsConfirm && key) {
         needsConfirm = true
         return
       }
-      if (!discussion && latestScope && (!key || key === 'DEMO_KEY')) {
+      if (latestScope && (!key || key === 'DEMO_KEY')) {
         entryError = 'Connect a personal API key to collect the full document.'
         return
       }
-      if (!key && recordLimit > demoLimit) {
+      if (!key && limit > demoLimit) {
         entryError = `Demo mode supports up to ${demoLimit} records per collection here. Connect a personal key for this limit.`
         return
       }
       request = {
         id: crypto.randomUUID(),
-        source: target,
-        scope: discussion ? 'document' : scope,
-        limit: recordLimit,
-        since: discussion ? '' : since,
-        persist: !discussion && persist,
+        source,
+        scope,
+        limit,
+        since,
+        persist,
         startedAt: new Date().toISOString(),
       }
-      if (!preserveDataset) {
+      if (!preserveSnapshot) {
         reset()
         dataset = undefined
         stage = undefined
-      }
-      if (discussion) {
-        discussionPreviewId = request.id
-        latestScope = false
-        source = undefined
-        input = ''
-        resolveGeneration++
-        resolving = false
       }
       pendingLink = link
       liveRows = new Map()
@@ -1197,14 +1172,13 @@
       issue = 'Connect a personal API key to resume this collection.'
       return
     }
-    if (!preserveDataset) closeAnalysis()
+    closeAnalysis()
     const run = new AbortController()
     controller = run
     issue = ''
     entryError = ''
     busy = true
-    activity = discussion ? `Loading comments for ${discussion.title}…` : 'Preparing collection'
-    if (discussion) void focusHeading('collection-progress')
+    activity = 'Preparing collection'
     try {
       const result = await adapter.collect(
         current,
@@ -1218,7 +1192,6 @@
             activeCollection = current
             dataset = event.dataset
             stage = event.stage
-            if (firstPublish && current.id === discussionPreviewId) showComments()
             if (firstPublish && link) {
               restoreSelection(link.params)
               pendingLink = undefined
@@ -1230,20 +1203,20 @@
           } else if (event.type === 'activity') activity = event.message
           else issue = event.reason
         },
-        { resume, publishDataset: !preserveDataset },
+        { resume, publishDataset: !preserveSnapshot },
       )
       if (controller === run) {
         if (current.persist) hasCheckpoint = true
         if (result.complete) {
           request = undefined
-          if (preserveDataset) {
+          if (preserveSnapshot) {
             reset()
             activeCollection = current
             dataset = collectionDataset(current, [...liveRows.values()], !!result.issue, result.expected)
             stage = 'loaded'
           }
         }
-        if (dataset && (!preserveDataset || result.complete)) void analyze(result.complete)
+        if (dataset && (!preserveSnapshot || result.complete)) void analyze(result.complete)
       }
     } catch (error) {
       if (controller === run) issue = error instanceof Error ? error.message : 'Collection failed.'
@@ -1447,7 +1420,7 @@
       <button aria-expanded={keyOpen} onclick={() => (keyOpen = !keyOpen)}>
         <span class={['status-dot', { connected: connection }]}></span>{connection
           ? 'API key connected'
-          : 'Demo mode'}
+          : 'API key'}
       </button>
     </div>
   </div>
@@ -1481,6 +1454,7 @@
           <input type="checkbox" bind:checked={remember} /> Remember API key on this device
         </label>
         <button disabled={checking} class="primary">
+          {#if checking}<LoadingIndicator />{/if}
           {checking ? 'Checking…' : connection ? 'Change key' : 'Validate key'}
         </button>
         {#if connection}<button type="button" onclick={disconnect}>Disconnect</button>{/if}
@@ -1493,8 +1467,8 @@
   {/if}
   {#if storeIssue}<p role="alert" class="notice">{storeIssue}</p>{/if}
   {#if exportIssue}<p role="alert" class="notice">{exportIssue}</p>{/if}
-  {#if importWorker}<p role="status" class="notice">Importing comments…</p>{/if}
-  {#if snapshotLoading}<p role="status" class="notice">Opening analysis…</p>{/if}
+  {#if importWorker}<p role="status" class="notice"><LoadingIndicator />Importing comments…</p>{/if}
+  {#if snapshotLoading}<p role="status" class="notice"><LoadingIndicator />Opening analysis…</p>{/if}
   {#if snapshotError}<p role="alert" class="notice">{snapshotError}</p>{/if}
   {#if entryError}<p role="alert" class="notice">{entryError}</p>{/if}
 
@@ -1510,10 +1484,7 @@
       </p>
     </section>
     <Discovery
-      open={(id) => void openSnapshot(undefined, id)}
-      select={(url) => void prepareFullDocument(url)}
-      openDiscussion={(row, snapshotId) =>
-        snapshotId ? void openSnapshot(undefined, snapshotId, row) : void collect(false, row)}
+      open={(id) => void openSnapshot(undefined, id, true)}
       bind:showSyntheticExample
       busy={busy || snapshotLoading}
     />
@@ -1523,13 +1494,14 @@
         <p><a href="https://www.regulations.gov/">Browse dockets on Regulations.gov</a></p>
         {#if pendingLink}
           <p role="status">
+            {#if checkingCollectionCache}<LoadingIndicator />{/if}
             {checkingCollectionCache
               ? 'Checking for a saved collection…'
               : `Download comments for ${pendingLink.spec.source.id} to open this shared selection.`}
           </p>
         {/if}
         <p class="muted">
-          Demo mode is for small collections. Connect a personal API key to collect more records.
+          The demo key supports small live collections. Connect a personal API key to collect more records.
         </p>
         <form
           onsubmit={(event) => {
@@ -1555,6 +1527,7 @@
             />
           </label>
           <button type="submit" class="primary" disabled={resolving || busy}>
+            {#if resolving}<LoadingIndicator />{/if}
             {resolving ? 'Finding regulation…' : 'Find regulation'}
           </button>
         </form>
@@ -1674,6 +1647,7 @@
     <section class="progress" aria-label="Collection progress" id="collection-progress" tabindex="-1">
       {#if busy}
         <p role="status">
+          <LoadingIndicator />
           {expected
             ? `${collected} collected · ${expected} API-reported public records`
             : collected
@@ -1698,7 +1672,7 @@
   {#if analysisBusy || analysisIssue || heavyOffer}
     <section class="progress" aria-label="Analysis progress">
       {#if analysisBusy}
-        <p role="status">{analysisBusy}</p>
+        <p role="status"><LoadingIndicator />{analysisBusy}</p>
         <button onclick={stopAnalysis}>Stop analysis</button>
       {:else}
         {#if analysisIssue}<p role="status">{analysisIssue}</p>{/if}
@@ -1730,11 +1704,7 @@
               ? 'Regulations.gov collection'
               : dataset.origin === 'snapshot'
                 ? 'Public snapshot'
-                : 'Local import'}{dataset.partial
-            ? activeCollection?.id === discussionPreviewId && !!discussionPreviewId
-              ? ' · Preview'
-              : ' · Partial collection'
-            : ''}
+                : 'Local import'}{dataset.partial ? ' · Partial collection' : ''}
         </span>
         <h1>{dataset.title}</h1>
         {#if dataset.origin === 'import'}
@@ -1746,7 +1716,7 @@
           </details>
         {/if}
         {#if dataset.source}<a href={dataset.source}>Requested official record</a>{/if}
-        {#if canLoadFullDocument && dataset.source && latestScope && !request && needsConfirm}
+        {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
           <p>
             Collect this document’s current public records. A personal API key is required. Large collections
             can take time and use substantial quota and storage.
@@ -1764,7 +1734,7 @@
             </button>
             <button onclick={() => (latestScope = false)}>Keep browsing</button>
           </div>
-        {:else if canLoadFullDocument && dataset.source && !request}
+        {:else if dataset.origin === 'snapshot' && dataset.source && !request}
           <button disabled={busy} onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}>
             Get latest full dataset
           </button>
@@ -2277,7 +2247,7 @@
               {analysisBusy
                 ? 'Preparing the selected search mode…'
                 : 'Enable the selected search mode or choose another mode to see results.'}
-            {:else if searchBusy}Searching…
+            {:else if searchBusy}<LoadingIndicator />Searching…
             {:else if searchIssue}{searchIssue}
             {:else if !unsupportedQuery}
               <strong>{returned.length}</strong>
