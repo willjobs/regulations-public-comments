@@ -2,6 +2,17 @@ import type { Passage } from './worker/inference'
 import type { Collection } from './contracts'
 
 export type RawRow = Record<string, unknown> & { commentId: string }
+type StoredRow = { row: RawRow; order: number }
+
+function isStoredRow(value: RawRow | StoredRow): value is StoredRow {
+  return (
+    typeof value.order === 'number' &&
+    !!value.row &&
+    typeof value.row === 'object' &&
+    'commentId' in value.row &&
+    !('commentId' in value)
+  )
+}
 
 export interface CachedEmbeddings {
   passages: Passage[]
@@ -63,27 +74,34 @@ export function saveCheckpoint(
   checkpoint: Checkpoint,
   records: RawRow[],
   mode: 'replace' | 'recover' | 'update' = 'update',
+  { replaceId, firstRowIndex = 0 }: { replaceId?: string; firstRowIndex?: number } = {},
 ) {
   return transaction('readwrite', (meta, rows, embeddings) => {
-    if (mode === 'replace') {
-      rows.clear()
-      embeddings.clear()
-    }
     let superseded = false
     const previous = meta.get('active')
     previous.onsuccess = () => {
       // A superseded tab must not replace a newer collection checkpoint.
       const active = previous.result as Checkpoint | undefined
       if (
-        mode !== 'replace' &&
-        active?.request.id !== checkpoint.request.id &&
-        !(mode === 'recover' && !active)
+        (replaceId !== undefined && active?.request.id !== replaceId) ||
+        (mode !== 'replace' &&
+          active?.request.id !== checkpoint.request.id &&
+          !(mode === 'recover' && !active))
       ) {
         superseded = true
         return
       }
+      if (mode === 'replace') {
+        rows.clear()
+        embeddings.clear()
+      }
       meta.put(checkpoint, 'active')
-      for (const row of records) rows.put(row, [checkpoint.request.id, row.commentId])
+      records.forEach((row, index) =>
+        rows.put({ row, order: firstRowIndex + index } satisfies StoredRow, [
+          checkpoint.request.id,
+          row.commentId,
+        ]),
+      )
     }
     return () => {
       if (superseded) throw new Error('This collection no longer has the active saved checkpoint.')
@@ -91,18 +109,26 @@ export function saveCheckpoint(
   })
 }
 
-export function loadCheckpoint() {
+export function loadCheckpoint(includeRows?: (request: Collection) => boolean) {
   return transaction('readonly', (meta, rows) => {
     const checkpoint = meta.get('active')
     const current = () => checkpoint.result as Checkpoint | undefined
-    let records: IDBRequest<RawRow[]> | undefined
+    let records: IDBRequest<(RawRow | StoredRow)[]> | undefined
     checkpoint.onsuccess = () => {
-      const id = current()?.request.id
-      if (id) records = rows.getAll(IDBKeyRange.bound([id], [id, []]))
+      const request = current()?.request
+      if (request && (!includeRows || includeRows(request))) {
+        const id = request.id
+        records = rows.getAll(IDBKeyRange.bound([id], [id, []]))
+      }
     }
     return () => {
       const saved = current()
-      return saved && { ...saved, rows: records?.result ?? [] }
+      if (!saved) return
+      const ordered = (records?.result ?? []).map((value, order) =>
+        isStoredRow(value) ? value : { row: value, order },
+      )
+      ordered.sort((a, b) => a.order - b.order)
+      return { ...saved, rows: ordered.map(({ row }) => row) }
     }
   })
 }

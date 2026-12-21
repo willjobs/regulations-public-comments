@@ -22,6 +22,11 @@ export function closeAcquisition() {
   acquisition = undefined
 }
 
+export interface CollectionFreshness {
+  counts: [string, number | null][] | null
+  latest: string
+}
+
 type Next = { row: RawRow | null; expected: number | null; missing: number; unseen: number }
 
 export const adapter = {
@@ -30,13 +35,26 @@ export const adapter = {
   validateKey: (key: string) => acquisitionWorker().run<boolean>('validate', { key }),
   lookup: (source: Source, key: string) => acquisitionWorker().run<Source>('resolve', { source, key }),
 
+  async freshness(request: Collection, key: string, signal: AbortSignal) {
+    const client = new WorkerClient('collection-freshness')
+    const close = () => client.close()
+    signal.addEventListener('abort', close, { once: true })
+    try {
+      signal.throwIfAborted()
+      return await client.run<CollectionFreshness>('freshness', { request, key })
+    } finally {
+      signal.removeEventListener('abort', close)
+      client.close()
+    }
+  },
+
   async collect(
     request: Collection,
     key: string,
     saved: Map<string, RawRow>,
     signal: AbortSignal,
     emit: (event: AdapterEvent) => void,
-    resume: boolean,
+    { resume = false, publishDataset = true }: { resume?: boolean; publishDataset?: boolean } = {},
   ) {
     let expected: number | undefined
     let missing = 0
@@ -55,7 +73,9 @@ export const adapter = {
     const checkpoint = async (mode: 'replace' | 'recover' | 'update' = 'update') => {
       if (writeEnabled) {
         try {
-          await saveCheckpoint({ request, complete: finished, expected, issue }, batch, mode)
+          await saveCheckpoint({ request, complete: finished, expected, issue }, batch, mode, {
+            firstRowIndex: saved.size - batch.length,
+          })
           failedInitialCheckpoints.delete(saved)
         } catch (error) {
           if (mode === 'replace') failedInitialCheckpoints.add(saved)
@@ -68,7 +88,7 @@ export const adapter = {
     const publish = () => {
       publishedAt = performance.now()
       emit({ type: 'progress', collected: saved.size, expected })
-      if (saved.size || finished)
+      if (publishDataset && (saved.size || finished))
         emit({
           type: 'stage',
           stage: 'loaded',
@@ -139,7 +159,7 @@ export const adapter = {
       if (issue) emit({ type: 'error', reason: [issue, storageIssue].filter(Boolean).join(' ') })
       if ((!finished || signal.aborted) && acquisition === client) closeAcquisition()
     }
-    return finished
+    return { complete: finished, missing, expected, issue }
   },
 }
 

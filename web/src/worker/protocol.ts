@@ -9,6 +9,7 @@ export interface Job {
 
 export type Action =
   | 'resolve'
+  | 'freshness'
   | 'validate'
   | 'collect'
   | 'next'

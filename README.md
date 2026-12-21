@@ -1,6 +1,23 @@
-# Downloading public comment data from Regulations.gov
+# Regulations.gov public comment tools
 
-Download public comments, documents, and dockets from Regulations.gov. [Browse the documentation](https://willjobs.com/regulations-public-comments/docs/).
+Explore public comments in the browser, or use the command-line and Python tools to download and analyze Regulations.gov data. [Browse the documentation](https://willjobs.com/regulations-public-comments/docs/).
+
+## Public Comment Explorer
+
+[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Start with the key-free example, import a CSV or JSON export, or collect comments for a Regulations.gov docket.
+
+- When were comments posted, and when did submissions peak?
+- How many submissions repeat the same wording, and what do those messages say?
+- What topics appear in the comments, and which submissions illustrate them?
+- Which comments match a search phrase, topic, or organization?
+
+[Local setup and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
+
+## Command-line and Python tools
+
+Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python.
+
+### Guides and reference
 
 - [Examples](docs/examples.md) and [Jupyter notebook](examples/Examples.ipynb)
 - [CSV and SQLite exports](docs/exports.md)
@@ -8,17 +25,13 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 - [API reference](https://willjobs.com/regulations-public-comments/documentation.html)
 - [Skill for Codex and Claude Code](docs/agent-skill.md)
 
-## Public Comment Explorer
-
-Explore repeated messages, topics, and original records in a browser. Open the key-free example, import a CSV or JSON file, or collect public records from Regulations.gov. [Open Explorer](https://willjobs.com/regulations-public-comments/) · [Local build and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
-
-## Python analytics
+### Python analytics
 
 Start with three sample comments or analyze your own CSV export. The quick start covers
 installation directly from GitHub and a one-command download for the optional local text model.
 [Analytics quick start](docs/analytics.md) · [Advanced reference](docs/analytics-reference.md)
 
-## Quick start
+### Quick start
 
 With Git and Python 3.11 through 3.14, run this in a virtual environment:
 
@@ -54,7 +67,7 @@ print("Complete:", summary.complete)
 
 The comment text is in the `comment` column of `comments_detail`. See the [examples guide](docs/examples.md) for multiple dockets, filtered searches, and the [Jupyter notebook](examples/Examples.ipynb).
 
-## What is this?
+## Project background
 
 This code came about as the result of a final project for a course I took at UMass Amherst ("Text as Data"). The results are in the [public comments project](https://github.com/willjobs/public-comments-project) repo, including the final poster and milestone blog posts.
 

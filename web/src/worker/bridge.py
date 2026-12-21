@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -113,6 +114,50 @@ def official_record(payload):
         "title": attributes.get("title") or source["id"],
         "docket": attributes.get("docketId") or source["docket"],
     }
+
+
+def collection_freshness(payload):
+    request = payload["request"]
+    source = request["source"]
+    key = payload["key"]
+    downloaded = datetime.fromisoformat(request["startedAt"])
+    with BrowserDownloader(key, budget=8 if key == "DEMO_KEY" else 100) as downloader:
+        if request["scope"] == "document":
+            documents = (downloader._get_document(source["id"]),)
+        else:
+            docket = source["docket"]
+            documents = (
+                downloader._resolve_docket_parent(document, docket)
+                for page in downloader._docket_document_pages(docket)
+                for document in page
+            )
+        counts = []
+        latest = ""
+        try:
+            for document in documents:
+                object_id, _ = downloader._document_context(document)
+                response = downloader.get_request_json(
+                    f"{API}/comments",
+                    params={
+                        "filter[commentOnId]": object_id,
+                        "page[size]": 5,
+                        "sort": "-lastModifiedDate",
+                    },
+                )
+                count = response.get("meta", {}).get("totalElements")
+                counts.append([document["id"], count if type(count) is int else None])
+                for row in response["data"]:
+                    modified = row.get("attributes", {}).get("lastModifiedDate")
+                    if isinstance(modified, str):
+                        latest = max(latest, modified)
+                        try:
+                            if datetime.fromisoformat(modified) > downloaded:
+                                return {"counts": None, "latest": modified}
+                        except (ValueError, TypeError):
+                            pass
+        except DemoBudgetError:
+            return {"counts": None, "latest": latest}
+    return {"counts": sorted(counts), "latest": latest}
 
 
 class CollectionSession:
@@ -269,6 +314,8 @@ def dispatch(action, serialized, buffer):
         match action:
             case "resolve":
                 result = official_record(data)
+            case "freshness":
+                result = collection_freshness(data)
             case "validate":
                 with BrowserDownloader(data["key"]) as downloader:
                     downloader.get_requests_remaining()

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte'
-  import { SvelteMap } from 'svelte/reactivity'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { SvelteMap, SvelteURL, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
-  import { clearCheckpoint, loadCheckpoint, type RawRow } from './storage'
+  import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import { readSnapshot, snapshotFilename } from './snapshot'
@@ -23,7 +23,20 @@
   import Timeline from './Timeline.svelte'
   import TopicMap from './TopicMap.svelte'
 
-  const views = ['Overview', 'Repeated messages', 'Topics', 'Comments'] as const
+  import {
+    datasetVersion,
+    timelineDefaults,
+    readCollectionSpec,
+    readSelection,
+    sameCollection,
+    selectionParams,
+    selectionUrl,
+    views,
+    writeCollectionSpec,
+    type CollectionSpec,
+  } from './navigation'
+  const freshnessKey = 'public-comment-explorer.freshness.v1'
+  const dayMs = 86_400_000
   const keyName = 'public-comment-explorer.api-key.v1'
   const pageSize = 10
   const stages: Record<Stage, string> = {
@@ -94,6 +107,25 @@
   let checking = $state(false)
   let keyIssue = $state('')
   let keyGeneration = 0
+  const importFiles = new SvelteMap<string, File>()
+  let observedUrl = ''
+  let missingImport = $state<{ id: string; selection: string }>()
+  let linkedVersion = $state<string | null>(null)
+  let timeline = $state({ ...timelineDefaults })
+  let refreshFor = $state('')
+  let refreshStatus = $state('')
+  let savingRefresh = $state(false)
+  let refreshIssue = $state('')
+  let updatesAvailable = $state(false)
+  let freshnessController: AbortController | undefined
+  let navigationReady = $state(false)
+  let localDatasetId = $state('')
+  let lastNavigation = ''
+  let activeCollection = $state.raw<Collection>()
+  let pendingLink = $state.raw<{ params: URLSearchParams; spec: CollectionSpec }>()
+  let checkingCollectionCache = $state(false)
+  let shareStatus = $state('')
+  let shareFallback = $state('')
   try {
     const storedKey = localStorage.getItem(keyName) ?? ''
     key = storedKey
@@ -121,6 +153,7 @@
   let effectiveMode: typeof mode = $derived(
     (smartReady && mode === 'smart') || (ready && mode === 'fts') ? mode : 'exact',
   )
+  let searchUnavailable = $derived(!!query.trim() && mode !== effectiveMode)
   let smartMode = $derived(effectiveMode === 'smart')
   let unsupportedQuery = $derived(
     dataset?.origin === 'synthetic' &&
@@ -132,12 +165,13 @@
     !!dataset &&
       dataset.origin !== 'synthetic' &&
       ready &&
+      !searchUnavailable &&
       !!query.trim() &&
       (dataset.origin !== 'snapshot' || effectiveMode !== 'exact'),
   )
   let hitEvidence = $derived(new Map(searchHits.map((hit) => [hit.record_id, hit.evidence.text])))
   let returned = $derived(
-    !dataset
+    !dataset || searchUnavailable
       ? []
       : usesWorkerSearch
         ? searchHits.flatMap((hit) => byId.get(hit.record_id) ?? [])
@@ -160,8 +194,21 @@
     const end = start + pageSize
     return entries ? entries.slice(start, end) : sorted.slice(start, end).map((record) => [record])
   })
+  let versionMismatch = $derived(!!dataset && !!linkedVersion && datasetVersion(dataset) !== linkedVersion)
   let groupFilter = $derived(filters.find((filter) => filter.category === 'group')?.value)
   let topicFilter = $derived(filters.find((filter) => filter.category === 'topic')?.value)
+  let unavailableSelection = $derived(
+    dataset &&
+      ((grouped &&
+        [groupFilter, inspectedGroupId].some(
+          (id) => id && !dataset?.messages.some((message) => message.groupId === id),
+        )) ||
+        (stage === 'topics' &&
+          [topicFilter, inspectedTopicId].some(
+            (id) => id && id !== unassigned && !dataset?.topics.some((topic) => topic.id === id),
+          )) ||
+        (!busy && selection && !byId.has(selection))),
+  )
   let dateFilter = $derived(filters.find((filter) => filter.category === 'date'))
   let groupBasis = $derived(comparisonScope('group'))
   let groupDenominator = $derived(groupBasis.filter((record) => record.text).length)
@@ -283,6 +330,188 @@
     }
   })
 
+  let shareableDataset = $derived(
+    dataset?.origin === 'synthetic' || dataset?.origin === 'snapshot' || !!activeCollection,
+  )
+  let navigation = $derived.by(() => {
+    if (!dataset) return new URLSearchParams()
+    const params = selectionParams(dataset.origin, {
+      view,
+      filters,
+      query,
+      mode,
+      sort,
+      collapse,
+      distinct,
+      selection,
+      inspectedGroupId,
+      inspectedTopicId,
+      page,
+      groupPage,
+      topicPage,
+      timeline,
+    })
+    return activeCollection ? writeCollectionSpec(params, activeCollection) : params
+  })
+  let navigationKey = $derived(
+    dataset && !shareableDataset ? `${localDatasetId}:${navigation}` : navigation.toString(),
+  )
+
+  $effect(() => {
+    if (!navigationReady || navigationKey === lastNavigation) return
+    const local = dataset && !shareableDataset
+    const url = untrack(() => (local ? selectionUrl(new URLSearchParams()) : shareUrl()))
+    const state = local
+      ? { explorer: { id: localDatasetId, selection: untrack(() => versionedSelection()).toString() } }
+      : null
+    history.pushState(state, '', url)
+    observedUrl = location.href
+    lastNavigation = navigationKey
+    shareStatus = ''
+    shareFallback = ''
+  })
+
+  function restoreSelection(params: URLSearchParams) {
+    if (!dataset) return
+    clearTimeout(queryTimer)
+    const restored = readSelection(params, dataset)
+    view = restored.view
+    filters = restored.filters
+    query = restored.query
+    mode = restored.mode
+    sort = restored.sort
+    collapse = restored.collapse
+    distinct = restored.distinct
+    selection = restored.selection
+    inspectedGroupId = restored.inspectedGroupId
+    inspectedTopicId = restored.inspectedTopicId
+    page = restored.page
+    groupPage = restored.groupPage
+    topicPage = restored.topicPage
+    timeline = restored.timeline
+    linkedVersion = params.get('version')
+    queryDraft = query
+  }
+
+  function restoreLocation() {
+    const url = new URL(location.href)
+    const previous = observedUrl ? new URL(observedUrl) : undefined
+    observedUrl = url.href
+    const params = url.searchParams
+    const local = history.state?.explorer
+    if (!local && url.hash && previous?.search === url.search && previous.hash !== url.hash) {
+      if (dataset?.origin === 'import')
+        history.replaceState(
+          { explorer: { id: localDatasetId, selection: versionedSelection().toString() } },
+          '',
+        )
+      return
+    }
+    shareStatus = ''
+    shareFallback = ''
+    if (local) {
+      if (dataset?.origin !== 'import' || local.id !== localDatasetId) {
+        home()
+        missingImport = local
+        const imported = importFiles.get(local.id)
+        if (imported) readImport(imported)
+      }
+      restoreSelection(new URLSearchParams(local.selection))
+    } else if (params.get('data') === 'example') {
+      if (dataset?.origin !== 'synthetic') openExample()
+      restoreSelection(params)
+    } else if (params.get('data') === 'snapshot') {
+      if (dataset?.origin === 'snapshot') restoreSelection(params)
+      else {
+        home()
+        void openSnapshot(params)
+      }
+    } else {
+      const spec = readCollectionSpec(params)
+      if (spec && activeCollection && sameCollection(activeCollection, spec)) {
+        restoreSelection(params)
+      } else {
+        if (dataset || snapshotLoading || pendingLink || request || missingImport || importWorker) home()
+        if (spec) void openCollectionLink({ params, spec })
+        else if (params.get('data') === 'live') entryError = 'This collection link is invalid.'
+      }
+    }
+    lastNavigation = navigationKey
+  }
+
+  async function openCollectionLink(link: NonNullable<typeof pendingLink>) {
+    pendingLink = link
+    source = link.spec.source
+    input = source.id
+    scope = link.spec.scope
+    limit = link.spec.limit
+    since = link.spec.since
+    needsConfirm = false
+    entryError = ''
+    checkingCollectionCache = true
+    try {
+      const saved = await loadCheckpoint((request) => sameCollection(request, link.spec))
+      if (pendingLink !== link || !saved) return
+      hasCheckpoint = true
+      if (!sameCollection(saved.request, link.spec)) return
+      if (!saved.rows.length && !saved.complete) return
+      restoreCheckpoint(saved, link.params)
+      pendingLink = undefined
+      lastNavigation = navigationKey
+    } catch {
+      // A fresh download is still available when browser storage is inaccessible.
+    } finally {
+      if (pendingLink === link || !pendingLink) checkingCollectionCache = false
+    }
+  }
+
+  function restoreCheckpoint(saved: Checkpoint & { rows: RawRow[] }, params?: URLSearchParams) {
+    localDatasetId = crypto.randomUUID()
+    request = saved.request
+    persist = true
+    liveRows = new Map(saved.rows.map((row) => [row.commentId, row]))
+    collected = saved.rows.length
+    expected = saved.expected ?? 0
+    if (collected || saved.complete) {
+      activeCollection = saved.request
+      dataset = collectionDataset(saved.request, saved.rows, !saved.complete || !!saved.issue, saved.expected)
+      stage = 'loaded'
+      if (params) restoreSelection(params)
+    }
+    if (!saved.complete) {
+      issue = saved.issue ?? 'A local collection checkpoint is ready to resume.'
+      if (dataset) void analyze(false)
+    } else {
+      request = undefined
+      issue = saved.issue ?? ''
+      void analyze()
+    }
+  }
+
+  function versionedSelection(version = linkedVersion) {
+    const params = new SvelteURLSearchParams(navigation)
+    if (dataset && (!busy || version)) params.set('version', version ?? datasetVersion(dataset))
+    return params
+  }
+
+  function shareUrl() {
+    return selectionUrl(versionedSelection())
+  }
+
+  async function copySelectionLink() {
+    if (queryDraft !== query) commitQuery()
+    const url = new SvelteURL(location.href)
+    url.search = versionedSelection(null).toString()
+    url.hash = ''
+    try {
+      await navigator.clipboard.writeText(url.href)
+      shareStatus = 'Link copied.'
+    } catch {
+      shareFallback = url.href
+      shareStatus = 'Select and copy this link.'
+    }
+  }
+
   function closeAnalysis() {
     analysis?.close()
     analysis = undefined
@@ -385,38 +614,35 @@
   }
 
   onMount(() => {
+    const params = new URLSearchParams(location.search)
+    restoreLocation()
+    navigationReady = true
+    window.addEventListener('popstate', restoreLocation)
     let active = true
-    void loadCheckpoint()
-      .then((saved) => {
-        if (!active || !saved) return
-        hasCheckpoint = true
-        if (dataset || request || busy || importWorker) return
-        request = saved.request
-        persist = true
-        liveRows = new Map(saved.rows.map((row) => [row.commentId, row]))
-        collected = saved.rows.length
-        expected = saved.expected ?? 0
-        if (collected || saved.complete) {
-          dataset = collectionDataset(
-            saved.request,
-            saved.rows,
-            !saved.complete || !!saved.issue,
-            saved.expected,
+    if (!readCollectionSpec(params)) {
+      void loadCheckpoint(() => !params.has('data') && !missingImport)
+        .then((saved) => {
+          if (!active || !saved) return
+          hasCheckpoint = true
+          if (
+            params.has('data') ||
+            dataset ||
+            request ||
+            busy ||
+            importWorker ||
+            snapshotLoading ||
+            pendingLink ||
+            missingImport
           )
-          stage = 'loaded'
-        }
-        if (!saved.complete) {
-          issue = saved.issue ?? 'A local collection checkpoint is ready to resume.'
-          if (dataset) void analyze(false)
-        } else {
-          request = undefined
-          issue = saved.issue ?? ''
-          void analyze()
-        }
-      })
-      .catch(() => {})
+            return
+          restoreCheckpoint(saved)
+        })
+        .catch(() => {})
+    }
     return () => {
       active = false
+      pendingLink = undefined
+      window.removeEventListener('popstate', restoreLocation)
     }
   })
 
@@ -492,6 +718,7 @@
 
   onDestroy(() => {
     snapshotController?.abort()
+    freshnessController?.abort()
     clearTimeout(queryTimer)
     cancelImport()
     closeAnalysis()
@@ -542,6 +769,23 @@
   }
 
   function reset() {
+    localDatasetId = crypto.randomUUID()
+    activeCollection = undefined
+    missingImport = undefined
+    freshnessController?.abort()
+    freshnessController = undefined
+    refreshFor = ''
+    refreshStatus = ''
+    savingRefresh = false
+    refreshIssue = ''
+    updatesAvailable = false
+    linkedVersion = null
+    timeline = { ...timelineDefaults }
+    pendingLink = undefined
+    checkingCollectionCache = false
+    shareStatus = ''
+    shareFallback = ''
+    snapshotError = ''
     snapshotController?.abort()
     snapshotController = undefined
     snapshotLoading = false
@@ -567,7 +811,7 @@
     stage = 'topics'
   }
 
-  async function openSnapshot() {
+  async function openSnapshot(link?: URLSearchParams) {
     if (snapshotController) return
     const controller = new AbortController()
     snapshotController = controller
@@ -584,6 +828,10 @@
       reset()
       dataset = loaded
       stage = 'topics'
+      if (link) {
+        restoreSelection(link)
+        lastNavigation = navigationKey
+      }
     } catch {
       if (!controller.signal.aborted) snapshotError = 'The public snapshot could not be loaded. Try again.'
     } finally {
@@ -594,7 +842,7 @@
     }
   }
 
-  async function enableSnapshotSmartSearch() {
+  async function enableSnapshotSmartSearch(requested: 'smart' | 'fts') {
     const initial = dataset
     if (initial?.origin !== 'snapshot' || analysisBusy) return
     closeAnalysis()
@@ -608,6 +856,7 @@
       await client.load(initial, progress)
       if (analysis !== client) return
       ready = true
+      if (requested === 'fts') return
       progress('Preparing Smart search')
       const result = await client.embed(undefined, progress)
       if (analysis !== client) return
@@ -623,7 +872,21 @@
     }
   }
 
+  function goHome() {
+    if (missingImport || (!dataset && new URLSearchParams(location.search).has('data'))) {
+      history.pushState(null, '', selectionUrl(new URLSearchParams()))
+      observedUrl = location.href
+      lastNavigation = ''
+    }
+    home()
+  }
+
   function home() {
+    resolveGeneration++
+    resolving = false
+    source = undefined
+    input = ''
+    entryError = ''
     abandonCollection()
     dataset = undefined
     request = undefined
@@ -652,7 +915,7 @@
   }
 
   function stop() {
-    if (controller) {
+    if (controller && !savingRefresh) {
       controller.abort()
       activity = 'Saving collection progress'
     }
@@ -664,8 +927,147 @@
     busy = false
   }
 
+  $effect(() => {
+    const collection = activeCollection
+    const saved = dataset?.checkpointId
+    if (!collection || !saved || busy || request) return
+    untrack(() => {
+      void checkFreshness(collection)
+    })
+  })
+
+  async function checkFreshness(collection: Collection) {
+    if (freshnessController || !collection.startedAt) return
+    const downloaded = Date.parse(collection.startedAt)
+    if (!(Date.now() - downloaded >= dayMs)) return
+    let previous: { id: string; at: number; counts?: string; available?: boolean } | undefined
+    try {
+      const stored = JSON.parse(localStorage.getItem(freshnessKey) ?? 'null')
+      if (stored?.id === collection.id) previous = stored
+    } catch {
+      // Freshness checks are optional when storage is unavailable.
+      return
+    }
+    updatesAvailable = !!previous?.available
+    if (previous && Date.now() - previous.at < dayMs) return
+    const run = new AbortController()
+    freshnessController = run
+    const attempt = { ...previous, id: collection.id, at: Date.now() }
+    try {
+      localStorage.setItem(freshnessKey, JSON.stringify(attempt))
+      const fresh = await adapter.freshness(collection, key || 'DEMO_KEY', run.signal)
+      if (run.signal.aborted || activeCollection?.id !== collection.id) return
+      const counts = fresh.counts ? JSON.stringify(fresh.counts) : undefined
+      const total = fresh.counts?.every(([, count]) => count !== null)
+        ? fresh.counts.reduce((sum, [, count]) => sum + (count ?? 0), 0)
+        : undefined
+      const comparisonCount =
+        expected ||
+        (!dataset?.partial && !collection.since && collected < collection.limit ? collected : undefined)
+      updatesAvailable =
+        updatesAvailable ||
+        Date.parse(fresh.latest) > downloaded ||
+        (total !== undefined && comparisonCount !== undefined && total !== comparisonCount) ||
+        (!!counts && !!previous?.counts && previous.counts !== counts)
+      localStorage.setItem(
+        freshnessKey,
+        JSON.stringify({ ...attempt, counts: counts ?? previous?.counts, available: updatesAvailable }),
+      )
+    } catch {
+      // A failed background check leaves the saved collection available.
+    } finally {
+      if (freshnessController === run) freshnessController = undefined
+    }
+  }
+
+  async function refreshCollection() {
+    const previous = activeCollection
+    if (!previous || busy) return
+    refreshIssue = ''
+    if (!key || key === 'DEMO_KEY') {
+      refreshFor = previous.id
+      keyOpen = true
+      void focusHeading('api-key')
+      return
+    }
+    refreshFor = ''
+    freshnessController?.abort()
+    const savedId = dataset?.checkpointId
+    const replacement = {
+      ...previous,
+      id: crypto.randomUUID(),
+      startedAt: new Date().toISOString(),
+      persist: false,
+    }
+    const rows = new Map<string, RawRow>()
+    const run = new AbortController()
+    controller = run
+    busy = true
+    activity = 'Refreshing comments'
+    refreshStatus = 'Refreshing comments…'
+    try {
+      const result = await adapter.collect(
+        replacement,
+        key,
+        rows,
+        run.signal,
+        (event) => {
+          if (controller === run && event.type === 'progress')
+            refreshStatus = `Refreshing comments… ${event.collected.toLocaleString()} downloaded.`
+        },
+        { publishDataset: false },
+      )
+      if (controller !== run) return
+      if (run.signal.aborted || !result.complete || result.missing)
+        throw new Error(result.issue || 'Refresh paused.')
+      const { expected: refreshExpected, issue: collectionIssue } = result
+      const next = { ...replacement, persist: !!savedId }
+      const refreshedRows = [...rows.values()]
+      if (savedId) {
+        savingRefresh = true
+        refreshStatus = 'Saving refreshed comments…'
+        await saveCheckpoint(
+          { request: next, complete: true, expected: refreshExpected, issue: collectionIssue },
+          refreshedRows,
+          'replace',
+          { replaceId: savedId },
+        )
+      }
+      if (controller !== run) return
+      request = undefined
+      activeCollection = next
+      liveRows = rows
+      collected = rows.size
+      expected = refreshExpected ?? 0
+      dataset = collectionDataset(next, refreshedRows, !!collectionIssue, refreshExpected)
+      stage = 'loaded'
+      issue = collectionIssue ?? ''
+      updatesAvailable = false
+      // Keep the original version attached to the restored selection when the records changed.
+      const params = versionedSelection()
+      params.set('version', linkedVersion ?? datasetVersion(dataset))
+      const url = selectionUrl(params)
+      history.replaceState(history.state, '', url)
+      observedUrl = location.href
+      refreshStatus = 'Comments refreshed.'
+      void analyze()
+    } catch (error) {
+      if (controller === run) {
+        refreshStatus = ''
+        refreshIssue = `Refresh failed. ${error instanceof Error ? error.message : 'Try again.'}`
+      }
+    } finally {
+      if (controller === run) {
+        controller = undefined
+        savingRefresh = false
+        busy = false
+      }
+    }
+  }
+
   async function collect(resume = false) {
-    if (busy) return
+    if (busy || checkingCollectionCache) return
+    const link = pendingLink
     if (!resume) {
       if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
         return
@@ -687,6 +1089,7 @@
         startedAt: new Date().toISOString(),
       }
       reset()
+      pendingLink = link
       liveRows = new Map()
       dataset = undefined
       stage = undefined
@@ -708,7 +1111,7 @@
     busy = true
     activity = 'Preparing collection'
     try {
-      const complete = await adapter.collect(
+      const { complete } = await adapter.collect(
         current,
         key || 'DEMO_KEY',
         liveRows,
@@ -716,15 +1119,22 @@
         (event) => {
           if (controller !== run) return
           if (event.type === 'stage') {
+            const firstPublish = !dataset
+            activeCollection = current
             dataset = event.dataset
             stage = event.stage
+            if (firstPublish && link) {
+              restoreSelection(link.params)
+              pendingLink = undefined
+              if (sameCollection(current, link.spec)) lastNavigation = navigationKey
+            }
           } else if (event.type === 'progress') {
             collected = event.collected
             expected = event.expected ?? 0
           } else if (event.type === 'activity') activity = event.message
           else issue = event.reason
         },
-        resume,
+        { resume },
       )
       if (controller === run) {
         if (current.persist) hasCheckpoint = true
@@ -745,7 +1155,10 @@
     const target = event.currentTarget as HTMLInputElement
     const file = target.files?.[0]
     target.value = ''
-    if (!file) return
+    if (file) readImport(file)
+  }
+
+  function readImport(file: File) {
     cancelImport()
     entryError = ''
     try {
@@ -761,8 +1174,15 @@
         abandonCollection()
         issue = ''
         request = undefined
+        const reopen = missingImport
         reset()
+        if (reopen) localDatasetId = reopen.id
         dataset = data.dataset
+        importFiles.set(localDatasetId, file)
+        if (reopen) {
+          restoreSelection(new URLSearchParams(reopen.selection))
+          lastNavigation = navigationKey
+        }
         stage = 'loaded'
         void analyze()
       }
@@ -786,6 +1206,7 @@
     checking = true
     keyIssue = ''
     try {
+      if (refreshFor && candidate === 'DEMO_KEY') throw new Error('Enter a personal API key to refresh data.')
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(candidate)) throw new Error('Enter the key from your GSA email.')
       await adapter.validateKey(candidate)
     } catch (error) {
@@ -796,10 +1217,14 @@
     }
     if (generation !== keyGeneration) return
     checking = false
-    if (key !== candidate) stopUsingKey()
+    if (key !== candidate) {
+      freshnessController?.abort()
+      if (busy || resolving) stopUsingKey()
+    }
     key = candidate
     keyDraft = ''
     connection = true
+    if (refreshFor && activeCollection?.id === refreshFor) void refreshCollection()
     try {
       if (remember) localStorage.setItem(keyName, key)
       else localStorage.removeItem(keyName)
@@ -809,6 +1234,7 @@
   }
 
   function stopUsingKey() {
+    freshnessController?.abort()
     stop()
     closeAcquisition()
     resolveGeneration++
@@ -820,6 +1246,7 @@
     keyGeneration++
     checking = false
     connection = false
+    refreshFor = ''
     key = ''
     keyDraft = ''
     keyIssue = ''
@@ -897,10 +1324,19 @@
   }
 </script>
 
-<a class="skip" href="#main">Skip to content</a>
+<a
+  class="skip"
+  href="#main"
+  onclick={(event) => {
+    event.preventDefault()
+    void focusHeading('main')
+  }}
+>
+  Skip to content
+</a>
 <header class="site-header">
   <div class="header-inner">
-    <button class="brand" onclick={home}>Public Comment Explorer</button>
+    <button class="brand" onclick={goHome}>Public Comment Explorer</button>
     <div class="controls header-controls">
       <a href="./docs/">Documentation</a>
       <button onclick={() => fileInput.click()}>Import CSV / JSON</button>
@@ -925,6 +1361,7 @@
     <section class="connection" aria-label="API connection">
       <h2>API connection</h2>
       <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
+      {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
       <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
       <form
         class="controls"
@@ -933,7 +1370,9 @@
           void validate()
         }}
       >
-        <label>API key <input type="password" bind:value={keyDraft} autocomplete="off" required /></label>
+        <label>
+          API key <input id="api-key" type="password" bind:value={keyDraft} autocomplete="off" required />
+        </label>
         <label class="check">
           <input type="checkbox" bind:checked={remember} /> Remember API key on this device
         </label>
@@ -951,8 +1390,12 @@
   {#if storeIssue}<p role="alert" class="notice">{storeIssue}</p>{/if}
   {#if exportIssue}<p role="alert" class="notice">{exportIssue}</p>{/if}
   {#if importWorker}<p role="status" class="notice">Importing comments…</p>{/if}
+  {#if snapshotError}<p role="alert" class="notice">{snapshotError}</p>{/if}
   {#if entryError}<p role="alert" class="notice">{entryError}</p>{/if}
 
+  {#if missingImport && !importWorker}
+    <p class="notice" role="status">Reopen your local file to restore this selection.</p>
+  {/if}
   {#if !dataset}
     <section class="hero">
       <h1>Explore public comments</h1>
@@ -964,6 +1407,13 @@
     <div class="entry-grid">
       <section class="entry">
         <h2>Explore a regulation</h2>
+        {#if pendingLink}
+          <p role="status">
+            {checkingCollectionCache
+              ? 'Checking for a saved collection…'
+              : `Download comments for ${pendingLink.spec.source.id} to open this shared selection.`}
+          </p>
+        {/if}
         <p class="muted">
           Demo mode is for small collections. Connect a personal API key to collect more records.
         </p>
@@ -979,6 +1429,8 @@
               bind:value={input}
               placeholder="EPA-HQ-OAR-2024-0001"
               oninput={() => {
+                pendingLink = undefined
+                checkingCollectionCache = false
                 resolveGeneration++
                 resolving = false
                 source = undefined
@@ -1035,8 +1487,8 @@
               {#if needsConfirm && typeof limit === 'number'}<p class="notice">
                   A collection of {limit.toLocaleString()} records may take time and use substantial API quota.
                 </p>{/if}
-              <button class="primary" disabled={busy}>
-                {needsConfirm ? 'Confirm collection' : 'Start collection'}
+              <button class="primary" disabled={busy || checkingCollectionCache}>
+                {needsConfirm ? 'Confirm collection' : pendingLink ? 'Download comments' : 'Start collection'}
               </button>
             </form>
           </div>
@@ -1047,11 +1499,17 @@
           <span class="tag">Public snapshot</span>
           <h2>Explore public comments</h2>
           <p>Browse a bounded collection of real submissions with precomputed repeat groups and topics.</p>
-          <button class="primary" disabled={snapshotLoading} onclick={() => void openSnapshot()}>
+          <button
+            class="primary"
+            disabled={snapshotLoading}
+            onclick={() => {
+              const params = new URLSearchParams(location.search)
+              void openSnapshot(params.get('data') === 'snapshot' ? params : undefined)
+            }}
+          >
             {snapshotLoading ? 'Loading snapshot…' : 'Open public snapshot'}
           </button>
           <p class="small muted">No API key needed</p>
-          {#if snapshotError}<p role="alert">{snapshotError}</p>{/if}
         </section>
       {:else}
         <section class="entry sample">
@@ -1091,7 +1549,7 @@
         </p>
         {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
           ></progress>{/if}
-        <button onclick={stop}>Pause collection</button>
+        <button onclick={stop} disabled={savingRefresh}>Pause collection</button>
       {:else}
         <p role="status">{dataset?.partial ? `${collected} collected so far · ` : ''}{issue}</p>
         <div class="controls">
@@ -1121,6 +1579,15 @@
     </section>
   {/if}
   {#if dataset}
+    {#if !busy && versionMismatch}
+      <p class="notice" role="status">
+        This link was created with a different version of these records. Some filters or selections may be
+        unavailable.
+      </p>
+    {/if}
+    {#if unavailableSelection}
+      <p class="notice" role="status">A selected group, topic, or message is unavailable in these records.</p>
+    {/if}
     <section class="dataset-head">
       <div class="dataset-copy">
         <span class="tag">
@@ -1142,24 +1609,50 @@
           </details>
         {/if}
         {#if dataset.source}<a href={dataset.source}>Requested official record</a>{/if}
-      </div>
-      <details class="download">
-        <summary>Download comments</summary>
-        <div class="download-options">
-          <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
+        {#if activeCollection}
           <div class="controls">
-            <button onclick={() => void exportComments(matched, 'csv', 'selection')}>CSV</button>
-            <button onclick={() => void exportComments(matched, 'json', 'selection')}>JSON</button>
+            <button disabled={busy} onclick={() => void refreshCollection()}>Refresh data</button>
+            <span role="status">{refreshStatus || (updatesAvailable ? 'Updates available' : '')}</span>
           </div>
-          {#if filters.length}
-            <p>All loaded · {records.length} {dataset.partial ? 'partial ' : ''}records</p>
-            <div class="controls">
-              <button onclick={() => void exportComments(records, 'csv', 'all')}>CSV</button>
-              <button onclick={() => void exportComments(records, 'json', 'all')}>JSON</button>
-            </div>
+          {#if refreshIssue}<p role="alert">{refreshIssue}</p>{/if}
+        {/if}
+      </div>
+      <div>
+        <div class="controls">
+          {#if shareableDataset}
+            <button class="primary" disabled={busy} onclick={() => void copySelectionLink()}>Share</button>
           {/if}
+          <details class="download">
+            <summary>Download comments</summary>
+            <div class="download-options">
+              <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
+              <div class="controls">
+                <button onclick={() => void exportComments(matched, 'csv', 'selection')}>CSV</button>
+                <button onclick={() => void exportComments(matched, 'json', 'selection')}>JSON</button>
+              </div>
+              {#if filters.length}
+                <p>All loaded · {records.length} {dataset.partial ? 'partial ' : ''}records</p>
+                <div class="controls">
+                  <button onclick={() => void exportComments(records, 'csv', 'all')}>CSV</button>
+                  <button onclick={() => void exportComments(records, 'json', 'all')}>JSON</button>
+                </div>
+              {/if}
+            </div>
+          </details>
         </div>
-      </details>
+        {#if shareableDataset}
+          <span role="status">{shareStatus}</span>
+          {#if shareFallback}
+            <label>
+              Selection link <input
+                readonly
+                value={shareFallback}
+                onfocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+          {/if}
+        {/if}
+      </div>
     </section>
 
     <div class="view-switch" bind:offsetHeight={stickyHeight}>
@@ -1173,12 +1666,17 @@
       <div class="filters" aria-label="Active filters">
         <strong aria-live="polite">{matched.length} of {records.length} loaded records</strong>
         {#each filters as filter (filter.category)}
+          {const label = $derived(
+            filter.category === 'topic' && dataset?.topics.some((item) => item.id === filter.value)
+              ? topicLabel(dataset, filter.value)
+              : filter.label,
+          )}
           <button
             class="chip"
-            aria-label={`Remove ${filter.category} filter: ${filter.label}`}
+            aria-label={`Remove ${filter.category} filter: ${label}`}
             onclick={() => clear(filter.category)}
           >
-            {filter.label} <span aria-hidden="true">×</span>
+            {label} <span aria-hidden="true">×</span>
           </button>
         {/each}
         {#if filters.length}<button class="link" onclick={() => clear()}>Clear all</button>{/if}
@@ -1237,6 +1735,7 @@
           {apply}
           {grouped}
           analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
+          bind:options={timeline}
           selectedDate={dateFilter}
         />
       </section>
@@ -1454,15 +1953,15 @@
           <div class="controls search-controls">
             <label>
               Search mode <select
-                value={effectiveMode}
+                value={mode}
                 onchange={(event) => {
                   mode = event.currentTarget.value as typeof mode
                   commitQuery()
                 }}
               >
-                <option value="smart" disabled={!smartReady}>Smart search</option>{#if ready}<option
-                    value="fts"
-                  >
+                <option value="smart" disabled={!smartReady && mode !== 'smart'}>
+                  Smart search
+                </option>{#if ready || mode === 'fts'}<option value="fts">
                     Keyword expression (FTS5)
                   </option>{/if}<option value="exact"> Exact keyword or phrase </option>
               </select>
@@ -1478,8 +1977,13 @@
               />
             </label>
           </div>
-          {#if dataset.origin === 'snapshot' && !snapshotSmartReady}
-            <button disabled={!!analysisBusy} onclick={() => void enableSnapshotSmartSearch()}>
+          {#if dataset.origin === 'snapshot' && (!snapshotSmartReady || (mode === 'fts' && !ready))}
+            {#if mode === 'fts' && !ready}
+              <button disabled={!!analysisBusy} onclick={() => void enableSnapshotSmartSearch('fts')}>
+                Enable keyword expression search
+              </button>
+            {/if}
+            <button disabled={!!analysisBusy} onclick={() => void enableSnapshotSmartSearch('smart')}>
               Enable Smart search
             </button>
           {/if}
@@ -1609,7 +2113,11 @@
         </div>
         <div class="section-head results-head">
           <p aria-live="polite">
-            {#if searchBusy}Searching…
+            {#if searchUnavailable}
+              {analysisBusy
+                ? 'Preparing the selected search mode…'
+                : 'Enable the selected search mode or choose another mode to see results.'}
+            {:else if searchBusy}Searching…
             {:else if searchIssue}{searchIssue}
             {:else if !unsupportedQuery}
               <strong>{returned.length}</strong>
@@ -1654,7 +2162,9 @@
             </div>
           </details>
         {/if}
-        {#if !entryCount && !unsupportedQuery && !searchBusy && !searchIssue}<p class="empty">
+        {#if !entryCount && !unsupportedQuery && !searchUnavailable && !searchBusy && !searchIssue}<p
+            class="empty"
+          >
             No comments match this search and selection.
           </p>{/if}
         {#each visibleEntries as members (members[0].id)}
