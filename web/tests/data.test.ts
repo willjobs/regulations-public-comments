@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { adapter } from '../src/adapter'
 import { encodeExport, parseImport } from '../src/files'
+import { readSelection, selectionParams } from '../src/navigation'
 import { countUnits, indexMessages, matches, search } from '../src/selectors'
 
 test('resolves approved source URLs and rejects arbitrary host, credentials, and route', () => {
@@ -135,4 +136,21 @@ test('reimporting a partial explorer export preserves the coverage warning', () 
     expect(parseImport(`partial.${format}`, data)).toMatchObject({ partial: true, records })
   }
   expect(parseImport('native.csv', 'commentId,partial\nlocal-1,True\n').partial).toBe(true)
+})
+
+test('a topic map area restores from its link and intersects other filters', () => {
+  const dataset = adapter.example()
+  const index = indexMessages(dataset.messages)
+  const params = new URLSearchParams({
+    area: '0.12,0.18,0.35,0.48',
+    date: 'posted/2025-04-06/2025-04-06',
+    view: 'comments',
+  })
+  const selection = readSelection(params, dataset)
+  const selected = dataset.records.filter((record) => matches(record, selection.filters, index))
+  expect(selection.view).toBe('Comments')
+  expect(selected.map((record) => record.id)).toEqual(['SAMPLE-006', 'SAMPLE-012'])
+  expect(selectionParams(dataset.origin, selection).get('area')).toBe(params.get('area'))
+  params.set('area', '0,NaN,1,1')
+  expect(readSelection(params, dataset).filters.map((filter) => filter.category)).toEqual(['date'])
 })

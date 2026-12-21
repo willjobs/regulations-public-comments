@@ -1,12 +1,11 @@
 import { formatCommentText } from './comment-text'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
-export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment'
-export interface Filter {
-  category: Category
-  value: string
-  label: string
-}
+export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment' | 'area'
+export type MapArea = [left: number, top: number, right: number, bottom: number]
+export type Filter =
+  | { category: Exclude<Category, 'area'>; value: string; label: string }
+  | { category: 'area'; value: string; label: string; bounds: MapArea }
 export type DateField = 'posted' | 'received'
 export const unassigned = 'unassigned'
 const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string; encoded?: string }>()
@@ -26,10 +25,20 @@ export function groupResults(records: CommentRecord[], index: Map<string, Messag
   return [...groups.values()]
 }
 
+export function inMapArea(point: Message['point'], [left, top, right, bottom]: MapArea) {
+  return !!point && point[0] >= left && point[0] <= right && point[1] >= top && point[1] <= bottom
+}
+
+export function mapAreaFilter(bounds: MapArea): Filter {
+  return { category: 'area', value: bounds.join(','), label: 'Topic map area', bounds }
+}
+
 export function matches(record: CommentRecord, filters: Filter[], index: Map<string, Message>) {
   const message = index.get(record.id)
   return filters.every((filter) => {
     switch (filter.category) {
+      case 'area':
+        return inMapArea(message?.point, filter.bounds)
       case 'topic':
         return !!record.text && (message?.topic ?? unassigned) === filter.value
       case 'group':

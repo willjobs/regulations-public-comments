@@ -16,12 +16,13 @@
     groupResults,
     indexMessages,
     matches,
+    mapAreaFilter,
     percent,
     search,
     topicLabel,
     unassigned,
   } from './selectors'
-  import type { Category, Filter } from './selectors'
+  import type { Category, Filter, MapArea } from './selectors'
   import CommentCard from './Record.svelte'
   import Timeline from './Timeline.svelte'
   import TopicMap from './TopicMap.svelte'
@@ -742,6 +743,11 @@
     void focusHeading('comments-heading')
   }
 
+  function viewMapComments(bounds: MapArea) {
+    apply(mapAreaFilter(bounds))
+    showComments()
+  }
+
   function apply(filter: Filter) {
     filters = [...filters.filter((current) => current.category !== filter.category), filter]
     page = 0
@@ -1393,7 +1399,7 @@
     }
   }
 
-  function choose(category: Category, value: string, label = value) {
+  function choose(category: Exclude<Category, 'area'>, value: string, label = value) {
     if (value) {
       if (category === 'group') inspectedGroupId = value
       apply({ category, value, label })
@@ -1976,6 +1982,7 @@
             selectedTopic={activeTopic}
             {inspect}
             selectTopics={inspectTopic}
+            viewComments={viewMapComments}
           />
           {#if inspected && selection}
             {const message = $derived(index.get(selection))}

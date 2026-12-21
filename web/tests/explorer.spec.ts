@@ -756,3 +756,36 @@ test('saved collection freshness and refresh preserve data until a replacement s
   await expect(cards).toHaveText([firstComment, secondComment])
   await expect(page.getByText(/different version of these records/)).toHaveCount(0)
 })
+
+test('a topic map rectangle opens every represented comment and can be cleared', async ({ page }) => {
+  await page.goto('./?data=example&view=topics')
+  await page.getByText('Map tools', { exact: true }).click()
+  await page.getByLabel('Pointer mode').selectOption('area')
+  const canvas = page.locator('canvas')
+  const box = (await canvas.boundingBox())!
+  const drag = async (from: [number, number], to: [number, number]) => {
+    const position = ([x, y]: [number, number]) => ({
+      x: box.x + box.width / 2 + (x - 0.5) * (box.width - 44),
+      y: box.y + box.height / 2 + (y - 0.5) * (box.height - 36),
+    })
+    const start = position(from)
+    const end = position(to)
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 5 })
+    await page.mouse.up()
+  }
+  await drag([0.03, 0.03], [0.1, 0.1])
+  const open = page.getByRole('button', { name: 'View selected comments' })
+  await expect(open).toBeDisabled()
+  await expect(page.getByText('No points in this area.')).toBeVisible()
+  await drag([0.12, 0.18], [0.35, 0.48])
+  await expect(page.getByRole('button', { name: 'Clear area selection (3)' })).toBeVisible()
+  await open.click()
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeFocused()
+  await expect(page.getByText('18 of 40 loaded records')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('18 of 40 loaded records')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove area filter: Topic map area' }).click()
+  await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
+})

@@ -70,3 +70,7 @@ Featured analyses open on Overview. A ranked discussion with a published snapsho
 key. Other ranked discussions link to Regulations.gov. **Get latest full dataset** is a
 separate personal-key action inside an open snapshot. The home page offers the synthetic
 example when discovery and featured analyses are unavailable or empty.
+
+In Topics, open **Map tools**, choose **Select area**, and drag a rectangle. **View selected
+comments** opens every submission represented by those points, within your other active
+filters. Clear the **Topic map area** filter to return to the broader selection.
