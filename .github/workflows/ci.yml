@@ -79,12 +79,17 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check

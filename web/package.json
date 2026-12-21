@@ -10,14 +10,20 @@
     "test:e2e": "playwright test",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "prepare:runtime": "node scripts/runtime.mjs",
+    "predev": "npm run prepare:runtime",
+    "prebuild": "npm run prepare:runtime"
   },
   "license": "MIT",
   "type": "module",
   "private": true,
   "dependencies": {
+    "@huggingface/transformers": "3.7.2",
     "papaparse": "^5.7.2",
-    "svelte": "^5.63.0"
+    "pyodide": "0.28.3",
+    "svelte": "^5.63.0",
+    "umap-js": "1.4.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

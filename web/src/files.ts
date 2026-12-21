@@ -1,11 +1,13 @@
 import Papa from 'papaparse'
-import type { CommentRecord, Dataset } from './contracts'
-import { commentPattern } from './adapter'
+import type { CommentRecord, Dataset, Message } from './contracts'
+import { commentPattern } from './references'
 
 type Row = Record<string, unknown>
 const isRow = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value)
 const key = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
 const ids = ['commentid', 'id', 'trackingnumber']
+const isTrue = (value: unknown) =>
+  value === true || (typeof value === 'string' && /^true$/i.test(value.trim()))
 const field = (row: Row, ...names: string[]) => {
   for (const name of names) {
     const value = row[name]
@@ -58,6 +60,109 @@ function attachmentFormats(attachment: unknown): unknown[] {
     : []
 }
 
+function originalMetadata(entry: Row) {
+  const metadata = entry.metadata ?? entry.source_fields ?? entry.sourceFields
+  if (isRow(metadata)) return metadata
+  const serialized = typeof metadata === 'string' && entry.exportscope ? metadata : undefined
+  const raw = serialized || entry.rawAttributes || entry.rawattributes
+  if (typeof raw !== 'string' || !raw.trim()) return
+  const decoded: unknown = JSON.parse(raw)
+  if (!isRow(decoded)) throw new Error('Original comment metadata must be an object.')
+  return decoded
+}
+
+function parseRow(entry: Row, includedAttachments: Map<string, Row>): CommentRecord | undefined {
+  const row = Object.fromEntries(
+    Object.entries({
+      ...entry,
+      ...(isRow(entry.attributes) ? entry.attributes : {}),
+    }).map(([name, value]) => [key(name), value]),
+  )
+  const id = field(row, ...ids)?.trim()
+  if (!id) return
+  const attachments: unknown =
+    typeof row.attachments === 'string' && row.attachments.trim()
+      ? JSON.parse(row.attachments)
+      : row.attachments
+  if (
+    attachments != null &&
+    attachments !== '' &&
+    !Array.isArray(attachments) &&
+    typeof attachments !== 'number'
+  )
+    throw new Error('Invalid attachments list or count.')
+  const relationship = isRow(entry.relationships) ? entry.relationships.attachments : undefined
+  const linkage = isRow(relationship) && Array.isArray(relationship.data) ? relationship.data : undefined
+  const linkedIds = new Set<string>()
+  for (const resource of linkage ?? []) {
+    if (isRow(resource) && resource.type === 'attachments' && typeof resource.id === 'string') {
+      linkedIds.add(resource.id)
+    }
+  }
+  const rawLinks = row.attachmentlinks ?? row.attachmenturls
+  if (rawLinks != null && typeof rawLinks !== 'string' && !Array.isArray(rawLinks))
+    throw new Error('Invalid attachment links.')
+  const attachmentLinks = [
+    ...new Set(
+      [
+        ...(Array.isArray(rawLinks) ? rawLinks : typeof rawLinks === 'string' ? rawLinks.split('|') : []),
+        ...(Array.isArray(attachments) ? attachments.flatMap(attachmentFormats) : []),
+        ...Array.from(linkedIds).flatMap((id) => attachmentFormats(includedAttachments.get(id))),
+      ].filter(attachmentUrl),
+    ),
+  ]
+  const suppliedCount = row.attachmentcount ?? (typeof attachments === 'number' ? attachments : undefined)
+  const attachmentCount =
+    suppliedCount != null && suppliedCount !== ''
+      ? Number(suppliedCount)
+      : linkage
+        ? linkedIds.size
+        : Array.isArray(attachments)
+          ? attachments.length
+          : attachmentLinks.length || undefined
+  if (
+    attachmentCount !== undefined &&
+    (!Number.isSafeInteger(attachmentCount) || attachmentCount < 0 || typeof suppliedCount === 'boolean')
+  ) {
+    throw new Error('Attachment count must be a nonnegative integer.')
+  }
+  return {
+    id,
+    metadata: originalMetadata(entry),
+    title: field(row, 'title'),
+    text: field(row, 'comment', 'commenttext', 'text'),
+    withdrawn: isTrue(row.withdrawn) ? true : undefined,
+    posted: date(field(row, 'posteddate', 'postedat', 'posted')),
+    received: date(field(row, 'receiveddate', 'received', 'receivedate', 'receivedat')),
+    docket: field(row, 'docketid', 'docket'),
+    parent: field(row, 'commentondocumentid', 'documentid', 'parent', 'parentdocumentid'),
+    parentObject: field(row, 'commenton', 'documentobjectid', 'parentobject'),
+    organization: field(row, 'organization', 'organizationname'),
+    submitter:
+      field(row, 'submitter', 'submittername', 'author') ??
+      ([field(row, 'firstname'), field(row, 'lastname')].filter(Boolean).join(' ') || undefined),
+    attachmentCount,
+    attachmentLinks,
+    source: commentPattern.test(id) ? `https://www.regulations.gov/comment/${id}` : undefined,
+  }
+}
+
+const normalizedRows = new WeakMap<Row, CommentRecord>()
+
+export function normalizeRow(row: Row): CommentRecord {
+  const cached = normalizedRows.get(row)
+  if (cached) return cached
+  const record = parseRow(row, new Map())
+  if (!record) throw new Error('Regulations.gov returned a comment without an ID.')
+  const normalized = {
+    ...record,
+    source: `https://www.regulations.gov/comment/${encodeURIComponent(record.id)}`,
+    metadata: row,
+  }
+  normalizedRows.set(row, normalized)
+  return normalized
+}
+
 export function parseImport(name: string, data: string) {
   let rows: unknown[]
   let partial = false
@@ -96,80 +201,13 @@ export function parseImport(name: string, data: string) {
   for (const entry of rows) {
     if (!isRow(entry)) throw new Error('Each comment must be an object.')
     if (entry.type !== undefined && entry.type !== 'comments') throw new Error('Expected comment resources.')
-    const row = Object.fromEntries(
-      Object.entries({
-        ...entry,
-        ...(isRow(entry.attributes) ? entry.attributes : {}),
-      }).map(([name, value]) => [key(name), value]),
-    )
-    const id = field(row, ...ids)?.trim()
-    if (!id) {
+    partial ||= isTrue(entry.partial)
+    const record = parseRow(entry, includedAttachments)
+    if (!record) {
       missing++
       continue
     }
-    const attachments: unknown =
-      typeof row.attachments === 'string' && row.attachments.trim()
-        ? JSON.parse(row.attachments)
-        : row.attachments
-    if (
-      attachments != null &&
-      attachments !== '' &&
-      !Array.isArray(attachments) &&
-      typeof attachments !== 'number'
-    )
-      throw new Error('Invalid attachments list or count.')
-    const relationship = isRow(entry.relationships) ? entry.relationships.attachments : undefined
-    const linkage = isRow(relationship) && Array.isArray(relationship.data) ? relationship.data : undefined
-    const linkedIds = new Set<string>()
-    for (const resource of linkage ?? []) {
-      if (isRow(resource) && resource.type === 'attachments' && typeof resource.id === 'string') {
-        linkedIds.add(resource.id)
-      }
-    }
-    const rawLinks = row.attachmentlinks ?? row.attachmenturls
-    if (rawLinks != null && typeof rawLinks !== 'string' && !Array.isArray(rawLinks))
-      throw new Error('Invalid attachment links.')
-    const attachmentLinks = [
-      ...new Set(
-        [
-          ...(Array.isArray(rawLinks) ? rawLinks : typeof rawLinks === 'string' ? rawLinks.split('|') : []),
-          ...(Array.isArray(attachments) ? attachments.flatMap(attachmentFormats) : []),
-          ...Array.from(linkedIds).flatMap((id) => attachmentFormats(includedAttachments.get(id))),
-        ].filter(attachmentUrl),
-      ),
-    ]
-    const suppliedCount = row.attachmentcount ?? (typeof attachments === 'number' ? attachments : undefined)
-    const attachmentCount =
-      suppliedCount != null && suppliedCount !== ''
-        ? Number(suppliedCount)
-        : linkage
-          ? linkedIds.size
-          : Array.isArray(attachments)
-            ? attachments.length
-            : attachmentLinks.length || undefined
-    if (
-      attachmentCount !== undefined &&
-      (!Number.isSafeInteger(attachmentCount) || attachmentCount < 0 || typeof suppliedCount === 'boolean')
-    ) {
-      throw new Error('Attachment count must be a nonnegative integer.')
-    }
-    const record: CommentRecord = {
-      id,
-      title: field(row, 'title'),
-      text: field(row, 'comment', 'commenttext', 'text'),
-      posted: date(field(row, 'posteddate', 'postedat', 'posted')),
-      received: date(field(row, 'receiveddate', 'received', 'receivedate', 'receivedat')),
-      docket: field(row, 'docketid', 'docket'),
-      parent: field(row, 'commentondocumentid', 'documentid', 'parent', 'parentdocumentid'),
-      parentObject: field(row, 'commenton', 'documentobjectid', 'parentobject'),
-      organization: field(row, 'organization', 'organizationname'),
-      submitter:
-        field(row, 'submitter', 'submittername', 'author') ??
-        ([field(row, 'firstname'), field(row, 'lastname')].filter(Boolean).join(' ') || undefined),
-      attachmentCount,
-      attachmentLinks,
-      source: commentPattern.test(id) ? `https://www.regulations.gov/comment/${id}` : undefined,
-    }
+    const { id, attachmentLinks } = record
     const previous = records.get(id)
     if (previous) {
       duplicates++
@@ -189,6 +227,7 @@ export function parseImport(name: string, data: string) {
     records: result,
     partial,
     origin: 'import',
+    provenance: { import: name, missingIds: missing, duplicatesMerged: duplicates },
     topics: [],
     messages: [],
     smartQueries: {},
@@ -196,7 +235,14 @@ export function parseImport(name: string, data: string) {
   return dataset
 }
 
-export function encodeExport(records: CommentRecord[], format: 'csv' | 'json') {
+export interface ExportContext {
+  index: Map<string, Message>
+  provenance?: Record<string, unknown>
+  scope: 'selection' | 'all' | 'search'
+  partial: boolean
+}
+
+export function exportRows(records: CommentRecord[], context?: ExportContext) {
   const fields = [
     'commentId',
     'title',
@@ -210,6 +256,10 @@ export function encodeExport(records: CommentRecord[], format: 'csv' | 'json') {
     'submitter',
     'attachmentCount',
     'attachmentLinks',
+    'withdrawn',
+    ...(context
+      ? ['sourceUrl', 'groupId', 'topicId', 'exportScope', 'partial', 'provenance', 'metadata']
+      : []),
   ]
   const data = records.map((record) => [
     record.id,
@@ -224,9 +274,34 @@ export function encodeExport(records: CommentRecord[], format: 'csv' | 'json') {
     record.submitter,
     record.attachmentCount,
     record.attachmentLinks.join('|'),
+    record.withdrawn,
+    ...(context
+      ? [
+          record.source,
+          context.index.get(record.id)?.groupId,
+          context.index.get(record.id)?.topic,
+          context.scope,
+          context.partial,
+          context.provenance,
+          record.metadata,
+        ]
+      : []),
   ])
+  return { fields, data }
+}
+
+export function encodeExport(records: CommentRecord[], format: 'csv' | 'json', context?: ExportContext) {
+  const { fields, data } = exportRows(records, context)
   return format === 'csv'
-    ? Papa.unparse({ fields, data }, { escapeFormulae: true })
+    ? Papa.unparse(
+        {
+          fields,
+          data: data.map((row) =>
+            row.map((value) => (value && typeof value === 'object' ? JSON.stringify(value) : value)),
+          ),
+        },
+        { escapeFormulae: /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/ },
+      )
     : JSON.stringify(
         data.map((row) => Object.fromEntries(fields.map((column, index) => [column, row[index]]))),
         null,
@@ -234,17 +309,19 @@ export function encodeExport(records: CommentRecord[], format: 'csv' | 'json') {
       )
 }
 
+export function exportBlob(encoded: string, format: 'csv' | 'json') {
+  return new Blob([encoded], {
+    type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
+  })
+}
+
 export function download(
-  records: CommentRecord[],
+  blob: Blob,
   format: 'csv' | 'json',
   scope: 'selection' | 'all' | 'search',
-  partial = false,
+  partial: boolean,
 ) {
-  const url = URL.createObjectURL(
-    new Blob([encodeExport(records, format)], {
-      type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
-    }),
-  )
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = `public-comments-${scope}${partial ? '-partial' : ''}.${format}`

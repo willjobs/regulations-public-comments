@@ -6,8 +6,10 @@
     record,
     expanded = false,
     query = '',
-  }: { record: CommentRecord; expanded?: boolean; query?: string } = $props()
+    evidence,
+  }: { record: CommentRecord; expanded?: boolean; query?: string; evidence?: string } = $props()
   let snippet = $derived.by(() => {
+    if (evidence) return evidence
     const text = record.text ?? 'Inline text unavailable.'
     const position = query ? text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1
     const start = position > 80 ? position - 52 : 0
@@ -25,6 +27,7 @@
     {:else if record.parentObject}<span>Parent object {record.parentObject}</span>{/if}
     {#if record.submitter}<span>{record.submitter}</span>{/if}
     {#if record.organization}<span>{record.organization}</span>{/if}
+    {#if record.withdrawn}<span>Marked withdrawn by Regulations.gov</span>{/if}
   </div>
   {#if expanded || !record.text || record.text === snippet}
     <p class="original">{record.text ?? 'Inline text unavailable.'}</p>

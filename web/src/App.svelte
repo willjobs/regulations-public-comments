@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
-  import { adapter } from './adapter'
+  import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
+  import { AnalysisClient, type Counts, type SearchHit } from './analysis'
+  import { clearCheckpoint, loadCheckpoint, type RawRow } from './storage'
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
-  import { download } from './files'
+  import { download, exportBlob, exportRows } from './files'
   import {
     clip,
     countUnits,
@@ -21,13 +23,13 @@
   import TopicMap from './TopicMap.svelte'
 
   const views = ['Overview', 'Repeated messages', 'Topics', 'Comments'] as const
-  const keyName = 'public-comment-explorer.preview-key'
+  const keyName = 'public-comment-explorer.api-key.v1'
   const pageSize = 10
   const stages: Record<Stage, string> = {
     loaded: 'Data loaded',
     browsing: 'Browsing and keyword search ready',
     groups: 'Repeated-text groups ready',
-    smart: 'Smart search examples ready',
+    smart: 'Smart search ready',
     topics: 'Topics and map ready',
   }
   let dataset = $state.raw<Dataset>()
@@ -42,26 +44,44 @@
   let query = $state('')
   let queryDraft = $state('')
   let queryTimer: ReturnType<typeof setTimeout> | undefined
-  let mode = $state<'smart' | 'exact'>('exact')
+  let mode = $state<'smart' | 'exact' | 'fts'>('exact')
   let sort = $state('relevance')
   let collapse = $state(true)
   let page = $state(0)
   let input = $state('')
-  let source = $state<Source>()
+  let source = $state.raw<Source>()
   let scope = $state<Collection['scope']>('docket')
-  let limit = $state<number | undefined>(40)
+  let limit = $state<number | undefined>(demoLimit)
   let since = $state('')
-  let scenario = $state<Collection['scenario']>('normal')
+  let persist = $state(false)
+  let hasCheckpoint = $state(false)
+  let liveRows = new Map<string, RawRow>()
+  let activity = $state('')
+  let resolving = $state(false)
+  let resolveGeneration = 0
+  let analysis = $state.raw<AnalysisClient>()
+  let analysisBusy = $state('')
+  let analysisIssue = $state('')
+  let ready = $state(false)
+  let heavyOffer = $state(false)
+  let runningSemantic = false
+  let searchHits = $state.raw<SearchHit[]>([])
+  let searchBusy = $state(false)
+  let searchIssue = $state('')
+  let summary = $state.raw<Counts>()
+  let key = $state('')
+  let storeIssue = $state('')
   let needsConfirm = $state(false)
   let entryError = $state('')
   let controller: AbortController | undefined
   let busy = $state(false)
   let collected = $state(0)
   let expected = $state(0)
-  let request = $state<Collection>()
+  let request = $state.raw<Collection>()
   let issue = $state('')
   let fileInput: HTMLInputElement
   let importWorker = $state.raw<Worker>()
+  let exportIssue = $state('')
   let keyOpen = $state(false)
   let keyDraft = $state('')
   let remember = $state(false)
@@ -70,9 +90,10 @@
   let keyIssue = $state('')
   let keyGeneration = 0
   try {
-    const remembered = !!localStorage.getItem(keyName)
-    connection = remembered
-    remember = remembered
+    const storedKey = localStorage.getItem(keyName) ?? ''
+    key = storedKey
+    connection = !!storedKey
+    remember = !!storedKey
   } catch {
     keyIssue = 'Local storage is unavailable. You can connect for this session.'
   }
@@ -81,18 +102,34 @@
   let index = $derived(indexMessages(dataset?.messages ?? []))
   let byId = $derived(new Map(records.map((record) => [record.id, record])))
   let matched = $derived(records.filter((record) => matches(record, filters, index)))
-  let inline = $derived(matched.filter((record) => record.text).length)
-  let repeats = $derived(matched.filter((record) => record.text && index.get(record.id)?.groupId).length)
-  let attachmentTotal = $derived(matched.reduce((sum, record) => sum + (record.attachmentCount ?? 0), 0))
+  let inline = $derived(summary?.text_eligible ?? matched.filter((record) => record.text).length)
+  let repeats = $derived(
+    summary?.repeated ?? matched.filter((record) => record.text && index.get(record.id)?.groupId).length,
+  )
+  let attachmentTotal = $derived(
+    summary?.with_attachments ?? matched.filter((record) => (record.attachmentCount ?? 0) > 0).length,
+  )
   let grouped = $derived(stage === 'groups' || stage === 'smart' || stage === 'topics')
   let smartReady = $derived(stage === 'smart' || stage === 'topics')
-  let smartMode = $derived(smartReady && mode === 'smart')
+  let effectiveMode: typeof mode = $derived(
+    (smartReady && mode === 'smart') || (ready && mode === 'fts') ? mode : 'exact',
+  )
+  let smartMode = $derived(effectiveMode === 'smart')
   let unsupportedQuery = $derived(
-    smartMode &&
+    dataset?.origin === 'synthetic' &&
+      smartMode &&
       !!query.trim() &&
       !Object.hasOwn(dataset?.smartQueries ?? {}, query.trim().toLocaleLowerCase()),
   )
-  let returned = $derived(dataset ? search(dataset, matched, smartMode ? 'smart' : 'exact', query) : [])
+  let usesWorkerSearch = $derived(!!dataset && dataset.origin !== 'synthetic' && ready && !!query.trim())
+  let hitEvidence = $derived(new Map(searchHits.map((hit) => [hit.record_id, hit.evidence.text])))
+  let returned = $derived(
+    !dataset
+      ? []
+      : usesWorkerSearch
+        ? searchHits.flatMap((hit) => byId.get(hit.record_id) ?? [])
+        : search(dataset, matched, smartMode ? 'smart' : 'exact', query),
+  )
   let sorted = $derived(
     sort === 'relevance'
       ? returned
@@ -187,6 +224,197 @@
       ),
   )
 
+  $effect(() => {
+    const client = analysis
+    const resultStage = stage
+    const ids = filters.length ? matched.map((record) => record.id) : null
+    summary = undefined
+    if (!client || !ready || !resultStage) return
+    let current = true
+    void client
+      .summarize(ids)
+      .then((value) => {
+        if (current) summary = value
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  })
+
+  $effect(() => {
+    const client = analysis
+    const text = query.trim()
+    const searchMode = effectiveMode
+    const count = matched.length
+    const ids = filters.length ? matched.map((record) => record.id) : null
+    searchHits = []
+    searchIssue = ''
+    searchBusy = false
+    if (!client || !usesWorkerSearch || !text) return
+    let current = true
+    searchBusy = true
+    void client
+      .query(text, searchMode, ids, count)
+      .then(({ hits }) => {
+        if (current) searchHits = hits
+      })
+      .catch((error: Error) => {
+        if (current) searchIssue = error.message
+      })
+      .finally(() => {
+        if (current) searchBusy = false
+      })
+    return () => {
+      current = false
+    }
+  })
+
+  function closeAnalysis() {
+    analysis?.close()
+    analysis = undefined
+    ready = false
+    summary = undefined
+    analysisBusy = ''
+    analysisIssue = ''
+    heavyOffer = false
+    runningSemantic = false
+  }
+
+  async function analyze(startSemantic = true) {
+    const initial = dataset
+    if (!initial || initial.origin === 'synthetic') return
+    closeAnalysis()
+    const client = new AnalysisClient(crypto.randomUUID())
+    analysis = client
+    const progress = (message: string) => {
+      if (analysis === client) analysisBusy = message
+    }
+    try {
+      progress('Loading the Python worker')
+      await client.load(initial, progress)
+      if (analysis !== client) return
+      ready = true
+      stage = 'browsing'
+      if (!initial.records.some((record) => record.text)) return
+      progress('Finding repeated messages')
+      const groupedData = await client.group(initial)
+      if (analysis !== client) return
+      dataset = groupedData
+      stage = 'groups'
+      const textSize = initial.records.reduce((sum, record) => sum + (record.text?.length ?? 0), 0)
+      // Conservative policy based on the Phase 1 500-point projection and
+      // 10,000-passage search benchmarks. Long texts also increase inference work.
+      if (startSemantic && initial.records.length <= 500 && textSize <= 500_000) await runSemantic()
+      else heavyOffer = true
+    } catch (error) {
+      if (analysis === client) analysisIssue = error instanceof Error ? error.message : 'Analysis failed.'
+    } finally {
+      if (analysis === client) analysisBusy = ''
+    }
+  }
+
+  async function runSemantic() {
+    const client = analysis
+    const initial = dataset
+    if (!client || !initial || runningSemantic) return
+    runningSemantic = true
+    heavyOffer = false
+    analysisIssue = ''
+    const progress = (message: string) => {
+      if (analysis === client) analysisBusy = message
+    }
+    try {
+      progress('Preparing Smart search')
+      const embeddings = await client.embed(initial.checkpointId, progress)
+      if (analysis !== client) return
+      if (!embeddings) {
+        analysisIssue = 'No inline text could be embedded. Keyword search is available.'
+        return
+      }
+      const embedded = {
+        ...initial,
+        provenance: { ...initial.provenance, embeddings: embeddings.manifest },
+      }
+      dataset = embedded
+      stage = 'smart'
+      const result = await client.topics(embedded, progress)
+      if (analysis !== client) return
+      dataset = result
+      stage = 'topics'
+      if (embeddings.skipped)
+        analysisIssue = `${embeddings.skipped} text variants could not be aligned for Smart search.`
+    } catch (error) {
+      if (analysis === client) {
+        analysisIssue = error instanceof Error ? error.message : 'Semantic analysis failed.'
+        heavyOffer = stage !== 'smart'
+      }
+    } finally {
+      if (analysis === client) {
+        runningSemantic = false
+        analysisBusy = ''
+      }
+    }
+  }
+
+  function stopAnalysis() {
+    const semantic = runningSemantic
+    closeAnalysis()
+    stage = dataset?.messages.length ? 'groups' : 'loaded'
+    if (semantic) void analyze(false)
+    else analysisIssue = 'Analysis stopped. You can restart it when ready.'
+  }
+
+  onMount(() => {
+    let active = true
+    void loadCheckpoint()
+      .then((saved) => {
+        if (!active || !saved) return
+        hasCheckpoint = true
+        if (dataset || request || busy || importWorker) return
+        request = saved.request
+        persist = true
+        liveRows = new Map(saved.rows.map((row) => [row.commentId, row]))
+        collected = saved.rows.length
+        expected = saved.expected ?? 0
+        if (collected || saved.complete) {
+          dataset = collectionDataset(
+            saved.request,
+            saved.rows,
+            !saved.complete || !!saved.issue,
+            saved.expected,
+          )
+          stage = 'loaded'
+        }
+        if (!saved.complete) {
+          issue = saved.issue ?? 'A local collection checkpoint is ready to resume.'
+          if (dataset) void analyze(false)
+        } else {
+          request = undefined
+          issue = saved.issue ?? ''
+          void analyze()
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  })
+
+  async function clearLocalData() {
+    if (busy) return
+    try {
+      await clearCheckpoint()
+      hasCheckpoint = false
+      if (dataset?.checkpointId) dataset = { ...dataset, checkpointId: undefined }
+      persist = false
+      storeIssue = ''
+      if (request) request = { ...request, persist: false }
+    } catch {
+      storeIssue = 'Could not clear local collection data.'
+    }
+  }
+
   function comparisonScope(category: Category) {
     const comparisonFilters = filters.filter((filter) => filter.category !== category)
     return records.filter((record) => matches(record, comparisonFilters, index))
@@ -246,6 +474,8 @@
   onDestroy(() => {
     clearTimeout(queryTimer)
     cancelImport()
+    closeAnalysis()
+    closeAcquisition()
   })
 
   function showComments() {
@@ -292,7 +522,9 @@
   }
 
   function reset() {
+    closeAnalysis()
     cancelImport()
+    exportIssue = ''
     clear()
     setQuery('')
     mode = 'exact'
@@ -303,7 +535,7 @@
   }
 
   function openExample() {
-    stop()
+    abandonCollection()
     request = undefined
     issue = ''
     reset()
@@ -313,7 +545,7 @@
   }
 
   function home() {
-    stop()
+    abandonCollection()
     dataset = undefined
     request = undefined
     issue = ''
@@ -321,51 +553,86 @@
     reset()
   }
 
-  function resolve() {
+  async function resolve() {
+    const generation = ++resolveGeneration
     entryError = ''
     needsConfirm = false
+    resolving = true
     try {
-      source = adapter.resolve(input)
+      const resolved = await adapter.lookup(adapter.resolve(input), key || 'DEMO_KEY')
+      if (generation !== resolveGeneration) return
+      source = resolved
       scope = 'docket'
     } catch (error) {
+      if (generation !== resolveGeneration) return
       source = undefined
-      entryError = error instanceof Error ? error.message : 'Unable to parse this record.'
+      entryError = error instanceof Error ? error.message : 'Unable to resolve this record.'
+    } finally {
+      if (generation === resolveGeneration) resolving = false
     }
   }
 
   function stop() {
     if (controller) {
       controller.abort()
-      controller = undefined
-      busy = false
-      issue = 'Preview paused.'
+      activity = 'Saving collection progress'
     }
   }
 
+  function abandonCollection() {
+    stop()
+    controller = undefined
+    busy = false
+  }
+
   async function collect(resume = false) {
+    if (busy) return
     if (!resume) {
       if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
         return
-      if (limit > 500 && !needsConfirm) {
+      if (limit > 500 && !needsConfirm && key) {
         needsConfirm = true
         return
       }
-      request = { source, scope, limit, since, scenario }
+      if (!key && limit > demoLimit) {
+        entryError = `Demo mode supports up to ${demoLimit} records per collection here. Connect a personal key for this limit.`
+        return
+      }
+      request = {
+        id: crypto.randomUUID(),
+        source,
+        scope,
+        limit,
+        since,
+        persist,
+        startedAt: new Date().toISOString(),
+      }
       reset()
+      liveRows = new Map()
       dataset = undefined
       stage = undefined
       collected = 0
       expected = 0
       needsConfirm = false
     }
-    if (!request) return
+    const current = request
+    if (!current) return
+    if (!key && current.limit > demoLimit) {
+      issue = 'Connect a personal API key to resume this collection.'
+      return
+    }
+    closeAnalysis()
     const run = new AbortController()
     controller = run
     issue = ''
+    entryError = ''
     busy = true
+    activity = 'Preparing collection'
     try {
-      await adapter.collect(
-        resume ? { ...request, scenario: 'normal' } : request,
+      const complete = await adapter.collect(
+        current,
+        key || 'DEMO_KEY',
+        liveRows,
         run.signal,
         (event) => {
           if (controller !== run) return
@@ -374,17 +641,19 @@
             stage = event.stage
           } else if (event.type === 'progress') {
             collected = event.collected
-            expected = event.expected
-          } else {
-            issue = event.reason
-            if (event.dataset) dataset = event.dataset
-          }
+            expected = event.expected ?? 0
+          } else if (event.type === 'activity') activity = event.message
+          else issue = event.reason
         },
-        resume ? collected : 0,
+        resume,
       )
+      if (controller === run) {
+        if (current.persist) hasCheckpoint = true
+        if (complete) request = undefined
+        if (dataset) void analyze(complete)
+      }
     } catch (error) {
-      if (!run.signal.aborted && controller === run)
-        issue = error instanceof Error ? error.message : 'Preview failed.'
+      if (controller === run) issue = error instanceof Error ? error.message : 'Collection failed.'
     } finally {
       if (controller === run) {
         controller = undefined
@@ -410,12 +679,13 @@
           entryError = data.error
           return
         }
-        stop()
+        abandonCollection()
         issue = ''
         request = undefined
         reset()
         dataset = data.dataset
-        stage = 'browsing'
+        stage = 'loaded'
+        void analyze()
       }
       const fail = () => {
         if (importWorker !== worker) return
@@ -436,36 +706,107 @@
     const candidate = keyDraft.trim()
     checking = true
     keyIssue = ''
-    if (!(await adapter.validateKey(candidate))) {
+    try {
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(candidate)) throw new Error('Enter the key from your GSA email.')
+      await adapter.validateKey(candidate)
+    } catch (error) {
       if (generation !== keyGeneration) return
       checking = false
-      keyIssue =
-        'That value did not pass the preview format check. Enter 8–128 letters, numbers, hyphens, or underscores.'
+      keyIssue = error instanceof Error ? error.message : 'Could not validate the API key.'
       return
     }
     if (generation !== keyGeneration) return
     checking = false
+    if (key !== candidate) stopUsingKey()
+    key = candidate
     keyDraft = ''
     connection = true
     try {
-      // Phase 2 stores only a simulated connection marker and has no use for the credential.
-      if (remember) localStorage.setItem(keyName, 'connected')
+      if (remember) localStorage.setItem(keyName, key)
       else localStorage.removeItem(keyName)
     } catch {
       keyIssue = 'Local storage is unavailable. Connected for this session.'
     }
   }
 
+  function stopUsingKey() {
+    stop()
+    closeAcquisition()
+    resolveGeneration++
+    resolving = false
+  }
+
   function disconnect() {
+    stopUsingKey()
     keyGeneration++
     checking = false
     connection = false
+    key = ''
     keyDraft = ''
     keyIssue = ''
     try {
       localStorage.removeItem(keyName)
     } catch {
       keyIssue = 'Local storage is unavailable. Disconnected for this session.'
+    }
+  }
+
+  async function exportComments(
+    data: typeof records,
+    format: 'csv' | 'json',
+    scope: 'all' | 'selection' | 'search',
+  ) {
+    const active = dataset
+    if (!active) return
+    const partial = active.partial ?? false
+    const context =
+      active.origin === 'synthetic'
+        ? undefined
+        : {
+            index,
+            provenance: {
+              ...active.provenance,
+              ...(scope === 'search'
+                ? { query, mode: effectiveMode, order: sort, rankedLimit: smartMode ? 100 : undefined }
+                : {}),
+            },
+            scope,
+            partial,
+          }
+    const encodeInWorker = () =>
+      new Promise<Blob>((resolve, reject) => {
+        const worker = new Worker(new URL('./import.worker.ts', import.meta.url), { type: 'module' })
+        const fail = (message: string) => {
+          worker.terminate()
+          reject(new Error(message))
+        }
+        worker.onmessage = ({ data }: MessageEvent<{ blob: Blob } | { error: string }>) => {
+          if ('error' in data) return fail(data.error)
+          worker.terminate()
+          resolve(data.blob)
+        }
+        worker.onerror = () => fail('The export worker stopped.')
+        worker.onmessageerror = () => fail('Could not read the export worker response.')
+        try {
+          worker.postMessage({ records: data, format, context })
+        } catch {
+          fail('Could not send the selected records to the export worker.')
+        }
+      })
+    exportIssue = ''
+    try {
+      const client = analysis
+      const blob =
+        format === 'csv' && context && client && ready
+          ? await client
+              .run<string>('csv', exportRows(data, context))
+              .then((csv) => exportBlob(csv, format))
+              .catch(encodeInWorker)
+          : await encodeInWorker()
+      if (dataset?.records === active.records) download(blob, format, scope, partial)
+    } catch (error) {
+      if (dataset?.records === active.records)
+        exportIssue = error instanceof Error ? error.message : 'The export could not be prepared.'
     }
   }
 
@@ -485,7 +826,7 @@
       <button onclick={() => fileInput.click()}>Import CSV / JSON</button>
       <button aria-expanded={keyOpen} onclick={() => (keyOpen = !keyOpen)}>
         <span class={['status-dot', { connected: connection }]}></span>{connection
-          ? 'Preview connected'
+          ? 'API key connected'
           : 'Demo mode'}
       </button>
     </div>
@@ -503,10 +844,7 @@
   {#if keyOpen}
     <section class="connection" aria-label="API connection">
       <h2>API connection</h2>
-      <p>
-        Register for a free key, verify your email, then retrieve the key in the GSA email. You can use a
-        sample value here: validation and connection are simulated.
-      </p>
+      <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
       <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
       <form
         class="controls"
@@ -517,7 +855,7 @@
       >
         <label>API key <input type="password" bind:value={keyDraft} autocomplete="off" required /></label>
         <label class="check">
-          <input type="checkbox" bind:checked={remember} /> Remember preview connection on this device
+          <input type="checkbox" bind:checked={remember} /> Remember API key on this device
         </label>
         <button disabled={checking} class="primary">
           {checking ? 'Checking…' : connection ? 'Change key' : 'Validate key'}
@@ -527,6 +865,11 @@
       {#if keyIssue}<p role="alert" class="notice">{keyIssue}</p>{/if}
     </section>
   {/if}
+  {#if hasCheckpoint}
+    <button class="link" onclick={() => void clearLocalData()} disabled={busy}>Clear saved collection</button>
+  {/if}
+  {#if storeIssue}<p role="alert" class="notice">{storeIssue}</p>{/if}
+  {#if exportIssue}<p role="alert" class="notice">{exportIssue}</p>{/if}
   {#if importWorker}<p role="status" class="notice">Importing comments…</p>{/if}
   {#if entryError}<p role="alert" class="notice">{entryError}</p>{/if}
 
@@ -542,12 +885,12 @@
       <section class="entry">
         <h2>Explore a regulation</h2>
         <p class="muted">
-          Collection is simulated in this preview. Official records are available on Regulations.gov.
+          Demo mode is for small collections. Connect a personal API key to collect more records.
         </p>
         <form
           onsubmit={(event) => {
             event.preventDefault()
-            resolve()
+            void resolve()
           }}
         >
           <label>
@@ -556,18 +899,22 @@
               bind:value={input}
               placeholder="EPA-HQ-OAR-2024-0001"
               oninput={() => {
+                resolveGeneration++
+                resolving = false
                 source = undefined
                 needsConfirm = false
               }}
               required
             />
           </label>
-          <button type="submit" class="primary">Resolve record</button>
+          <button type="submit" class="primary" disabled={resolving || busy}>
+            {resolving ? 'Resolving…' : 'Resolve record'}
+          </button>
         </form>
         {#if source}
           <div class="resolved">
             <h3>{source.title}</h3>
-            <p><a href={source.url}>Open official {source.kind}</a> · Title lookup is simulated.</p>
+            <p><a href={source.url}>Open official {source.kind}</a></p>
             <form
               onsubmit={(event) => {
                 event.preventDefault()
@@ -601,25 +948,15 @@
                     oninput={() => (needsConfirm = false)}
                   />
                 </label>
-                <label>
-                  Preview behavior <select bind:value={scenario} onchange={() => (needsConfirm = false)}>
-                    <option value="normal">Normal</option><option value="offline">Offline</option><option
-                      value="rate-limit"
-                    >
-                      Rate limit
-                    </option><option value="model-unavailable">Model unavailable</option>
-                  </select>
-                </label>
               </div>
-              <p class="muted small">
-                Live demo keys are for small collections. Larger live collections will require a personal key.
-              </p>
+              <label class="check">
+                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+              </label>
               {#if needsConfirm && typeof limit === 'number'}<p class="notice">
-                  A collection of {limit.toLocaleString()} records may take time and use substantial API quota when
-                  live. This preview supplies up to 40 synthetic records.
+                  A collection of {limit.toLocaleString()} records may take time and use substantial API quota.
                 </p>{/if}
               <button class="primary" disabled={busy}>
-                {needsConfirm ? 'Confirm preview collection' : 'Start preview collection'}
+                {needsConfirm ? 'Confirm collection' : 'Start collection'}
               </button>
             </form>
           </div>
@@ -652,8 +989,10 @@
       {#if busy}
         <p role="status">
           {expected
-            ? `${collected} of ${expected} synthetic records collected`
-            : 'Preparing preview collection'}{stage ? ` · ${stages[stage]}` : ''}
+            ? `${collected} collected · ${expected} API-reported public records`
+            : collected
+              ? `${collected} records collected`
+              : activity}{stage ? ` · ${stages[stage]}` : ''}
         </p>
         {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
           ></progress>{/if}
@@ -662,7 +1001,7 @@
         <p role="status">{dataset?.partial ? `${collected} collected so far · ` : ''}{issue}</p>
         <div class="controls">
           {#if request}<button onclick={() => void collect(true)}>
-              {collected ? 'Resume collection' : 'Retry preview'}
+              {collected ? 'Resume collection' : 'Retry collection'}
             </button>{/if}
           {#if dataset}<button class="link" onclick={showComments}>Search collected comments</button>{/if}
         </div>
@@ -670,13 +1009,31 @@
     </section>
   {/if}
 
+  {#if analysisBusy || analysisIssue || heavyOffer}
+    <section class="progress" aria-label="Analysis progress">
+      {#if analysisBusy}
+        <p role="status">{analysisBusy}</p>
+        <button onclick={stopAnalysis}>Stop analysis</button>
+      {:else}
+        {#if analysisIssue}<p role="status">{analysisIssue}</p>{/if}
+        {#if heavyOffer}
+          <p>Smart search and topics use a roughly 23 MB model and process distinct inline text locally.</p>
+          <button onclick={() => void runSemantic()}>Run Smart search and topics</button>
+        {:else if !ready}
+          <button onclick={() => void analyze()}>Restart analysis</button>
+        {/if}
+      {/if}
+    </section>
+  {/if}
   {#if dataset}
     <section class="dataset-head">
       <div class="dataset-copy">
         <span class="tag">
-          {dataset.origin === 'synthetic' ? 'Synthetic preview' : 'Local import'}{dataset.partial
-            ? ' · Partial collection'
-            : ''}
+          {dataset.origin === 'synthetic'
+            ? 'Synthetic example'
+            : dataset.origin === 'live'
+              ? 'Regulations.gov collection'
+              : 'Local import'}{dataset.partial ? ' · Partial collection' : ''}
         </span>
         <h1>{dataset.title}</h1>
         {#if dataset.origin === 'import'}
@@ -694,14 +1051,14 @@
         <div class="download-options">
           <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
           <div class="controls">
-            <button onclick={() => download(matched, 'csv', 'selection', dataset?.partial)}>CSV</button>
-            <button onclick={() => download(matched, 'json', 'selection', dataset?.partial)}>JSON</button>
+            <button onclick={() => void exportComments(matched, 'csv', 'selection')}>CSV</button>
+            <button onclick={() => void exportComments(matched, 'json', 'selection')}>JSON</button>
           </div>
           {#if filters.length}
             <p>All loaded · {records.length} {dataset.partial ? 'partial ' : ''}records</p>
             <div class="controls">
-              <button onclick={() => download(records, 'csv', 'all', dataset?.partial)}>CSV</button>
-              <button onclick={() => download(records, 'json', 'all', dataset?.partial)}>JSON</button>
+              <button onclick={() => void exportComments(records, 'csv', 'all')}>CSV</button>
+              <button onclick={() => void exportComments(records, 'json', 'all')}>JSON</button>
             </div>
           {/if}
         </div>
@@ -744,6 +1101,9 @@
           <p class="muted small">
             {percent(repeats, inline)}% are in repeated-text groups · {inline - repeats} are outside those groups.
           </p>
+          {#if summary && dataset.origin !== 'synthetic'}
+            <p class="small muted">{summary.distinct_messages} distinct messages in this selection.</p>
+          {/if}
           {#if largestGroup}
             {const excerpt = $derived(
               byId.get(largestGroup.message.representative)?.text ??
@@ -768,11 +1128,20 @@
           </p>
         {/if}
         <p class="muted small">
-          {matched.length - inline} without inline text · {attachmentTotal} known attachments. Attachment contents
-          are outside this analysis.
+          {matched.length - inline} without inline text · {attachmentTotal}
+          {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside this
+          analysis.
         </p>
         <button class="link" onclick={showComments}>Browse original comments</button>
-        <Timeline records={timelineBasis} {dataset} {index} {apply} {grouped} selectedDate={dateFilter} />
+        <Timeline
+          records={timelineBasis}
+          {dataset}
+          {index}
+          {apply}
+          {grouped}
+          analysis={ready ? analysis : undefined}
+          selectedDate={dateFilter}
+        />
       </section>
     {:else if view === 'Repeated messages'}
       <section class="view" aria-label="Repeated messages">
@@ -865,7 +1234,7 @@
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
-        {#if !dataset.topics.length}
+        {#if stage !== 'topics'}
           <h2>Topics</h2>
           <p class="empty">
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
@@ -892,6 +1261,11 @@
               >
                 Filter by this topic
               </button>{/if}
+          {/if}
+          {#if typeof dataset.provenance?.missingEmbeddings === 'number' && dataset.provenance.missingEmbeddings > 0}
+            <p class="small muted">
+              {dataset.provenance.missingEmbeddings} distinct messages lacked embeddings in this dataset.
+            </p>
           {/if}
           <div class="section-head topic-head">
             <div>
@@ -983,15 +1357,17 @@
           <div class="controls search-controls">
             <label>
               Search mode <select
-                value={smartReady ? mode : 'exact'}
+                value={effectiveMode}
                 onchange={(event) => {
                   mode = event.currentTarget.value as typeof mode
                   commitQuery()
                 }}
               >
-                <option value="smart" disabled={!smartReady}>Smart search</option><option value="exact">
-                  Exact keyword or phrase
-                </option>
+                <option value="smart" disabled={!smartReady}>Smart search</option>{#if ready}<option
+                    value="fts"
+                  >
+                    Keyword expression (FTS5)
+                  </option>{/if}<option value="exact"> Exact keyword or phrase </option>
               </select>
             </label>
             <label class="query">
@@ -999,13 +1375,13 @@
                 type="search"
                 value={queryDraft}
                 oninput={(event) => setQuery(event.currentTarget.value, true)}
-                placeholder={smartReady && mode === 'smart'
+                placeholder={smartMode && dataset.origin === 'synthetic'
                   ? 'Try bill assistance'
                   : 'Enter a keyword or phrase'}
               />
             </label>
           </div>
-          {#if smartReady && mode === 'smart'}
+          {#if dataset.origin === 'synthetic' && smartMode}
             <p class="muted small">
               Try a Smart search example:
               {#each Object.keys(dataset.smartQueries) as item (item)}<button
@@ -1026,6 +1402,12 @@
             >
               Search all comment text
             </button>
+          {:else if smartMode}
+            <p class="muted small">
+              Smart search ranks up to 100 submissions using keyword and meaning matches.
+            </p>
+          {:else if effectiveMode === 'fts'}
+            <p class="muted small">Use quoted phrases or combine terms with AND, OR, or NOT.</p>
           {:else}<p class="muted small">
               Exact search matches a literal phrase in inline text, ignoring case.
             </p>{/if}
@@ -1125,10 +1507,15 @@
         </div>
         <div class="section-head results-head">
           <p aria-live="polite">
-            {#if !unsupportedQuery}
+            {#if searchBusy}Searching…
+            {:else if searchIssue}{searchIssue}
+            {:else if !unsupportedQuery}
               <strong>{returned.length}</strong>
-              {query.trim() && smartMode ? 'ranked example submissions' : 'matching submissions'}{collapse &&
-              entryCount !== returned.length
+              {query.trim() && smartMode
+                ? dataset.origin === 'synthetic'
+                  ? 'ranked example submissions'
+                  : 'ranked submissions'
+                : 'matching submissions'}{collapse && entryCount !== returned.length
                 ? ` shown in ${entryCount} results`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
@@ -1137,7 +1524,11 @@
             <label>
               Sort <select bind:value={sort} onchange={() => (page = 0)}>
                 <option value="relevance">
-                  {query.trim() && smartReady && mode === 'smart' ? 'Smart ranking' : 'Original order'}
+                  {query.trim() && smartMode
+                    ? 'Smart ranking'
+                    : query.trim() && effectiveMode === 'fts'
+                      ? 'Keyword ranking'
+                      : 'Original order'}
                 </option><option value="newest">Newest posted</option><option value="oldest">
                   Oldest posted
                 </option>
@@ -1156,16 +1547,16 @@
                 : ''}
             </summary>
             <div class="download-options controls">
-              <button onclick={() => download(sorted, 'csv', 'search', dataset?.partial)}>CSV</button>
-              <button onclick={() => download(sorted, 'json', 'search', dataset?.partial)}>JSON</button>
+              <button onclick={() => void exportComments(sorted, 'csv', 'search')}>CSV</button>
+              <button onclick={() => void exportComments(sorted, 'json', 'search')}>JSON</button>
             </div>
           </details>
         {/if}
-        {#if !entryCount && !unsupportedQuery}<p class="empty">
+        {#if !entryCount && !unsupportedQuery && !searchBusy && !searchIssue}<p class="empty">
             No comments match this search and selection.
           </p>{/if}
         {#each visibleEntries as members (members[0].id)}
-          <CommentCard record={members[0]} query={query.trim()} />
+          <CommentCard record={members[0]} query={query.trim()} evidence={hitEvidence.get(members[0].id)} />
           {#if members.length > 1}
             <details class="similar">
               <summary>
@@ -1174,6 +1565,7 @@
               {#each members.slice(1) as record (record.id)}<CommentCard
                   {record}
                   query={query.trim()}
+                  evidence={hitEvidence.get(record.id)}
                 />{/each}
             </details>
           {/if}

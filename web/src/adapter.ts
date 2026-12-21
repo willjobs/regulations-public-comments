@@ -1,121 +1,180 @@
-import type { Dataset, ExplorerAdapter, Source, Stage } from './contracts'
+import type { AdapterEvent, Collection, Dataset, Source } from './contracts'
 import { example } from './fixture'
+import { normalizeRow } from './files'
+import { saveCheckpoint, type RawRow } from './storage'
+import { WorkerClient } from './worker/client'
 
-export const docketPattern = /^[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}-\d{4,}$/i
-export const documentPattern = /^[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}-\d{4,}-\d{4,}$/i
-export const commentPattern = documentPattern
-const official = 'https://www.regulations.gov'
+import { official, parseSource } from './references'
 
-function resolve(input: string): Source {
-  let id = input.trim()
-  let route: string | undefined
-  if (id.includes('/') || id.includes(':')) {
-    const url = new URL(id)
-    if (![official, 'https://regulations.gov'].includes(url.origin) || url.username || url.password) {
-      throw new Error('Use an HTTPS Regulations.gov docket or document URL.')
-    }
-    const match = /^\/(docket|document)\/([A-Za-z0-9-]+)\/?$/.exec(url.pathname)
-    if (!match) throw new Error('Use a Regulations.gov docket or document URL.')
-    route = match[1]
-    id = match[2]
-  }
-  id = id.toUpperCase()
-  const kind = documentPattern.test(id) ? 'document' : docketPattern.test(id) ? 'docket' : undefined
-  if (!kind || (route && route !== kind))
-    throw new Error('Enter a valid docket ID, document ID, or Regulations.gov URL.')
-  return {
-    id,
-    kind,
-    docket: kind === 'document' ? id.slice(0, id.lastIndexOf('-')) : id,
-    title: `Preview for ${id}`,
-    url: `${official}/${kind}/${id}`,
-  }
+export { parseSource }
+export const demoLimit = 4
+
+// Key validation and resolution share the lazily initialized Python runtime.
+let acquisition: WorkerClient | undefined
+const failedInitialCheckpoints = new WeakSet<Map<string, RawRow>>()
+function acquisitionWorker() {
+  if (!acquisition || acquisition.isClosed) acquisition = new WorkerClient('regulations-gov')
+  return acquisition
 }
 
-function pause(signal: AbortSignal, ms: number) {
-  return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted()
-    const cancel = () => {
-      clearTimeout(timer)
-      reject(signal.reason)
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', cancel)
-      resolve()
-    }, ms)
-    signal.addEventListener('abort', cancel, { once: true })
-  })
+export function closeAcquisition() {
+  acquisition?.close()
+  acquisition = undefined
 }
 
-export const adapter: ExplorerAdapter = {
+type Next = { row: RawRow | null; expected: number | null; missing: number; unseen: number }
+
+export const adapter = {
   example: () => example,
-  resolve,
-  async validateKey(candidate) {
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    return /^[A-Za-z0-9_-]{8,128}$/.test(candidate)
-  },
-  async collect(request, signal, emit, resumeAt = 0) {
-    const records = example.records
-      .filter(
-        (record) =>
-          (request.scope === 'docket' || record.parent === 'SAMPLE-WATER-0001') &&
-          (!request.since || (record.posted && record.posted >= request.since)),
+  resolve: parseSource,
+  validateKey: (key: string) => acquisitionWorker().run<boolean>('validate', { key }),
+  lookup: (source: Source, key: string) => acquisitionWorker().run<Source>('resolve', { source, key }),
+
+  async collect(
+    request: Collection,
+    key: string,
+    saved: Map<string, RawRow>,
+    signal: AbortSignal,
+    emit: (event: AdapterEvent) => void,
+    resume: boolean,
+  ) {
+    let expected: number | undefined
+    let missing = 0
+    let finished = false
+    let issue: string | undefined
+    let writeEnabled = request.persist
+    let storageIssue: string | undefined
+    let publishedAt = 0
+    const batch = resume && request.persist ? [...saved.values()] : []
+    const client = acquisitionWorker()
+    const cancel = () => {
+      if (acquisition === client) closeAcquisition()
+      else client.close()
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    const checkpoint = async (mode: 'replace' | 'recover' | 'update' = 'update') => {
+      if (writeEnabled) {
+        try {
+          await saveCheckpoint({ request, complete: finished, expected, issue }, batch, mode)
+          failedInitialCheckpoints.delete(saved)
+        } catch (error) {
+          if (mode === 'replace') failedInitialCheckpoints.add(saved)
+          writeEnabled = false
+          storageIssue = `${error instanceof Error ? error.message : 'Could not save local data.'} Progress can be resumed in this tab.`
+        }
+      }
+      batch.length = 0
+    }
+    const publish = () => {
+      publishedAt = performance.now()
+      emit({ type: 'progress', collected: saved.size, expected })
+      if (saved.size || finished)
+        emit({
+          type: 'stage',
+          stage: 'loaded',
+          dataset: collectionDataset(request, [...saved.values()], !finished || !!issue, expected),
+        })
+      if (storageIssue) emit({ type: 'error', reason: storageIssue })
+    }
+    try {
+      if (request.persist) {
+        const mode = !resume ? 'replace' : failedInitialCheckpoints.has(saved) ? 'recover' : 'update'
+        await checkpoint(mode)
+      }
+      signal.throwIfAborted()
+      await client.run('collect', { request, key, saved: [...saved.values()] }, (message) =>
+        emit({ type: 'activity', message }),
       )
-      .slice(0, request.limit)
-    const put = (stage: Stage, count: number, partial: boolean): Dataset => {
-      const visible = records.slice(0, count)
-      const ids = new Set(visible.map((record) => record.id))
-      const advanced = ['groups', 'smart', 'topics'].includes(stage)
-      const dataset: Dataset = {
-        ...example,
-        records: visible,
-        title: request.source.title,
-        source:
-          request.scope === 'docket' ? `${official}/docket/${request.source.docket}` : request.source.url,
-        description:
-          'Simulated collection of synthetic drinking water comments. The source link opens the requested official record.',
-        partial,
-        messages: advanced
-          ? example.messages.filter((message) => message.members.some((id) => ids.has(id)))
-          : [],
-        topics: stage === 'topics' ? example.topics : [],
-        smartQueries: stage === 'smart' || stage === 'topics' ? example.smartQueries : {},
-        projection: stage === 'topics' ? example.projection : undefined,
+      let traversed = 0
+      while (saved.size < request.limit || traversed === 0) {
+        signal.throwIfAborted()
+        const next = await client.run<Next>('next', null)
+        signal.throwIfAborted()
+        traversed++
+        expected = next.expected ?? expected
+        missing = next.missing
+        if (!next.row) {
+          finished = true
+          const stale = next.unseen
+          if (missing || stale)
+            issue = [
+              missing ? `${missing} comment details were unavailable.` : '',
+              stale ? `${stale} saved records were absent on restart. Earlier copies were retained.` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          break
+        }
+        const row = next.row
+        const record = normalizeRow(row)
+        if (
+          (!request.since || (record.posted && record.posted >= request.since)) &&
+          !saved.has(row.commentId)
+        ) {
+          saved.set(row.commentId, row)
+          batch.push(row)
+        }
+        if (traversed % 5 === 0 || (saved.size === 1 && batch.length)) {
+          await checkpoint()
+          if (!publishedAt || performance.now() - publishedAt >= 500) publish()
+        }
       }
-      emit({ type: 'stage', stage, dataset })
-      return dataset
+      if (!finished) {
+        finished = true
+        issue = 'The record limit was reached. This is a bounded collection.'
+        if (missing) issue += ` ${missing} comment details were unavailable.`
+      }
+    } catch (error) {
+      issue = signal.aborted
+        ? 'Collection paused. Resume to continue from saved records.'
+        : error instanceof Error
+          ? error.message
+          : 'Collection stopped unexpectedly.'
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      // Save any rows already received even when termination interrupts a request.
+      await checkpoint()
+      if (finished && !signal.aborted) await client.run('closeCollection', null).catch(() => {})
+      publish()
+      if (issue) emit({ type: 'error', reason: [issue, storageIssue].filter(Boolean).join(' ') })
+      if ((!finished || signal.aborted) && acquisition === client) closeAcquisition()
     }
-    let count = Math.min(resumeAt, records.length)
-    while (count < records.length) {
-      await pause(signal, 250)
-      if (!count && request.scenario === 'offline') {
-        emit({ type: 'error', reason: 'Simulated offline connection. Retry when connected.' })
-        return
-      }
-      count = Math.min(count + 8, records.length)
-      emit({ type: 'progress', collected: count, expected: records.length })
-      if (count < records.length) put('browsing', count, true)
-      if (count === 16 && count < records.length && request.scenario === 'rate-limit') {
-        emit({
-          type: 'error',
-          reason: 'Simulated 429 rate limit. Resume to keep collecting.',
-          dataset: put('browsing', count, true),
-        })
-        return
-      }
-    }
-    put('loaded', count, false)
-    for (const stage of ['browsing', 'groups', 'smart', 'topics'] as const) {
-      await pause(signal, 420)
-      if (stage === 'smart' && request.scenario === 'model-unavailable') {
-        emit({
-          type: 'error',
-          reason: 'Simulated model unavailable. Keyword browsing is ready.',
-          dataset: put('groups', count, false),
-        })
-        return
-      }
-      put(stage, count, false)
-    }
+    return finished
   },
+}
+
+export function collectionDataset(
+  request: Collection,
+  rows: RawRow[],
+  partial: boolean,
+  expected?: number,
+): Dataset {
+  const { source, scope, since } = request
+  return {
+    title: scope === source.kind ? source.title : source.docket,
+    source: scope === source.kind ? source.url : `${official}/docket/${source.docket}`,
+    description: [
+      'Regulations.gov public records',
+      expected === undefined ? '' : `${expected.toLocaleString()} API-reported public records`,
+      since ? `Posted on or after ${since}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    records: rows.map(normalizeRow),
+    origin: 'live',
+    checkpointId: request.persist ? request.id : undefined,
+    partial,
+    messages: [],
+    topics: [],
+    smartQueries: {},
+    snapshot: request.startedAt?.slice(0, 10),
+    provenance: {
+      scope,
+      source: source.id,
+      recordLimit: request.limit,
+      since,
+      expected,
+      collectedFrom: request.startedAt,
+    },
+  }
 }

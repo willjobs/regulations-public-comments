@@ -5,7 +5,7 @@ import globals from 'globals'
 import ts from 'typescript-eslint'
 
 export default ts.config(
-  { ignores: ['dist/', 'playwright-report/', 'test-results/'] },
+  { ignores: ['dist/', 'public/runtime/', 'playwright-report/', 'test-results/'] },
   js.configs.recommended,
   ...ts.configs.recommended,
   ...svelte.configs['flat/recommended'],
@@ -14,7 +14,7 @@ export default ts.config(
     languageOptions: { parserOptions: { parser: ts.parser } },
   },
   { files: ['src/**/*.{ts,svelte}'], languageOptions: { globals: globals.browser } },
-  { files: ['*.{ts,js}', 'tests/**/*.ts'], languageOptions: { globals: globals.node } },
+  { files: ['*.{ts,js}', 'scripts/*.mjs', 'tests/**/*.ts'], languageOptions: { globals: globals.node } },
   ...svelte.configs['flat/prettier'],
   prettier,
 )

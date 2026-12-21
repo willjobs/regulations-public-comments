@@ -13,6 +13,11 @@ test('resolves approved source URLs and rejects arbitrary host, credentials, and
     kind: 'document',
   })
   expect(adapter.resolve('FTC-2024-0001')).toMatchObject({ kind: 'docket' })
+  expect(adapter.resolve('FDA-2009-N-0501')).toMatchObject({ kind: 'docket' })
+  expect(adapter.resolve('https://www.regulations.gov/document/FDA-2009-N-0501-0012')).toMatchObject({
+    kind: 'document',
+    docket: 'FDA-2009-N-0501',
+  })
   for (const url of [
     'https://www.regulations.gov.example/docket/EPA-HQ-2024-0001',
     'https://user@www.regulations.gov/docket/EPA-HQ-2024-0001',
@@ -120,4 +125,14 @@ test('imports the checked-in Phase 1 dataset envelope and uses UTC for offset-aw
     partial: true,
     records: [{ posted: '2025-05-01' }],
   })
+})
+
+test('reimporting a partial explorer export preserves the coverage warning', () => {
+  const records = [{ id: 'local-1', text: 'Inline evidence', withdrawn: true, attachmentLinks: [] }]
+  const context = { index: new Map(), scope: 'selection', partial: true } as const
+  for (const format of ['csv', 'json'] as const) {
+    const data = encodeExport(records, format, context)
+    expect(parseImport(`partial.${format}`, data)).toMatchObject({ partial: true, records })
+  }
+  expect(parseImport('native.csv', 'commentId,partial\nlocal-1,True\n').partial).toBe(true)
 })
