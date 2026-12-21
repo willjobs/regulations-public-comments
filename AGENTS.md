@@ -19,11 +19,11 @@ Use `uv run --no-sync ruff format .` to apply Python formatting. CI runs the off
 
 ## Public Comment Explorer frontend
 
-Use Node 24, matching CI. From the repository root:
+Use Node 24 and Python 3.13, matching CI, with `uv` and `curl` available. From the repository root:
 
 ```sh
 cd web
-npm ci
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 npm run lint
 npm run format:check
 npm run check

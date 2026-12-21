@@ -1,7 +1,9 @@
 export interface CommentRecord {
   id: string
+  metadata?: Record<string, unknown>
   title?: string
   text?: string
+  withdrawn?: boolean
   posted?: string
   received?: string
   docket?: string
@@ -35,12 +37,14 @@ export interface Dataset {
   messages: Message[]
   topics: Topic[]
   smartQueries: Record<string, string[]>
-  origin: 'synthetic' | 'import'
+  origin: 'synthetic' | 'import' | 'live'
   snapshot?: string
   source?: string
   deadline?: string
   projection?: 'UMAP' | 'PCA' | 'Illustrative'
   partial?: boolean
+  provenance?: Record<string, unknown>
+  checkpointId?: string
 }
 
 export interface Source {
@@ -56,23 +60,14 @@ export interface Collection {
   scope: 'docket' | 'document'
   limit: number
   since: string
-  scenario: 'normal' | 'offline' | 'rate-limit' | 'model-unavailable'
+  id: string
+  persist: boolean
+  startedAt?: string
 }
 
 export type Stage = 'loaded' | 'browsing' | 'groups' | 'smart' | 'topics'
 export type AdapterEvent =
   | { type: 'stage'; stage: Stage; dataset: Dataset }
-  | { type: 'progress'; collected: number; expected: number }
-  | { type: 'error'; reason: string; dataset?: Dataset }
-
-export interface ExplorerAdapter {
-  example(): Dataset
-  resolve(input: string): Source
-  validateKey(candidate: string): Promise<boolean>
-  collect(
-    request: Collection,
-    signal: AbortSignal,
-    emit: (event: AdapterEvent) => void,
-    resumeAt?: number,
-  ): Promise<void>
-}
+  | { type: 'progress'; collected: number; expected?: number }
+  | { type: 'activity'; message: string }
+  | { type: 'error'; reason: string }

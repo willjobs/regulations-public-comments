@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AnalysisClient, DailyCounts } from './analysis'
   import { SvelteMap } from 'svelte/reactivity'
   import type { CommentRecord, Dataset, Message } from './contracts'
   import { type DateField, type Filter, percent, topicLabel, unassigned } from './selectors'
@@ -10,6 +11,7 @@
     apply,
     grouped,
     selectedDate,
+    analysis,
   }: {
     records: CommentRecord[]
     dataset: Dataset
@@ -17,6 +19,7 @@
     apply: (filter: Filter) => void
     grouped: boolean
     selectedDate?: Filter
+    analysis?: AnalysisClient
   } = $props()
 
   const dayMs = 86_400_000
@@ -86,6 +89,22 @@
         total: 0,
       }
     })
+    if (pythonDays && breakdown === 'repeat') {
+      for (const { key, counts } of pythonDays) {
+        if (!key) continue
+        const day = Date.parse(key) / dayMs
+        const bin = result[Math.floor((day - range[0]) / interval)]
+        if (!bin) continue
+        bin.total += counts.submissions
+        for (const [series, count] of [
+          ['missing', counts.submissions - counts.text_eligible],
+          ['repeat', grouped ? counts.repeated : 0],
+          ['other', counts.text_eligible - (grouped ? counts.repeated : 0)],
+        ] as const)
+          bin.counts.set(series, (bin.counts.get(series) ?? 0) + count)
+      }
+      return result
+    }
     for (const { record, day } of dated) {
       const message = index.get(record.id)
       const group = message?.groupId ? message.representative : undefined
@@ -100,6 +119,25 @@
       bin.counts.set(series, (bin.counts.get(series) ?? 0) + 1)
     }
     return result
+  })
+  let pythonDays = $state.raw<DailyCounts[]>()
+  $effect(() => {
+    const client = analysis
+    const dateField = field
+    const ids = records.length === dataset.records.length ? null : records.map((record) => record.id)
+    const revision = dataset.provenance
+    pythonDays = undefined
+    if (!client || !revision || breakdown !== 'repeat') return
+    let current = true
+    void client
+      .timeline(dateField, ids)
+      .then((days) => {
+        if (current) pythonDays = days
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
   })
   let axis = $derived(share ? 100 : Math.max(1, ...bins.map((bin) => bin.total)))
   function overlapsSelection(start: number, end: number) {
