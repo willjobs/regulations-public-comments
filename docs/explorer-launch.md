@@ -113,7 +113,7 @@ Use the existing snapshot preparation and review process for each featured analy
 the approved JSON outside Git. Add 3–5 entries to the repository variable
 `EXPLORER_FEATURED_SNAPSHOTS`. Each entry has a stable lowercase `id`, HTTPS `url`, approved
 `sha256`, display `agency`, and short evidence-based `insight`. The build verifies the hash
-and publishes a manifest with the scope, date, and published record count. Replace the URL
+and publishes a manifest with the scope, date, and published record count. Each snapshot filename includes its approved checksum. Replace the URL
 and hash together after review. An invalid configured asset fails the build, leaving the
 prior deployment available. The existing single-snapshot setting remains supported.
 
@@ -150,8 +150,11 @@ Keep generated state and snapshots outside version control.
 
 Activity windows with more than 500 list records are currently withheld if full metadata
 enumeration exceeds the request allowance. Discovery also withholds counts when posting
-dates are missing. Diversity analysis refits on a changed eligible corpus and reuses
-cached passage vectors. The feed carries aggregate topic metrics. Precomputed projections
+dates are missing. A changed eligible corpus refits topics after seven days or when at
+least 10 records and 10% of the prior text inventory changed. Set `EXPLORER_TOPIC_DAYS`
+and `EXPLORER_TOPIC_CHANGE` to tune these gates. A deferred fit keeps the last coherent
+topic revision in the checkpoint and withholds the new revision from diversity ranking.
+The workflow reuses cached passage vectors. The feed carries aggregate topic metrics. Precomputed projections
 are published through the reviewed snapshot process.
 
 ### Validation before rollout
@@ -161,7 +164,7 @@ and reused an unchanged detail from its checkpoint. It produced a 4.4 KiB feed a
 4.4 MiB SQLite checkpoint, with populated Active and Emerging categories. The first trial
 fully collected two small document scopes. In a separate local workload using 180
 previously collected records, native analysis encoded 274 passages in 70.73 seconds. A
-metadata-only revision reused all 274 passage vectors and reran analysis in 0.77 seconds.
+forced refit after a metadata-only revision reused all 274 passage vectors in 0.77 seconds.
 Peak process memory across both analysis runs was approximately 475 MiB. These measurements
 document the tested workload. They do not establish a production throughput limit.
 

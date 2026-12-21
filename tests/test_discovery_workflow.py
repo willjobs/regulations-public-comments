@@ -206,3 +206,41 @@ def test_restore_rejects_a_corrupt_newer_checkpoint(tmp_path, monkeypatch):
     discovery_assets.restore(directory, destination)
     assert json.loads(destination.read_bytes()) == feed
     assert file_digest(directory / "discovery.sqlite3") == file_digest(database)
+
+
+def test_topic_cadence_reuses_identical_inputs_and_defers_small_changes():
+    import hashlib
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+    from datetime import UTC, datetime
+
+    from refresh_discovery import analyze, schema
+
+    rows = [{"commentId": str(i), "comment": f"Record describes {i} locations."} for i in range(50)]
+    inputs = {row["commentId"]: hashlib.sha256(row["comment"].encode()).hexdigest() for row in rows}
+    previous = {"topicCount": 2, "assigned": 50, "effectiveTopics": 2}
+    now = datetime.now(UTC).isoformat()
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [("scope", row["commentId"], "recent", json.dumps(row)) for row in rows],
+        )
+        db.execute(
+            "INSERT INTO topic_runs VALUES (?, ?, ?, ?)",
+            ("scope", now, json.dumps(inputs), json.dumps(previous)),
+        )
+        # These paths must not call the provider.
+        reused = analyze(db, "scope", object(), time.monotonic() + 10)
+        assert reused["effectiveTopics"] == 2
+        assert reused["topicAnalyzedAt"] == now
+        replacement = {"commentId": "0", "comment": "A different fictional message"}
+        db.execute(
+            "UPDATE records SET row=? WHERE scope='scope' AND id='0'", (json.dumps(replacement),)
+        )
+        deferred = analyze(db, "scope", object(), time.monotonic() + 10)
+        assert deferred["topicDeferred"]
+        assert deferred["effectiveTopics"] is None
+        assert db.execute("SELECT fit FROM topic_runs").fetchone() == (now,)

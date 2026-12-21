@@ -26,6 +26,7 @@ export type Discussion = {
   assigned?: number
   topicCount?: number
   analyzedAt?: string
+  topicAnalyzedAt?: string
 }
 
 export type Featured = {

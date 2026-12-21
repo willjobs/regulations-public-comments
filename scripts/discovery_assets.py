@@ -169,7 +169,7 @@ def featured(public):
         ):
             raise ValueError("Invalid approved snapshot configuration")
         ids.add(key)
-        target = destination / f"{key}.json"
+        target = destination / f"{key}-{digest}.json"
         subprocess.run(
             [
                 "curl",

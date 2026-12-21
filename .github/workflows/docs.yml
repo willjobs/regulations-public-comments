@@ -42,16 +42,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/discovery"
           uv run --no-sync python scripts/discovery_assets.py restore "$RUNNER_TEMP/discovery/state" "$RUNNER_TEMP/discovery/discovery.json"
       - name: Prepare pinned embedding model
+        id: model
+        continue-on-error: true
         run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
       - name: Refresh discovery
         env:
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
           REQUEST_BUDGET: ${{ vars.EXPLORER_DISCOVERY_REQUESTS || '600' }}
           TIME_BUDGET: ${{ vars.EXPLORER_DISCOVERY_SECONDS || '1500' }}
+          TOPIC_DAYS: ${{ vars.EXPLORER_TOPIC_DAYS || '7' }}
+          TOPIC_CHANGE: ${{ vars.EXPLORER_TOPIC_CHANGE || '0.10' }}
+          MODEL_READY: ${{ steps.model.outcome == 'success' }}
         run: |
+          model_args=()
+          if [[ "$MODEL_READY" == true ]]; then
+            model_args=(--model-dir "$RUNNER_TEMP/model")
+          fi
           uv run --no-sync python scripts/refresh_discovery.py \
             --state "$RUNNER_TEMP/discovery/state" --feed "$RUNNER_TEMP/discovery/discovery.json" \
-            --model-dir "$RUNNER_TEMP/model" --requests "$REQUEST_BUDGET" --seconds "$TIME_BUDGET"
+            "${model_args[@]}" --requests "$REQUEST_BUDGET" --seconds "$TIME_BUDGET" \
+            --topic-days "$TOPIC_DAYS" --topic-change "$TOPIC_CHANGE"
       - uses: actions/upload-artifact@v4
         with:
           name: explorer-discovery-v1

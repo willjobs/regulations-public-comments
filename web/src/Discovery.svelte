@@ -99,7 +99,10 @@
             <p class="small muted">{row.agency} · Document · {discussionMetric(category, row)}</p>
             {#if category === 'repeated' || category === 'diverse'}
               <p class="small muted">
-                Full public document inventory · Analysis dated {row.analyzedAt?.slice(0, 10)}
+                Full public document inventory · Analysis dated {(category === 'diverse'
+                  ? (row.topicAnalyzedAt ?? row.analyzedAt)
+                  : row.analyzedAt
+                )?.slice(0, 10)}
               </p>
             {/if}
           </li>

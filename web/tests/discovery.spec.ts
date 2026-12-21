@@ -9,6 +9,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.setViewportSize({ width: 390, height: 844 })
   const bytes = await readFile('tests/fixtures/snapshot.json')
   const snapshot = readSnapshot(JSON.parse(bytes.toString()))
+  const checksum = createHash('sha256').update(bytes).digest('hex')
   const url = snapshot.source!
   const id = url.split('/').at(-1)!
   await page.route('**/featured.json', (route) =>
@@ -24,13 +25,13 @@ test('discovery opens a verified featured analysis and keeps it available when p
             date: snapshot.snapshot,
             records: snapshot.records.length,
             insight: 'A fictional example with repeated wording.',
-            sha256: createHash('sha256').update(bytes).digest('hex'),
+            sha256: checksum,
           },
         ],
       },
     }),
   )
-  await page.route('**/featured/water.json', (route) => route.fulfill({ body: bytes }))
+  await page.route(`**/featured/water-${checksum}.json`, (route) => route.fulfill({ body: bytes }))
   await page.route('**/discovery.json', (route) =>
     route.fulfill({
       json: {

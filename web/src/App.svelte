@@ -828,7 +828,7 @@
         ? (await loadFeatured(controller.signal)).find((entry) => entry.id === selectedId)
         : undefined
       if (selectedId && !item) throw new Error('Featured analysis unavailable')
-      const filename = item ? `featured/${item.id}.json` : snapshotFilename
+      const filename = item ? `featured/${item.id}-${item.sha256}.json` : snapshotFilename
       const response = await fetch(new URL(filename, document.baseURI), { signal: controller.signal })
       if (!response.ok) throw new Error('Snapshot unavailable')
       const bytes = await response.arrayBuffer()
@@ -936,18 +936,22 @@
     }
     if (dataset) home()
     input = url
-    source = undefined
+    source = adapter.resolve(url)
+    scope = 'document'
+    entryError = ''
+    resolveGeneration++
+    resolving = false
     pendingLink = undefined
     checkingCollectionCache = false
     latestScope = latest
     limit = latest ? 100000 : demoLimit
     since = ''
+    needsConfirm = false
     await tick()
     document.getElementById('find-regulation')?.scrollIntoView({ block: 'nearest' })
-    await resolve(true)
   }
 
-  async function resolve(documentScope = false) {
+  async function resolve() {
     const generation = ++resolveGeneration
     entryError = ''
     needsConfirm = false
@@ -956,7 +960,7 @@
       const resolved = await adapter.lookup(adapter.resolve(input), key || 'DEMO_KEY')
       if (generation !== resolveGeneration) return
       source = resolved
-      scope = (documentScope || latestScope) && resolved.kind === 'document' ? 'document' : 'docket'
+      scope = latestScope && resolved.kind === 'document' ? 'document' : 'docket'
     } catch (error) {
       if (generation !== resolveGeneration) return
       source = undefined
