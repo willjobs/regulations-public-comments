@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import tempfile
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -86,7 +87,7 @@ def restore(directory, feed_path):
             with tempfile.TemporaryDirectory(dir=directory.parent) as temporary:
                 database = Path(temporary) / "discovery.sqlite3"
                 database.write_bytes(corpus)
-                with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as db:
+                with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
                     if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                         raise ValueError("Invalid checkpoint database")
                     tables = {
