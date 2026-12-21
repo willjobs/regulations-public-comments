@@ -107,6 +107,15 @@ entry exposes the collection scope and measurement date, with incomplete scopes 
 for text rankings. The topic score measures the balance of assigned themes. It carries no
 claim about opinion or submitter diversity.
 
+### Opening a discussion
+
+Click a ranked discussion to open Comments. The Explorer uses the published snapshot
+when available and otherwise fetches a live preview for that document. A live preview
+loads up to four public records without a personal key or up to 100 with a connected
+key. Full collection is available from the preview. The homepage shows the synthetic
+example when real discovery and featured entries are unavailable. Existing synthetic
+example links still work.
+
 ### Automatic featured analyses
 
 The daily discovery workflow automatically prepares and publishes up to five featured

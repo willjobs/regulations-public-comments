@@ -226,7 +226,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   expect(await page.evaluate(() => localStorage.getItem('public-comment-explorer.api-key.v1'))).toBeNull()
   await page.getByRole('button', { name: 'API key connected' }).click()
   await page.getByLabel('Docket ID, document ID').fill(documentId)
-  await page.getByRole('button', { name: 'Resolve record' }).click()
+  await page.getByRole('button', { name: 'Find regulation' }).click()
   await expect(page.getByText('Synthetic water monitoring rule')).toBeVisible()
   await expect(page.getByLabel('Collection scope')).toHaveValue('docket')
   await page.getByLabel('Collection scope').selectOption('document')
@@ -365,7 +365,7 @@ test('opt-in live Regulations.gov demo lookup and bounded collection', async ({ 
   )
   const ref = process.env.EXPLORER_LIVE_DOCUMENT ?? 'FDA-2009-N-0501-0012'
   await page.getByLabel('Docket ID, document ID').fill(ref)
-  await page.getByRole('button', { name: 'Resolve record' }).click()
+  await page.getByRole('button', { name: 'Find regulation' }).click()
   await expect(page.getByRole('link', { name: 'Open official document' })).toBeVisible({ timeout: 45_000 })
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Record limit').fill('1')
@@ -432,7 +432,7 @@ test('resume backfills records after a transient checkpoint write failure', asyn
     }
   })
   await page.getByLabel('Docket ID, document ID').fill(documentId)
-  await page.getByRole('button', { name: 'Resolve record' }).click()
+  await page.getByRole('button', { name: 'Find regulation' }).click()
   await expect(page.getByLabel('Collection scope')).toBeVisible({ timeout: 30_000 })
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Keep collection progress').check()
