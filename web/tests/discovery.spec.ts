@@ -7,7 +7,9 @@ test('discovery opens a verified featured analysis and keeps it available when p
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const bytes = await readFile('tests/fixtures/snapshot.json')
+  const fixture = JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
+  fixture.dataset.records[0].text = 'A resident&#39;s view &sect; 110.<br/><br/>It&rsquo;s important.'
+  const bytes = Buffer.from(JSON.stringify(fixture))
   const snapshot = readSnapshot(JSON.parse(bytes.toString()))
   const checksum = createHash('sha256').update(bytes).digest('hex')
   const url = snapshot.source!
@@ -59,6 +61,20 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await expect(page.getByText('No discussions qualified for this category.')).toBeVisible()
   await page.getByRole('button', { name: 'Active', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Open comments', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await expect(page.locator('.record .original').first()).toHaveText(
+    "A resident's view § 110. It’s important.",
+  )
+  await expect(page.locator('.record .original').first()).toHaveJSProperty(
+    'textContent',
+    "A resident's view § 110.\n\nIt’s important.",
+  )
+  await page.getByRole('button', { name: 'Public Comment Explorer', exact: true }).click()
   await page.getByRole('button', { name: snapshot.title, exact: true }).click()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()

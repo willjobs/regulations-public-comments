@@ -1,3 +1,4 @@
+import { formatCommentText } from './comment-text'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
 export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment'
@@ -8,7 +9,7 @@ export interface Filter {
 }
 export type DateField = 'posted' | 'received'
 export const unassigned = 'unassigned'
-const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string }>()
+const normalizedText = new WeakMap<CommentRecord, { text: string; normalized: string; encoded?: string }>()
 
 export function indexMessages(messages: Message[]) {
   return new Map(messages.flatMap((message) => message.members.map((id) => [id, message] as const)))
@@ -56,10 +57,15 @@ export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart'
       if (!record.text) return false
       let cached = normalizedText.get(record)
       if (cached?.text !== record.text) {
-        cached = { text: record.text, normalized: record.text.toLocaleLowerCase() }
+        const formatted = formatCommentText(record.text)
+        cached = {
+          text: record.text,
+          normalized: formatted.toLocaleLowerCase(),
+          encoded: formatted === record.text ? undefined : record.text.toLocaleLowerCase(),
+        }
         normalizedText.set(record, cached)
       }
-      return cached.normalized.includes(needle)
+      return cached.normalized.includes(needle) || !!cached.encoded?.includes(needle)
     })
   }
   const byId = new Map(records.map((record) => [record.id, record]))
@@ -86,4 +92,8 @@ export function topicLabel(dataset: Dataset, id: string) {
 
 export function clip(text: string, length = 140) {
   return text.length > length ? text.slice(0, length).trimEnd() + '…' : text
+}
+
+export function commentExcerpt(text: string, length?: number) {
+  return clip(formatCommentText(text), length)
 }

@@ -355,21 +355,28 @@ button.bar:focus-visible {
   z-index: 1;
   background: #faf9f6;
 }
-nav {
+.analysis-tabs {
   display: flex;
   flex-wrap: wrap;
+  gap: 0.3rem;
+  padding-block-start: 0.45rem;
   border-bottom: 1px solid var(--line);
 }
-nav button {
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  background: transparent;
+.analysis-tabs button {
+  border: 1px solid var(--line);
+  border-bottom: 3px solid var(--line);
+  border-radius: 0.45rem 0.45rem 0 0;
+  background: #fff;
+  font-weight: 600;
 }
-nav button[aria-current] {
-  border-color: var(--accent);
+.analysis-tabs button:hover {
   background: var(--sage);
-  font-weight: 700;
+  border-color: var(--accent);
+}
+.analysis-tabs button[aria-current] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 .filters {
   display: flex;

@@ -61,6 +61,9 @@ test('desktop analytical views, synchronized filters, original records, and down
     },
   })
   await expect(page.getByRole('heading', { name: 'Inspected message' })).toBeVisible()
+  await expect(
+    page.getByText('Representative comment for 16 submissions with repeated wording.'),
+  ).toBeVisible()
   await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
   await expect(page.getByText('10 distinct messages · Illustrative projection')).toBeVisible()
   await page.getByRole('button', { name: 'Filter by this topic' }).click()

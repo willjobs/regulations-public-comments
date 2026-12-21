@@ -1,6 +1,6 @@
 import type { Collection, Dataset } from './contracts'
 import { parseSource } from './references'
-import { clip, topicLabel, unassigned, type Category, type Filter } from './selectors'
+import { commentExcerpt, topicLabel, unassigned, type Category, type Filter } from './selectors'
 
 export const views = ['Overview', 'Repeated messages', 'Topics', 'Comments'] as const
 const viewKeys = ['overview', 'repeats', 'topics', 'comments']
@@ -136,7 +136,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
       case 'group': {
         const representative = dataset.messages.find((message) => message.groupId === value)?.representative
         const excerpt = dataset.records.find((record) => record.id === representative)?.text
-        label = `Group · ${clip(excerpt ?? representative ?? value, 40)}`
+        label = `Group · ${commentExcerpt(excerpt ?? representative ?? value, 40)}`
         break
       }
     }

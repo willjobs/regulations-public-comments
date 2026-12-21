@@ -109,7 +109,7 @@ claim about opinion or submitter diversity.
 
 ### Opening a discussion
 
-Featured and ranked discussions with a published snapshot open directly to Comments.
+Featured analyses open on Overview. Ranked discussions with a published snapshot open on Comments.
 The snapshot loads precomputed analytics without an API key or browser collection.
 Other ranked discussions are listed separately with links to Regulations.gov.
 **Get latest full dataset** is a separate action on an open snapshot that uses a

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CommentRecord, Dataset, Message } from './contracts'
-  import { clip, topicLabel, unassigned } from './selectors'
+  import { commentExcerpt, topicLabel, unassigned } from './selectors'
 
   let {
     dataset,
@@ -184,8 +184,8 @@
   </div>
   <p class="map-preview muted" aria-live="polite">
     {hovered
-      ? clip(representatives.get(hovered.representative)?.text ?? hovered.representative)
-      : 'Select a point or open the map message list to inspect its text.'}
+      ? commentExcerpt(representatives.get(hovered.representative)?.text ?? hovered.representative)
+      : 'Each point shows one comment. For repeated wording, it shows the group’s representative comment.'}
   </p>
   <p class="muted">
     Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
@@ -209,7 +209,7 @@
             aria-pressed={selected === message.representative}
             onclick={() => inspect(message)}
           >
-            {clip(representatives.get(message.representative)?.text ?? message.representative, 90)}
+            {commentExcerpt(representatives.get(message.representative)?.text ?? message.representative, 90)}
           </button>
           <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
             Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
