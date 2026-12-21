@@ -17,6 +17,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.goto('./')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
+  await expect(page.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', './docs/')
   await capture(page, info, 'opening')
   await page.getByRole('button', { name: 'Open example' }).click()
   await expect(
@@ -209,6 +210,10 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await page.setViewportSize({ width: 390, height: 844 })
   await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.goto('./')
+  test.skip(
+    !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
+    'This browser does not support JSPI acquisition.',
+  )
   await page.getByRole('button', { name: 'Demo mode' }).click()
   await page.getByLabel('API key', { exact: true }).fill('invalid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
@@ -351,6 +356,10 @@ test('opt-in live Regulations.gov demo lookup and bounded collection', async ({ 
   test.skip(process.env.EXPLORER_LIVE !== '1', 'Set EXPLORER_LIVE=1 to use the official demo key.')
   test.setTimeout(90_000)
   await page.goto('./')
+  test.skip(
+    !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
+    'This browser does not support JSPI acquisition.',
+  )
   const ref = process.env.EXPLORER_LIVE_DOCUMENT ?? 'FDA-2009-N-0501-0012'
   await page.getByLabel('Docket ID, document ID').fill(ref)
   await page.getByRole('button', { name: 'Resolve record' }).click()
@@ -403,6 +412,10 @@ test('resume backfills records after a transient checkpoint write failure', asyn
   test.setTimeout(90_000)
   await api(page)
   await page.goto('./')
+  test.skip(
+    !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
+    'This browser does not support JSPI acquisition.',
+  )
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put
     let fail = true
@@ -427,4 +440,37 @@ test('resume backfills records after a transient checkpoint write failure', asyn
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible({ timeout: 30_000 })
   await page.reload()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
+})
+
+test('opt-in large import and export with the runtime unavailable', async ({ page }) => {
+  test.skip(process.env.EXPLORER_TEST_LARGE !== '1', 'Set EXPLORER_TEST_LARGE=1 to run the export workload.')
+  test.setTimeout(90_000)
+  const count = 10_000
+  const rows = Array.from({ length: count }, (_, i) => ({
+    commentId: `SYN-EXPORT-${i}`,
+    comment:
+      `Synthetic public submission ${i}. ` + 'A longer inline comment for export validation. '.repeat(12),
+  }))
+  await page.route('**/runtime/**', (route) => route.abort())
+  await page.goto('./')
+  const started = performance.now()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'synthetic-large.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(rows)),
+  })
+  await expect(page.getByText(/10,?000 of 10,?000 loaded records/)).toBeVisible({ timeout: 25_000 })
+  const imported = performance.now()
+  await page.getByText('Download comments', { exact: true }).click()
+  const pending = page.waitForEvent('download')
+  await page.locator('.dataset-head').getByRole('button', { name: 'JSON' }).click()
+  const file = await pending
+  const payload = await readFile((await file.path())!)
+  const exported = performance.now()
+  const recovered = JSON.parse(payload.toString('utf8')) as typeof rows
+  expect(recovered).toHaveLength(count)
+  expect(recovered.at(-1)).toMatchObject(rows[count - 1])
+  console.log(
+    `Synthetic JSON import: ${Math.round(imported - started)} ms. Export: ${Math.round(exported - imported)} ms, ${payload.length} bytes.`,
+  )
 })

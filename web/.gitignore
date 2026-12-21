@@ -4,3 +4,4 @@ playwright-report/
 test-results/
 
 /public/runtime/
+/public/example.json

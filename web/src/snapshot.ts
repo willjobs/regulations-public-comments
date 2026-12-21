@@ -1,0 +1,187 @@
+import type { Dataset } from './contracts'
+
+export const snapshotFilename = 'example.json'
+
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+const date = (value: unknown) =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value
+const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Z0-9-]+$/.test(value)
+const keys = (value: Record<string, unknown>, allowed: string[]) =>
+  Object.keys(value).every((key) => allowed.includes(key))
+
+function integer(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
+}
+
+function provenance(value: unknown, records: number): boolean {
+  return (
+    object(value) &&
+    keys(value, [
+      'scope',
+      'recordLimit',
+      'truncated',
+      'excludedWithdrawalStatus',
+      'excludedContactPatterns',
+      'analysisFingerprint',
+      'embeddingRevision',
+      'passageCount',
+      'projectionSeed',
+      'topicSeed',
+    ]) &&
+    value.scope === 'document' &&
+    integer(value.recordLimit, records, 500) &&
+    typeof value.truncated === 'boolean' &&
+    integer(value.excludedWithdrawalStatus, 0, value.recordLimit - records) &&
+    integer(value.excludedContactPatterns, 0, value.recordLimit - records - value.excludedWithdrawalStatus) &&
+    typeof value.analysisFingerprint === 'string' &&
+    /^analysis-1:[a-f0-9]{64}$/.test(value.analysisFingerprint) &&
+    typeof value.embeddingRevision === 'string' &&
+    /^[a-f0-9]{40}$/.test(value.embeddingRevision) &&
+    integer(value.passageCount, 1, Number.MAX_SAFE_INTEGER) &&
+    integer(value.projectionSeed, 0, 2 ** 32 - 1) &&
+    integer(value.topicSeed, 0, 2 ** 32 - 1)
+  )
+}
+
+export function readSnapshot(value: unknown): Dataset {
+  const invalid = () => {
+    throw new Error('Invalid Explorer snapshot (expected schema 1).')
+  }
+  if (
+    !object(value) ||
+    !keys(value, ['schemaVersion', 'dataset']) ||
+    value.schemaVersion !== 1 ||
+    !object(value.dataset)
+  )
+    return invalid()
+  const dataset = value.dataset
+  if (
+    !keys(dataset, [
+      'origin',
+      'title',
+      'description',
+      'snapshot',
+      'source',
+      'partial',
+      'projection',
+      'records',
+      'messages',
+      'topics',
+      'smartQueries',
+      'provenance',
+    ]) ||
+    dataset.origin !== 'snapshot' ||
+    !text(dataset.title) ||
+    !text(dataset.description) ||
+    !date(dataset.snapshot) ||
+    dataset.partial !== true ||
+    !text(dataset.source) ||
+    !/^https:\/\/www\.regulations\.gov\/document\/[A-Z0-9-]+$/.test(dataset.source) ||
+    (dataset.projection !== 'UMAP' && dataset.projection !== 'PCA') ||
+    !Array.isArray(dataset.records) ||
+    dataset.records.length < 1 ||
+    dataset.records.length > 500 ||
+    !Array.isArray(dataset.messages) ||
+    !Array.isArray(dataset.topics) ||
+    !object(dataset.smartQueries) ||
+    Object.keys(dataset.smartQueries).length ||
+    !provenance(dataset.provenance, dataset.records.length)
+  )
+    return invalid()
+
+  const parent = dataset.source.split('/').at(-1)!
+  const recordIds = new Set<string>()
+  const eligible = new Set<string>()
+  for (const record of dataset.records) {
+    if (
+      !object(record) ||
+      !keys(record, [
+        'id',
+        'text',
+        'posted',
+        'received',
+        'parent',
+        'docket',
+        'attachmentCount',
+        'attachmentLinks',
+        'source',
+      ]) ||
+      !id(record.id) ||
+      recordIds.has(record.id) ||
+      record.parent !== parent ||
+      record.docket !== parent.slice(0, parent.lastIndexOf('-')) ||
+      record.source !== `https://www.regulations.gov/comment/${record.id}` ||
+      (record.text !== undefined && !text(record.text)) ||
+      (record.posted !== undefined && !date(record.posted)) ||
+      (record.received !== undefined && !date(record.received)) ||
+      (record.attachmentCount !== undefined &&
+        (typeof record.attachmentCount !== 'number' ||
+          !Number.isSafeInteger(record.attachmentCount) ||
+          record.attachmentCount < 0)) ||
+      !Array.isArray(record.attachmentLinks) ||
+      record.attachmentLinks.length
+    )
+      return invalid()
+    recordIds.add(record.id)
+    if (record.text) eligible.add(record.id)
+  }
+
+  const topics = new Set<string>()
+  for (const topic of dataset.topics) {
+    if (
+      !object(topic) ||
+      !keys(topic, ['id', 'keywords', 'color']) ||
+      !text(topic.id) ||
+      topics.has(topic.id) ||
+      !Array.isArray(topic.keywords) ||
+      !topic.keywords.length ||
+      !topic.keywords.every(text) ||
+      typeof topic.color !== 'string' ||
+      !/^#[0-9a-f]{6}$/i.test(topic.color)
+    )
+      return invalid()
+    topics.add(topic.id)
+  }
+
+  const usedTopics = new Set<string>()
+  const groupIds = new Set<string>()
+  let hasPoints = false
+  for (const message of dataset.messages) {
+    if (
+      !object(message) ||
+      !keys(message, ['representative', 'groupId', 'members', 'topic', 'point']) ||
+      !id(message.representative) ||
+      !Array.isArray(message.members) ||
+      !message.members.includes(message.representative) ||
+      (message.topic !== undefined && (!text(message.topic) || !topics.has(message.topic))) ||
+      (message.point !== undefined &&
+        (!Array.isArray(message.point) ||
+          message.point.length !== 2 ||
+          !message.point.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)))
+    )
+      return invalid()
+    if (message.members.length > 1) {
+      if (!text(message.groupId) || groupIds.has(message.groupId)) return invalid()
+      groupIds.add(message.groupId)
+    } else if (message.groupId !== undefined) return invalid()
+    for (const member of message.members) {
+      if (!eligible.delete(member)) return invalid()
+    }
+    if (typeof message.topic === 'string') usedTopics.add(message.topic)
+    if (message.point) hasPoints = true
+  }
+  if (eligible.size || !groupIds.size || topics.size < 2 || usedTopics.size !== topics.size || !hasPoints)
+    return invalid()
+
+  return dataset as unknown as Dataset
+}

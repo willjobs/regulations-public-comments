@@ -73,7 +73,13 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      EXPLORER_BROWSER: ${{ matrix.browser }}
     defaults:
       run:
         working-directory: web
@@ -94,11 +100,18 @@ jobs:
       - run: npm run format:check
       - run: npm run check
       - run: npm test
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps "$EXPLORER_BROWSER"
       - run: npm run test:e2e
+      - name: Exercise the staged snapshot with a synthetic fixture
+        env:
+          EXPLORER_TEST_SNAPSHOT: '1'
+          EXPLORER_TEST_SNAPSHOT_SMART: ${{ matrix.browser == 'chromium' && '1' || '0' }}
+        run: |
+          install -D -m 644 tests/fixtures/snapshot.json public/example.json
+          npm run test:e2e -- --grep 'published snapshot'
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: explorer-browser-test-results
+          name: explorer-browser-test-results-${{ matrix.browser }}
           path: web/test-results/
           if-no-files-found: ignore

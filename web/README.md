@@ -1,6 +1,6 @@
 # Public Comment Explorer
 
-Explore one Regulations.gov docket, document, or local dataset in a static Svelte workspace. The four views share filters and link back to original submissions. The included drinking-water example is fictional and uses precomputed illustrative results. Phase 4 will supply the approved real snapshot and deployment.
+Explore one Regulations.gov docket, document, or local dataset in a static Svelte workspace. The four views share filters and link back to original submissions. A key-free example opens with precomputed groups and topics. Local builds use a fictional drinking-water collection by default. See the [launch guide](../docs/explorer-launch.md) for the public snapshot, deployment, and verification.
 
 ## Build and test
 
@@ -22,7 +22,17 @@ The dev and production build commands build the repository's Python wheel and pr
 
 Run `npm run dev` for interactive development or `npm run preview` to serve the production build locally. To prepare the runtime without starting Vite, run `npm run prepare:runtime`. If you switch branches and the wheel build finds multiple wheels, remove the generated repository-root `build/explorer-wheel/` directory and build again.
 
-Playwright serves the production build at `/regulations-public-comments/explorer/`. Set `EXPLORER_CHROMIUM` to an installed Chromium executable and `EXPLORER_SCREENSHOTS` to an absolute output directory if you want captures. The default tests intercept API requests with synthetic responses. To opt into one real lookup and one bounded collection with the public demo key, run `EXPLORER_LIVE=1 npm run test:e2e -- --grep 'opt-in live'`. Set `EXPLORER_LIVE_DOCUMENT` to a public document with at least one visible comment if needed.
+Playwright serves the production build at `/regulations-public-comments/`. To test another engine, install `firefox` or `webkit` with `npx playwright install --with-deps <engine>` and run `EXPLORER_BROWSER=<engine> npm run test:e2e`. Set `EXPLORER_CHROMIUM` to use an existing Chromium executable and `EXPLORER_SCREENSHOTS` to an absolute output directory to save captures. The default tests intercept API requests with synthetic responses. To opt into one real lookup and one bounded collection with the public demo key, run `EXPLORER_LIVE=1 npm run test:e2e -- --grep 'opt-in live'`. Set `EXPLORER_LIVE_DOCUMENT` to a public document with at least one visible comment if needed.
+
+To reproduce the 10,000-record JSON import and export check with the analysis runtime blocked, run `EXPLORER_TEST_LARGE=1 npm run test:e2e -- --grep 'opt-in large'`. For the staged snapshot and Pages-origin probes, use the [launch guide](../docs/explorer-launch.md#verify-a-production-build).
+
+## Explore an example
+
+The Explorer is the Pages home page. Use **Documentation** in the header to open the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
+
+Open the key-free example and start in **Overview** to see submission volume and repeated wording over time. In **Repeated messages**, select a group to compare its representative text with its submissions. Use **Topics** to browse the map or topic list, and **Comments** to search inline text, open official links, or export records. Filters follow you between views and can be cleared individually or together.
+
+Published snapshots show their source, collection date and coverage under **About this dataset**. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
 
 ## Data and recovery
 
@@ -40,8 +50,8 @@ Playwright serves the production build at `/regulations-public-comments/explorer
 
 Projection uses `umap-js` 1.4.0 for 4–500 fitted messages and Python PCA outside that range or if UMAP fails. Topic assignments come from Python and remain fixed when filters change. The app starts grouping and keyword indexing for resumed partial collections and offers a separate action for Smart search and topics. For imports and finished collection runs, semantic work starts automatically for at most 500 records and 500,000 source characters. Larger datasets also offer a separate action. The browser adapter caps embedding work at 10,000 passages. These are conservative product limits informed by Phase 1's tested workloads.
 
-Stopping a worker terminates synchronous work. When stopping a semantic run, the site rebuilds the lightweight index and grouping so browsing and keyword search remain available. The site can also browse and search imported text locally while Python initializes or if initialization fails. Restart analysis to retry Python initialization. Phase 4 will expand browser coverage, characterize representative workloads, and publish the real example. [Phase 1 validation](../docs/analytics-validation.md)
+Stopping a worker terminates synchronous work. When stopping a semantic run, the site rebuilds the lightweight index and grouping so browsing and keyword search remain available. The site can also browse and search imported text locally while Python initializes or if initialization fails. Restart analysis to retry Python initialization. [Phase 1 validation](../docs/analytics-validation.md)
 
 ## Local verification measurements
 
-The Phase 1 harness was rerun with the current wheel and pinned model on headless Chromium 156. Fixed supplied-vector analytics matched native Python. MiniLM cosine similarity was 1.0000 and 0.9999 for the two comparison inputs (minimum 0.995). On 10,000 supplied passages, warm p95 was 19.6 ms for keyword retrieval and 21.8 ms for hybrid retrieval, excluding query inference and rendering. In the separate 1,000-record workload, the sampled peak renderer RSS was approximately 655 MiB and Python WASM capacity peaked at approximately 149 MiB. That worker's startup took 16.9 seconds. These are local harness measurements over synthetic data. They do not include the production UI's full acquisition and rendering path.
+The Phase 1 harness was rerun with the current wheel and pinned model on headless Chromium 156. Fixed supplied-vector analytics matched native Python. MiniLM cosine similarity was 1.0000 and 0.9999 for the two comparison inputs (minimum 0.995). On 10,000 supplied passages, warm p95 was 19.6 ms for keyword retrieval and 21.8 ms for hybrid retrieval, excluding query inference and rendering. In the separate 1,000-record workload, the sampled peak renderer RSS was approximately 655 MiB and Python WASM capacity peaked at approximately 149 MiB. That worker's startup took 16.9 seconds. See the launch results for production-bundle browser checks and the synthetic UI export workload. [Phase 4 results](../docs/explorer-launch.md#phase-4-results)

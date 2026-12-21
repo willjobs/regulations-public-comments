@@ -37,7 +37,7 @@ export interface Dataset {
   messages: Message[]
   topics: Topic[]
   smartQueries: Record<string, string[]>
-  origin: 'synthetic' | 'import' | 'live'
+  origin: 'synthetic' | 'import' | 'live' | 'snapshot'
   snapshot?: string
   source?: string
   deadline?: string

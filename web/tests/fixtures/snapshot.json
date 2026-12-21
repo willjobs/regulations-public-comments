@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "dataset": {
+    "origin": "snapshot",
+    "title": "Synthetic snapshot contract fixture",
+    "description": "A bounded, fictional document collection.",
+    "snapshot": "2025-05-01",
+    "source": "https://www.regulations.gov/document/SYN-2025-0001-0001",
+    "partial": true,
+    "projection": "UMAP",
+    "records": [
+      {
+        "id": "SYN-2025-0001-0002",
+        "text": "Improve access to drinking water.",
+        "posted": "2025-04-01",
+        "parent": "SYN-2025-0001-0001",
+        "docket": "SYN-2025-0001",
+        "source": "https://www.regulations.gov/comment/SYN-2025-0001-0002",
+        "attachmentCount": 0,
+        "attachmentLinks": []
+      },
+      {
+        "id": "SYN-2025-0001-0003",
+        "text": "Improve access to drinking water.",
+        "posted": "2025-04-01",
+        "parent": "SYN-2025-0001-0001",
+        "docket": "SYN-2025-0001",
+        "source": "https://www.regulations.gov/comment/SYN-2025-0001-0003",
+        "attachmentCount": 0,
+        "attachmentLinks": []
+      },
+      {
+        "id": "SYN-2025-0001-0004",
+        "text": "Utilities report service interruptions.",
+        "posted": "2025-04-02",
+        "parent": "SYN-2025-0001-0001",
+        "docket": "SYN-2025-0001",
+        "source": "https://www.regulations.gov/comment/SYN-2025-0001-0004",
+        "attachmentCount": 1,
+        "attachmentLinks": []
+      }
+    ],
+    "messages": [
+      {
+        "representative": "SYN-2025-0001-0002",
+        "groupId": "g1",
+        "members": ["SYN-2025-0001-0002", "SYN-2025-0001-0003"],
+        "topic": "a",
+        "point": [0, 1]
+      },
+      {
+        "representative": "SYN-2025-0001-0004",
+        "members": ["SYN-2025-0001-0004"],
+        "topic": "b",
+        "point": [0.1, 0.3]
+      }
+    ],
+    "topics": [
+      {
+        "id": "a",
+        "keywords": ["water access"],
+        "color": "#286753"
+      },
+      {
+        "id": "b",
+        "keywords": ["reporting"],
+        "color": "#9b5229"
+      }
+    ],
+    "smartQueries": {},
+    "provenance": {
+      "scope": "document",
+      "recordLimit": 3,
+      "truncated": false,
+      "excludedWithdrawalStatus": 0,
+      "excludedContactPatterns": 0,
+      "analysisFingerprint": "analysis-1:0000000000000000000000000000000000000000000000000000000000000000",
+      "embeddingRevision": "0000000000000000000000000000000000000000",
+      "passageCount": 3,
+      "projectionSeed": 42,
+      "topicSeed": 42
+    }
+  }
+}
