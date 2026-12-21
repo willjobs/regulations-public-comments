@@ -62,6 +62,6 @@ The Phase 1 harness was rerun with the current wheel and pinned model on headles
 
 The homepage reads optional `discovery.json` and `featured.json` files relative to the
 Explorer base URL. Use synthetic fixtures for local UI testing. Featured assets load
-individually on demand and the loader verifies the approved checksum before opening them.
+individually on demand and the loader verifies the manifest checksum before opening them.
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
-for feed generation, snapshot approval and artifact recovery.
+for feed generation, automatic snapshots and artifact recovery.

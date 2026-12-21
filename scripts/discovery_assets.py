@@ -19,6 +19,7 @@ from refresh_discovery import DOCUMENT_ID
 MAX_CHECKPOINT = 300_000_000
 MAX_FEED = 500_000
 MAX_SNAPSHOT = 5_000_000
+MAX_FEATURED_PACKAGE = 26_000_000
 ARTIFACT = "explorer-discovery-v1"
 
 
@@ -75,6 +76,11 @@ def restore(directory, feed_path):
                 manifest = json.loads(manifest_raw)
                 corpus = read_member(archive, "state/discovery.sqlite3", MAX_CHECKPOINT)
                 feed_raw = read_member(archive, "discovery.json", MAX_FEED)
+                package = (
+                    read_member(archive, "featured.zip", MAX_FEATURED_PACKAGE)
+                    if "featured.zip" in archive.namelist()
+                    else None
+                )
             feed = validate_feed(feed_raw)
             if (
                 manifest["schemaVersion"] != 1
@@ -100,6 +106,8 @@ def restore(directory, feed_path):
                 database.replace(directory / database.name)
             (directory / "manifest.json").write_bytes(manifest_raw)
             feed_path.write_bytes(feed_raw)
+            if package is not None:
+                (feed_path.parent / "featured.zip").write_bytes(package)
             print(f"Restored discovery checkpoint from run {previous['id']}.")
             return
         except (

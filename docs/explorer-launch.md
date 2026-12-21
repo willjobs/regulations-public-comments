@@ -107,20 +107,33 @@ entry exposes the collection scope and measurement date, with incomplete scopes 
 for text rankings. The topic score measures the balance of assigned themes. It carries no
 claim about opinion or submitter diversity.
 
-### Approval and publication
+### Automatic featured analyses
 
-Use the existing snapshot preparation and review process for each featured analysis. Store
-the approved JSON outside Git. Add 3–5 entries to the repository variable
-`EXPLORER_FEATURED_SNAPSHOTS`. Each entry has a stable lowercase `id`, HTTPS `url`, approved
-`sha256`, display `agency`, and short evidence-based `insight`. The build verifies the hash
-and publishes a manifest with the scope, date, and published record count. Each snapshot filename includes its approved checksum. Replace the URL
-and hash together after review. An invalid configured asset fails the build, leaving the
-prior deployment available. The existing single-snapshot setting remains supported.
+The daily discovery workflow automatically prepares and publishes up to five featured
+analyses using the existing `REGULATIONS_GOV_API_KEY` repository secret. It selects
+documents with 30–500 public records whose complete inventory was reconciled on that run,
+preferring a spread of agencies. The preparation step applies the existing withdrawal
+and email/phone pattern filters, omits submitter fields and attachment URLs, and
+publishes only snapshots with repeat groups, at least two topics, and a usable PCA map.
+The filters are partial. Published inline text can contain personal information, and
+older copies may remain cached after replacement or removal.
+
+Featured preparation uses the checkpoint and makes no extra API requests. It reuses
+unchanged snapshots and any matching passage vectors. When a document changes, its old
+snapshot is omitted until a new eligible snapshot is ready. Code-only deployments can
+reuse a verified package for up to two days. The Pages build checks each snapshot hash
+and metadata before staging. Eligible snapshots appear as backfills complete. A run
+with no eligible snapshots leaves the discovery feed and example available.
+
+No per-snapshot review, file hosting, or Actions variable is needed for automatic
+featured analyses. The legacy `EXPLORER_FEATURED_SNAPSHOTS` variable remains a fallback
+when the workflow has no automatic package. The separate single-example configuration
+still works.
 
 **Explore analysis** opens precomputed views without a key. **Get latest full dataset**
 opens collection for the same document, requires the visitor’s personal key, and attempts
 the full public inventory up to the browser’s 100,000-record limit. The collection starts
-from the source because approved snapshots can omit or redact records. Local progress can
+from the source because featured snapshots can omit records. Local progress can
 be kept and resumed using the existing collection controls. Use **Download comments** for
 CSV or JSON of the records currently loaded.
 
@@ -132,8 +145,7 @@ failed. Artifacts expire after 14 days. Validating the feed and database togethe
 next run fall back to an older checkpoint if a newer copy is damaged. If all checkpoints
 expire, a scheduled or manual collection bootstraps from fresh listings and incomplete
 backfills must finish again. Checkpoints contain public comment text and are downloadable by
-people with repository artifact access. Only the aggregate feed and approved snapshots are
-staged into the public site.
+people with repository artifact access. Only the aggregate feed and eligible snapshots are staged into the public site.
 
 To run a bounded live refresh in an authorized environment with the API key configured:
 
@@ -155,7 +167,7 @@ least 10 records and 10% of the prior text inventory changed. Set `EXPLORER_TOPI
 and `EXPLORER_TOPIC_CHANGE` to tune these gates. A deferred fit keeps the last coherent
 topic revision in the checkpoint and withholds the new revision from diversity ranking.
 The workflow reuses cached passage vectors. The feed carries aggregate topic metrics. Precomputed projections
-are published through the reviewed snapshot process.
+are published in featured snapshots.
 
 ### Validation before rollout
 
@@ -168,6 +180,5 @@ forced refit after a metadata-only revision reused all 274 passage vectors in 0.
 Peak process memory across both analysis runs was approximately 475 MiB. These measurements
 document the tested workload. They do not establish a production throughput limit.
 
-Before broader rollout, review and configure the real featured snapshots, confirm a
-scheduled Actions run restores the preceding checkpoint, and verify all four categories
-against eligible public scopes at the deployed Pages origin.
+After rollout, check that a scheduled Actions run restores the preceding checkpoint and
+that newly eligible featured snapshots open at the deployed Pages origin.

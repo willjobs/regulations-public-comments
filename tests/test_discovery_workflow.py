@@ -244,3 +244,71 @@ def test_topic_cadence_reuses_identical_inputs_and_defers_small_changes():
         assert deferred["topicDeferred"]
         assert deferred["effectiveTopics"] is None
         assert db.execute("SELECT fit FROM topic_runs").fetchone() == (now,)
+
+
+def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    import automatic_featured
+    from refresh_discovery import schema
+
+    fixtures = Path(__file__).resolve().parents[1] / "web/tests/fixtures"
+    snapshot = json.loads((fixtures / "snapshot.json").read_bytes())
+    scope = "SYN-2025-0001-0001"
+    calls = []
+
+    def prepare_rows(document, title, limit, rows, provider, **kwargs):
+        calls.append((document, title, limit, kwargs["reconciled"]))
+        assert len(rows) == limit
+        return snapshot
+
+    monkeypatch.setattr(automatic_featured, "MiniLMProvider", lambda _: object())
+    monkeypatch.setattr(automatic_featured, "prepare_rows", prepare_rows)
+    scopes = tmp_path / "scopes.json"
+    scopes.write_text(
+        json.dumps(
+            [
+                {
+                    "id": scope,
+                    "total": 30,
+                    "title": snapshot["dataset"]["title"],
+                    "agency": "SYN",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    database, prior, current = (
+        tmp_path / name for name in ("state.db", "prior.zip", "featured.zip")
+    )
+    with closing(sqlite3.connect(database)) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [
+                (scope, f"SYN-{index}", "2025-05-01", json.dumps({"commentId": f"SYN-{index}"}))
+                for index in range(30)
+            ],
+        )
+        db.commit()
+
+    automatic_featured.prepare_package(database, scopes, tmp_path, prior, current)
+    assert len(calls) == 1
+    automatic_featured.stage(current, tmp_path / "public")
+    manifest = json.loads((tmp_path / "public/featured.json").read_bytes())
+    entry = manifest["datasets"][0]
+    assert entry["document"] == scope
+    assert "inputFingerprint" not in entry
+    assert (tmp_path / f"public/featured/{entry['id']}-{entry['sha256']}.json").is_file()
+
+    current.replace(prior)
+    automatic_featured.prepare_package(database, scopes, None, prior, current)
+    assert len(calls) == 1
+    assert len(automatic_featured.load_package(current)) == 1
+
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DELETE FROM records WHERE id = 'SYN-0'")
+    automatic_featured.prepare_package(database, scopes, None, prior, current)
+    assert automatic_featured.load_package(current) == []
