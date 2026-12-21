@@ -612,7 +612,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
         featured_scopes.extend(
             {key: entry[key] for key in ("id", "title", "agency", "total")}
             for entry in selected
-            if entry["coverage"] == "complete" and 30 <= entry["total"] <= 500
+            if entry["coverage"] == "complete" and 0 < entry["total"] <= 500
         )
     provider = None
     tried_provider = False

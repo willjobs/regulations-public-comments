@@ -48,6 +48,10 @@ test('discovery opens a verified featured analysis and keeps it available when p
       },
     }),
   )
+  const apiRequests: string[] = []
+  page.on('request', (request) => {
+    if (/api\.regulations\.gov|\/runtime\//.test(request.url())) apiRequests.push(request.url())
+  })
   await page.goto('./')
   await expect(page.getByText(/3 comments posted/)).toBeVisible()
   await expect(page.getByText(/Feed may be out of date/)).toBeVisible()
@@ -58,6 +62,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: snapshot.title, exact: true }).click()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  expect(apiRequests).toEqual([])
   await expect(page).toHaveURL(/featured=water/)
   await page.reload()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
@@ -67,31 +72,27 @@ test('discovery opens a verified featured analysis and keeps it available when p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test('a ranked discussion starts loading its comments without using the lookup form', async ({ page }) => {
-  test.setTimeout(90_000)
+test('a ranked discussion without a snapshot offers the official link without an API request', async ({
+  page,
+}) => {
   const document = 'EPA-HQ-2024-0001-0001'
-  const comment = 'EPA-HQ-2024-0001-1234'
   const title = 'Water monitoring for public systems'
-  const text = 'Water tests should be available for the public to read.'
+  const official = `https://www.regulations.gov/document/${document}`
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().startsWith('https://api.regulations.gov/')) requests.push(request.url())
+  })
   await page.route('**/featured.json', (route) => route.fulfill({ status: 404 }))
   await page.route('**/discovery.json', (route) =>
     route.fulfill({
       json: {
         schemaVersion: 1,
-        generatedAt: new Date().toISOString(),
+        generatedAt: '2025-05-01T12:00:00Z',
         endExclusive: '2025-05-01',
         candidateCount: 1,
         categories: {
           active: [
-            {
-              id: document,
-              url: `https://www.regulations.gov/document/${document}`,
-              title,
-              agency: 'EPA',
-              scope: 'document',
-              total: 25,
-              recent: 25,
-            },
+            { id: document, url: official, title, agency: 'EPA', scope: 'document', total: 25, recent: 25 },
           ],
           emerging: [],
           repeated: [],
@@ -100,68 +101,41 @@ test('a ranked discussion starts loading its comments without using the lookup f
       },
     }),
   )
-  await page.route('https://api.regulations.gov/v4/**', async (route) => {
-    const headers = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'X-Api-Key',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    }
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    expect(route.request().headers()['x-api-key']).toBe('DEMO_KEY')
-    const url = new URL(route.request().url())
-    if (url.pathname === `/v4/documents/${document}`) {
-      return route.fulfill({
-        headers,
-        json: {
-          data: {
-            id: document,
-            type: 'documents',
-            attributes: { title, objectId: 'internal', docketId: 'EPA-HQ-2024-0001' },
-          },
-        },
-      })
-    }
-    if (url.pathname === '/v4/comments') {
-      expect(url.searchParams.get('filter[commentOnId]')).toBe('internal')
-      return route.fulfill({
-        headers,
-        json: {
-          data: [{ id: comment, type: 'comments', attributes: { lastModifiedDate: '2025-04-29T00:00:00Z' } }],
-          meta: {
-            totalElements: 1,
-            pageNumber: 1,
-            totalPages: 1,
-            lastPage: true,
-            firstPage: true,
-            pageSize: 250,
-          },
-        },
-      })
-    }
-    expect(url.pathname).toBe(`/v4/comments/${comment}`)
-    return route.fulfill({
-      headers,
-      json: {
-        data: {
-          id: comment,
-          type: 'comments',
-          attributes: { comment: text, postedDate: '2025-04-29T00:00:00Z' },
-        },
-      },
-    })
-  })
   await page.goto('./')
-  test.skip(
-    !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
-    'This browser does not support JSPI acquisition.',
-  )
+  await expect(page.getByText('No published snapshots for this category yet.')).toBeVisible()
+  await page.getByText('Other ranked discussions · No published snapshot').click()
+  await expect(page.getByRole('link', { name: title, exact: true })).toHaveAttribute('href', official)
+  await expect(page.getByRole('button', { name: title, exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Find regulation', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
-  await page.getByRole('button', { name: title, exact: true }).click()
-  await expect(page.getByRole('heading', { name: title })).toBeVisible({ timeout: 35_000 })
-  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
-  await expect(page.getByText(text, { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Get latest full dataset' }).click()
-  await expect(page.getByRole('button', { name: 'Confirm collection' })).toBeDisabled()
-  await expect(page.getByText(text, { exact: true })).toBeVisible()
+  expect(requests).toEqual([])
+})
+
+test('loading pages animate while discovery waits and respect reduced motion', async ({ page }) => {
+  let finishDiscovery!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finishDiscovery = resolve
+  })
+  await page.route('**/featured.json', (route) => route.fulfill({ status: 404 }))
+  await page.route('**/discovery.json', async (route) => {
+    await pending
+    await route.fulfill({ status: 404 })
+  })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  try {
+    await page.goto('./')
+    const status = page.getByRole('status').filter({ hasText: 'Loading discussions' })
+    const indicator = status.locator('[aria-hidden=true]')
+    const pageIcon = indicator.locator('span').first()
+    await expect(indicator).toBeVisible()
+    await expect(pageIcon).not.toHaveCSS('animation-name', 'none')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(pageIcon).toHaveCSS('animation-name', 'none')
+    await expect(status).toContainText('Loading discussions')
+  } finally {
+    finishDiscovery()
+  }
+  const unavailable = page.getByRole('status').filter({ hasText: 'Discovery is currently unavailable.' })
+  await expect(unavailable).toBeVisible()
+  await expect(unavailable.locator('[aria-hidden=true]')).toHaveCount(0)
 })

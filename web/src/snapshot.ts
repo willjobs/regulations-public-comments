@@ -180,8 +180,7 @@ export function readSnapshot(value: unknown): Dataset {
     if (typeof message.topic === 'string') usedTopics.add(message.topic)
     if (message.point) hasPoints = true
   }
-  if (eligible.size || !groupIds.size || topics.size < 2 || usedTopics.size !== topics.size || !hasPoints)
-    return invalid()
+  if (eligible.size || usedTopics.size !== topics.size || !hasPoints) return invalid()
 
   return dataset as unknown as Dataset
 }

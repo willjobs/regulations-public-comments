@@ -13,6 +13,24 @@ describe('public snapshot contract', () => {
     expect(readSnapshot(candidate)).toEqual(candidate.dataset)
   })
 
+  test('opens published comments when there are no repeat groups or topic clusters', () => {
+    const candidate = fixture()
+    candidate.dataset.topics = []
+    const source = candidate.dataset.messages[0]
+    const individual = source.members.map((id) => ({
+      representative: id,
+      members: [id],
+      point: source.point,
+    }))
+    const ungrouped = candidate.dataset.messages.slice(1).map(({ representative, members, point }) => ({
+      representative,
+      members,
+      point,
+    }))
+    const dataset = { ...candidate.dataset, messages: [...individual, ...ungrouped] }
+    expect(readSnapshot({ ...candidate, dataset })).toEqual(dataset)
+  })
+
   test('rejects a dangling or multiply assigned member', () => {
     const dangling = fixture()
     dangling.dataset.messages[0].members.push('SYN-MISSING')
