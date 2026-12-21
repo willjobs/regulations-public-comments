@@ -1,32 +1,51 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { categories, discussionMetric, loadDiscovery, loadFeatured } from './discovery'
-  import type { Category, Featured } from './discovery'
+  import type { Category, Discussion, Featured } from './discovery'
 
   let {
     open,
     select,
+    openDiscussion,
     busy,
+    showSyntheticExample = $bindable(false),
   }: {
     open: (id: string) => void
-    select: (url: string, latest?: boolean) => void
+    select: (url: string) => void
+    openDiscussion: (discussion: Discussion, snapshotId?: string) => void
     busy: boolean
+    showSyntheticExample: boolean
   } = $props()
   let category = $state<Category>('active')
   let feed = $state<Awaited<ReturnType<typeof loadDiscovery>>>()
   let featured = $state<Featured[]>([])
   let status = $state('Loading discussions…')
   let featuredError = $state(false)
+  let feedPending = $state(true)
+  let featuredPending = $state(true)
+
+  $effect(() => {
+    showSyntheticExample =
+      !feedPending &&
+      !featuredPending &&
+      !featured.length &&
+      !Object.values(feed?.categories ?? {}).some((rows) => rows.length)
+  })
 
   onMount(() => {
     const controller = new AbortController()
     void loadDiscovery(controller.signal)
       .then((loaded) => {
         feed = loaded
+        category =
+          (Object.keys(categories) as Category[]).find((key) => loaded?.categories[key].length) ?? 'active'
         status = loaded ? '' : 'Discovery is currently unavailable.'
       })
       .catch(() => {
         if (!controller.signal.aborted) status = 'Could not load discussions.'
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) feedPending = false
       })
     void loadFeatured(controller.signal)
       .then((loaded) => {
@@ -34,6 +53,9 @@
       })
       .catch(() => {
         if (!controller.signal.aborted) featuredError = true
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) featuredPending = false
       })
     return () => controller.abort()
   })
@@ -54,7 +76,7 @@
             <button class="primary" disabled={busy} onclick={() => open(item.id)}>Explore analysis</button>
             <button
               disabled={busy}
-              onclick={() => select(`https://www.regulations.gov/document/${item.document}`, true)}
+              onclick={() => select(`https://www.regulations.gov/document/${item.document}`)}
             >
               Get latest full dataset
             </button>
@@ -93,7 +115,11 @@
         {#each feed.categories[category] as row (row.id)}
           {const match = $derived(featured.find((item) => item.document === row.id))}
           <li>
-            <button class="link" disabled={busy} onclick={() => (match ? open(match.id) : select(row.url))}>
+            <button
+              class="link"
+              disabled={busy || featuredPending}
+              onclick={() => openDiscussion(row, match?.id)}
+            >
               {row.title}
             </button>
             <p class="small muted">{row.agency} · Document · {discussionMetric(category, row)}</p>

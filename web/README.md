@@ -65,3 +65,9 @@ Explorer base URL. Use synthetic fixtures for local UI testing. Featured assets 
 individually on demand and the loader verifies the manifest checksum before opening them.
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
 for feed generation, automatic snapshots and artifact recovery.
+
+A ranked discussion opens a matching snapshot directly to Comments when available.
+Otherwise the browser starts a live preview for that document, with up to four records
+using the public demo key or up to 100 with a connected key. Select **Get latest full
+dataset** from the preview to start full collection. The home page offers the synthetic
+example when discovery and featured analyses are unavailable or empty.
