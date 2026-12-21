@@ -22,11 +22,13 @@ The dev and production build commands build the repository's Python wheel and pr
 
 Run `npm run dev` for interactive development or `npm run preview` to serve the production build locally. To prepare the runtime without starting Vite, run `npm run prepare:runtime`. If you switch branches and the wheel build finds multiple wheels, remove the generated repository-root `build/explorer-wheel/` directory and build again.
 
-Playwright serves the production build at `/regulations-public-comments/explorer/`. To test another engine, install `firefox` or `webkit` with `npx playwright install --with-deps <engine>` and run `EXPLORER_BROWSER=<engine> npm run test:e2e`. Set `EXPLORER_CHROMIUM` to use an existing Chromium executable and `EXPLORER_SCREENSHOTS` to an absolute output directory to save captures. The default tests intercept API requests with synthetic responses. To opt into one real lookup and one bounded collection with the public demo key, run `EXPLORER_LIVE=1 npm run test:e2e -- --grep 'opt-in live'`. Set `EXPLORER_LIVE_DOCUMENT` to a public document with at least one visible comment if needed.
+Playwright serves the production build at `/regulations-public-comments/`. To test another engine, install `firefox` or `webkit` with `npx playwright install --with-deps <engine>` and run `EXPLORER_BROWSER=<engine> npm run test:e2e`. Set `EXPLORER_CHROMIUM` to use an existing Chromium executable and `EXPLORER_SCREENSHOTS` to an absolute output directory to save captures. The default tests intercept API requests with synthetic responses. To opt into one real lookup and one bounded collection with the public demo key, run `EXPLORER_LIVE=1 npm run test:e2e -- --grep 'opt-in live'`. Set `EXPLORER_LIVE_DOCUMENT` to a public document with at least one visible comment if needed.
 
 To reproduce the 10,000-record JSON import and export check with the analysis runtime blocked, run `EXPLORER_TEST_LARGE=1 npm run test:e2e -- --grep 'opt-in large'`. For the staged snapshot and Pages-origin probes, use the [launch guide](../docs/explorer-launch.md#verify-a-production-build).
 
 ## Explore an example
+
+The Explorer is the Pages home page. Use **Documentation** in the header to open the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
 
 Open the key-free example and start in **Overview** to see submission volume and repeated wording over time. In **Repeated messages**, select a group to compare its representative text with its submissions. Use **Topics** to browse the map or topic list, and **Comments** to search inline text, open official links, or export records. Filters follow you between views and can be cleared individually or together.
 

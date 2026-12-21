@@ -12,7 +12,7 @@ from generate_api_docs import ROOT, render_reference, render_schema
 
 REPOSITORY = "https://github.com/willjobs/regulations-public-comments"
 PAGES = {
-    "README.md": ("index.html", "Quick start"),
+    "README.md": ("docs/index.html", "Quick start"),
     "docs/installation.md": ("docs/installation.html", "Installation"),
     "docs/migration.md": ("docs/migration.html", "Migration from 1.x"),
     "docs/examples.md": ("docs/examples.html", "Examples"),
@@ -67,7 +67,7 @@ def page_html(source: str, destination: str, title: str, markdown: str) -> str:
     links = " · ".join(
         f'<a href="{relpath(path, directory)}">{label}</a>' for path, label in PAGES.values()
     )
-    explorer = relpath("explorer", directory) + "/"
+    explorer = relpath(".", directory) + "/"
     links += f' · <a href="{explorer}">Public Comment Explorer</a>'
     return f"""<!doctype html>
 <html lang="en">
@@ -99,7 +99,7 @@ def main() -> None:
         path = args.output / destination
         path.parent.mkdir(parents=True, exist_ok=True)
         if source == "documentation.html":
-            content = render_reference(quick_start="index.html", guide_suffix=".html")
+            content = render_reference(quick_start="docs/", guide_suffix=".html")
         else:
             markdown = (
                 render_schema()

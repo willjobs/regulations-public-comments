@@ -59,8 +59,7 @@ jobs:
         run: npm run build
       - name: Assemble Pages artifact
         run: |
-          mkdir -p _site/explorer
-          cp -R web/dist/. _site/explorer/
+          cp -R web/dist/. _site/
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'

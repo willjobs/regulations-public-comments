@@ -158,6 +158,9 @@ button.brand {
 .header-controls {
   justify-content: end;
 }
+.header-controls a {
+  align-self: center;
+}
 .status-dot {
   display: inline-block;
   width: 0.6rem;
@@ -587,6 +590,7 @@ canvas {
   .header-controls {
     gap: 0.25rem;
   }
+  .header-controls a,
   .header-controls button {
     font-size: 0.78rem;
     padding-inline: 0.35rem;

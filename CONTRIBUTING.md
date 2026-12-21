@@ -21,7 +21,7 @@ The test suite replays sanitized API recordings and uses mock responses. It runs
 
 Regenerate the API reference and export column lists with `uv run python scripts/generate_api_docs.py`. CI checks both files with the same command and `--check`.
 
-Build the documentation pages locally with `uv run --locked --with mistune==3.4.0 python scripts/build_docs_site.py _site`. GitHub Actions builds the documentation and the Explorer on pull requests and publishes them after changes land on `master`. To reproduce the combined artifact locally, build the Explorer and copy the contents of `web/dist/` into `_site/explorer/`. [Explorer build instructions](web/README.md) · [Launch guide](docs/explorer-launch.md)
+Build the documentation pages locally with `uv run --locked --with mistune==3.4.0 python scripts/build_docs_site.py _site`. GitHub Actions builds the documentation and the Explorer on pull requests and publishes them after changes land on `master`. To reproduce the combined artifact locally, build the Explorer and copy the contents of `web/dist/` into `_site/`. Open the Explorer from the root and follow **Documentation** to `docs/`. [Explorer build instructions](web/README.md) · [Launch guide](docs/explorer-launch.md)
 
 To run the optional live smoke test, set `REGULATIONS_GOV_API_KEY` and run `REGULATIONS_RUN_LIVE_TESTS=1 uv run pytest -m live`. This sends one request to Regulations.gov. CI uses the recorded fixtures.
 

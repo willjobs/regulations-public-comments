@@ -902,6 +902,7 @@
   <div class="header-inner">
     <button class="brand" onclick={home}>Public Comment Explorer</button>
     <div class="controls header-controls">
+      <a href="./docs/">Documentation</a>
       <button onclick={() => fileInput.click()}>Import CSV / JSON</button>
       <button aria-expanded={keyOpen} onclick={() => (keyOpen = !keyOpen)}>
         <span class={['status-dot', { connected: connection }]}></span>{connection

@@ -1,6 +1,6 @@
 # Downloading public comment data from Regulations.gov
 
-Download public comments, documents, and dockets from Regulations.gov. [Browse the documentation](https://willjobs.com/regulations-public-comments/).
+Download public comments, documents, and dockets from Regulations.gov. [Browse the documentation](https://willjobs.com/regulations-public-comments/docs/).
 
 - [Examples](docs/examples.md) and [Jupyter notebook](examples/Examples.ipynb)
 - [CSV and SQLite exports](docs/exports.md)
@@ -10,7 +10,7 @@ Download public comments, documents, and dockets from Regulations.gov. [Browse t
 
 ## Public Comment Explorer
 
-Explore repeated messages, topics, and original records in a browser. Open the key-free example, import a CSV or JSON file, or collect public records from Regulations.gov. [Local build and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
+Explore repeated messages, topics, and original records in a browser. Open the key-free example, import a CSV or JSON file, or collect public records from Regulations.gov. [Open Explorer](https://willjobs.com/regulations-public-comments/) · [Local build and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
 
 ## Python analytics
 

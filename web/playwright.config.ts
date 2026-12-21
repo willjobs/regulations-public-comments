@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-const url = 'http://127.0.0.1:4173/regulations-public-comments/explorer/'
+const url = 'http://127.0.0.1:4173/regulations-public-comments/'
 const browser = process.env.EXPLORER_BROWSER ?? 'chromium'
 if (browser !== 'chromium' && browser !== 'firefox' && browser !== 'webkit') {
   throw new Error('EXPLORER_BROWSER must be chromium, firefox, or webkit.')
@@ -19,7 +19,7 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          'npm run build && vite preview --bypass-lock --host 127.0.0.1 --port 4173 --strictPort --base /regulations-public-comments/explorer/',
+          'npm run build && vite preview --bypass-lock --host 127.0.0.1 --port 4173 --strictPort --base /regulations-public-comments/',
         url,
       },
 })
