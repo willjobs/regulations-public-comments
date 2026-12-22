@@ -325,7 +325,9 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await expect(mode.getByRole('option', { name: 'Smart search' })).toBeEnabled({ timeout: 60_000 })
   await mode.selectOption('smart')
   await page.getByLabel('Search inline text').fill('electric bus charging infrastructure')
-  await expect(page.getByText(/ranked submissions/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.results-head').getByText(/ranked submissions/)).toBeVisible({
+    timeout: 30_000,
+  })
   await expect(page.getByText('SYN-08', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 })
