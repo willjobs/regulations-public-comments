@@ -883,29 +883,52 @@ button.discussion-title {
   grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
   gap: 0.8rem;
 }
-.overview-grid > .timeline {
-  grid-area: 1 / 1;
+.editorial-summary,
+.overview-intro {
+  grid-column: 1 / -1;
 }
-.metrics {
-  display: grid;
-  align-content: center;
-  gap: 1rem;
-  background: #f0eee2;
+.editorial-summary, .supporting-findings {
+  overflow-wrap: anywhere;
 }
-.metrics > div + div {
+.editorial-summary {
+  background: #eeefe4;
+  border-inline-start: 4px solid var(--accent);
+  padding: clamp(1rem, 3vw, 1.6rem);
+}
+.editorial-summary h2 {
+  max-width: 28ch;
+  font-size: clamp(1.45rem, 3.6vw, 2.45rem);
+  line-height: 1.12;
+}
+.editorial-summary blockquote {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 0.75rem;
+  margin: 0.6rem 0;
+  max-width: 62ch;
+  font-family: Georgia, serif;
+  font-style: italic;
+}
+.finding-context {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+  margin: 0 0 0.35rem;
+}
+.finding-action {
+  min-height: 44px;
+  font-weight: 650;
+}
+.editorial-summary details,
+.supporting-findings details {
+  font-size: 0.83rem;
+}
+.supporting-findings article + article {
   border-top: 1px solid var(--line);
-  padding-top: 1rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
 }
-.metrics strong {
-  display: block;
-  font:
-    700 clamp(2rem, 4vw, 3.4rem)/1.05 Georgia,
-    serif;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-.metrics span {
-  display: block;
-  font-size: 0.88rem;
+.overview-grid > .timeline:has(+ .overview-stories) {
+  grid-column: 1 / -1;
 }
 .overview-stories,
 .source-preview {
@@ -1093,6 +1116,9 @@ button.discussion-title {
 }
 
 @media (max-width: 850px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .workspace-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -1247,7 +1273,7 @@ button.discussion-title {
     display: none;
   }
   .filters .chip {
-    max-width: 100%;
+    max-width: min(100%, 17rem);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1258,20 +1284,14 @@ button.discussion-title {
   .workspace-actions .mobile-search {
     display: inline-block;
   }
-  .overview-grid > .timeline {
-    grid-area: auto;
+  .editorial-summary {
+    padding: 0.8rem;
   }
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.65rem;
-  }
-  .metrics > div + div {
-    border-top: 0;
-    border-left: 1px solid var(--line);
-    padding: 0 0 0 0.65rem;
-  }
-  .metrics strong {
-    font-size: clamp(1.6rem, 9vw, 2.5rem);
+  .editorial-summary blockquote {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .source-row {
     grid-template-columns: minmax(0, 1fr) auto;

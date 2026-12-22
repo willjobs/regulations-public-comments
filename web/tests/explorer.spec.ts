@@ -48,7 +48,10 @@ test('desktop analytical views, synchronized filters, original records, and down
   await capture(page, info, 'form-letters')
   await page.getByRole('button', { name: /Remove date filter/ }).click()
   await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
-  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(page.getByText('10 distinct messages · Illustrative projection')).toBeVisible()
   await capture(page, info, 'topics')
@@ -74,7 +77,10 @@ test('desktop analytical views, synchronized filters, original records, and down
   ).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('Count by').selectOption({ label: 'All submissions' })
   await expect(page.getByText('Ranked by share of 37 submissions')).toBeVisible()
-  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
   await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.getByRole('button', { name: 'bill assistance', exact: true }).click()
   await expect(page.getByText(/4 ranked example submissions shown in 3 results/)).toBeVisible()
@@ -360,7 +366,10 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   await page.getByLabel('Parent document').selectOption('DOC-2')
   await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
   await expect(page.getByText('0 of 2 loaded records')).toBeVisible()
-  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
   await input.setInputFiles({ name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from('[]') })
   await expect(page.getByText('0 of 0 loaded records')).toBeVisible()
@@ -828,4 +837,27 @@ test('portable links omit unrelated URL parameters and reject changed analysis s
   await expect(page.getByText(/analysis differs from the shared version/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Remove group filter/ })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+})
+
+test('portrait findings open the exact supporting records', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'View 5 submissions posted on Apr 6' }).click()
+  await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
+  await page.goto('./?data=example&view=comments&q=libraries&mode=exact')
+  await page.getByRole('button', { name: 'Summary', exact: true }).click()
+  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeFocused()
+  await page.getByRole('button', { name: /Read 16 submissions in the largest group/ }).click()
+  await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
+  await expect(page.getByLabel('Search inline text')).toHaveValue('')
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Summary', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeVisible()
+  for (const name of ['Summary', 'Dates', 'Groups', 'Topics', 'Records']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })

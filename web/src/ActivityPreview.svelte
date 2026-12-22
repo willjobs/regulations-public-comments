@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { CommentRecord } from './contracts'
 
-  let { records }: { records: CommentRecord[] } = $props()
+  let { records, openPeak }: { records: CommentRecord[]; openPeak?: (day: string) => void } = $props()
   let canvas = $state<HTMLCanvasElement>()
   let width = $state(0)
   let height = $state(0)
@@ -18,7 +18,12 @@
     const interval = Math.ceil(days / 45)
     const counts = Array<number>(Math.ceil(days / interval)).fill(0)
     for (const date of dates) counts[Math.floor((date - start) / dayMs / interval)]++
-    return { start, end, interval, counts, peak: Math.max(...counts), dated: dates.length }
+    const peak = Math.max(...counts)
+    const peakDay =
+      interval === 1 && counts.indexOf(peak) === counts.lastIndexOf(peak)
+        ? start + counts.indexOf(peak) * dayMs
+        : undefined
+    return { start, end, interval, counts, peak, peakDay, dated: dates.length }
   })
 
   $effect(() => {
@@ -60,7 +65,20 @@
       <canvas bind:this={canvas} aria-hidden="true"></canvas>
     </div>
     <div class="activity-labels">
-      <span>{format.format(bins.start)}</span><span>Peak {bins.peak.toLocaleString()}</span><span>
+      <span>{format.format(bins.start)}</span>
+      {#if bins.peakDay !== undefined && openPeak}
+        {const day = $derived(bins.peakDay)}
+        <button
+          class="link"
+          onclick={() => openPeak(new Date(day).toISOString().slice(0, 10))}
+          aria-label={`View ${bins.peak} submissions posted on ${format.format(day)}`}
+        >
+          {format.format(day)} · {bins.peak.toLocaleString()}
+        </button>
+      {:else}
+        <span>Peak {bins.peak.toLocaleString()}</span>
+      {/if}
+      <span>
         {format.format(bins.end)}
       </span>
     </div>

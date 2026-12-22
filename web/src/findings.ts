@@ -116,10 +116,13 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
 
   if (grouped && inline >= 10 && repeated >= 2 && repeated / inline < 0.5) {
     candidates.push({
-      id: 'distinct-messages', family: 'wording', score: 49,
+      id: 'distinct-messages',
+      family: 'wording',
+      score: 49,
       text: `${number.format(inline)} selected submissions with inline text represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
       method: 'Counts each wording group once and each ungrouped submission with inline text once.',
-      evidence: { kind: 'groups' }, action: 'Browse wording groups',
+      evidence: { kind: 'groups' },
+      action: 'Browse wording groups',
     })
   }
 
@@ -147,12 +150,16 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
       const next = (offset: number) => new Date(start + offset * 86_400_000).toISOString().slice(0, 10)
       best = Math.max(best, count + (days.get(next(1)) ?? 0) + (days.get(next(2)) ?? 0))
     }
-    if (best / dated >= 0.65) candidates.push({
-      id: 'date-concentration', family: 'activity', score: 65,
-      text: `${number.format(best)} of ${number.format(dated)} dated submissions were posted within three consecutive days.`,
-      method: 'Compares three-day calendar windows using the posted dates in this selection.',
-      evidence: { kind: 'dates' }, action: 'View posted activity',
-    })
+    if (best / dated >= 0.65)
+      candidates.push({
+        id: 'date-concentration',
+        family: 'activity',
+        score: 65,
+        text: `${number.format(best)} of ${number.format(dated)} dated submissions were posted within three consecutive days.`,
+        method: 'Compares three-day calendar windows using the posted dates in this selection.',
+        evidence: { kind: 'dates' },
+        action: 'View posted activity',
+      })
   }
 
   if (topics?.length && seen.size >= 5 && inline >= 10) {
@@ -202,7 +209,7 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
       id: 'missing-text',
       family: 'coverage',
       score: !inline ? 100 : 30,
-      text: `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
+      text: records.length === 1 ? 'The selected submission has no inline text.' : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
       method: 'Wording and topic analysis use inline text. Attachment contents are outside this analysis.',
       evidence: { kind: 'records' },
       action: 'Browse source submissions',
@@ -213,7 +220,7 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
       id: 'attachments',
       family: 'coverage',
       score: 25,
-      text: `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
+      text: records.length === 1 ? 'The selected submission lists attachments.' : `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
       method:
         'Counts submissions with a positive attachment count. Attachment contents are outside this analysis.',
       evidence: { kind: 'attachments' },
@@ -221,12 +228,17 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
     })
   }
 
-  if (organizations >= 3) candidates.push({
-    id: 'organization-metadata', family: 'coverage', score: 20,
-    text: `${number.format(organizations)} of ${number.format(records.length)} selected submissions include an organization name.`,
-    method: 'Counts submissions with a populated organization field. Several submissions may list the same name.',
-    evidence: { kind: 'records' }, action: 'Browse source submissions',
-  })
+  if (organizations >= 3)
+    candidates.push({
+      id: 'organization-metadata',
+      family: 'coverage',
+      score: 20,
+      text: `${number.format(organizations)} of ${number.format(records.length)} selected submissions include an organization name.`,
+      method:
+        'Counts submissions with a populated organization field. Several submissions may list the same name.',
+      evidence: { kind: 'records' },
+      action: 'Browse source submissions',
+    })
   candidates.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : Number(a.id > b.id)))
   return candidates
     .filter((finding, i) => candidates.findIndex((other) => other.family === finding.family) === i)

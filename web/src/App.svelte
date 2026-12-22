@@ -9,6 +9,7 @@
   import Discovery from './Discovery.svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
   import {
     commentExcerpt,
@@ -316,6 +317,17 @@
       ? (byId.get(selection) ??
           topicBasis.find((record) => index.get(record.id)?.representative === selection))
       : undefined,
+  )
+  let findings = $derived.by(() =>
+    view === 'Overview'
+      ? summarizeFindings({
+          records: matched,
+          index,
+          topics: stage === 'topics' ? dataset?.topics : undefined,
+          grouped,
+          postedEvidence: !dateFilter?.value.startsWith('received/'),
+        })
+      : [],
   )
   let timelineBasis = $derived(dateFilter ? comparisonScope('date') : matched)
   let postedDay = $derived.by(() => {
@@ -894,6 +906,42 @@
     page = 0
     view = 'Comments'
     void focusHeading('comments-heading')
+  }
+
+  function openFinding({ evidence }: Finding) {
+    switch (evidence.kind) {
+      case 'groups':
+        selectView('Repeated messages')
+        return
+      case 'topics':
+        selectView('Topics')
+        return
+      case 'dates':
+        timeline = { ...timeline, field: 'posted' }
+        selectView('Timeline')
+        return
+      case 'group': {
+        const message = allGroups.find((entry) => entry.groupId === evidence.value)
+        if (!message) return
+        filterGroup(message)
+        break
+      }
+      case 'topic':
+        topic(evidence.value)
+        break
+      case 'day':
+        choose('date', `posted/${evidence.value}/${evidence.value}`, `Posted ${evidence.value}`)
+        break
+      case 'attachments':
+        choose('attachment', 'yes', 'Has attachments')
+        break
+    }
+    browseSelection()
+  }
+
+  function browseSelection() {
+    setQuery('')
+    showComments()
   }
 
   function viewMapComments(bounds: MapArea) {
@@ -1544,7 +1592,7 @@
     view = next
     void focusHeading(
       {
-        Overview: 'activity-heading',
+        Overview: 'overview-heading',
         Timeline: 'activity-heading',
         'Repeated messages': 'groups-heading',
         Topics: 'topics-heading',
@@ -1788,9 +1836,9 @@
         </button>
       </form>
       <div class="hero-links">
-        <a href="https://www.regulations.gov/">Browse Regulations.gov</a>
+        <a href="https://www.regulations.gov/search">Find a docket</a>
         <button class="link" onclick={() => fileInput.click()}>Import data</button>
-        <button class="link" onclick={openExample}>Try a sample</button>
+        {#if !sample}<button class="link" onclick={openExample}>Try a sample</button>{/if}
       </div>
       {#if importLink}
         <p class="notice" role="status">Import the matching CSV or JSON file to open this shared view.</p>
@@ -1875,7 +1923,14 @@
           <p>{sample.records.length} fictional comments · No API key needed</p>
           <button class="primary" onclick={openExample}>Open example</button>
         </div>
-        <ActivityPreview records={sample.records} />
+        <ActivityPreview
+          records={sample.records}
+          openPeak={(day) => {
+            openExample()
+            choose('date', `posted/${day}/${day}`, `Posted ${day}`)
+            showComments()
+          }}
+        />
       </section>
     {/if}
     <Discovery
@@ -2070,8 +2125,7 @@
         </div>
       </div>
       <div
-        class:many-filters={filters.length + Number(!!query && view === 'Comments') > 1}
-        class="filters"
+        class={['filters', { 'many-filters': filters.length + Number(!!query && view === 'Comments') > 1 }]}
         aria-label="Active filters"
       >
         <strong aria-live="polite">
@@ -2089,8 +2143,7 @@
               : filter.label,
           )}
           <button
-            class="chip"
-            class:latest-filter={i === filters.length - 1}
+            class={['chip', { 'latest-filter': i === filters.length - 1 }]}
             aria-label={`Remove ${filter.category} filter: ${label}`}
             onclick={() => clear(filter.category)}
           >
@@ -2315,26 +2368,38 @@
         ]}
       >
         {#if view === 'Overview'}
-          <aside class="metrics panel" aria-label="Collection metrics">
-            <div>
-              <strong>{matched.length.toLocaleString()}</strong><span>
-                {filters.length ? 'selected comments' : 'loaded comments'}
-              </span>
-            </div>
-            <div>
-              {#if grouped && inline}
-                <strong>{percent(repeats, inline)}%</strong><span>
-                  of comments with inline text in repeated-wording groups
-                </span>
-              {:else}
-                <span>
-                  {grouped
-                    ? 'No eligible inline text for wording analysis.'
-                    : 'Repeated wording analysis unavailable.'}
-                </span>
+          {#if findings[0]}
+            {const headline = $derived(findings[0])}
+            <section class="panel editorial-summary" aria-labelledby="overview-heading">
+              <p class="finding-context">
+                {filters.length
+                  ? `Filtered selection · ${matched.length.toLocaleString()} submissions`
+                  : dataset.partial
+                    ? 'Partial collection'
+                    : 'In this collection'}
+              </p>
+              <h2 id="overview-heading" tabindex="-1">{headline.text}</h2>
+              {#if headline.excerpt}<blockquote>“{headline.excerpt}”</blockquote>{/if}
+              {#if headline.family === 'wording'}
+                <p class="small muted">Similar wording alone cannot establish coordination or intent.</p>
               {/if}
-            </div>
-          </aside>
+              <button class="link finding-action" onclick={() => openFinding(headline)}>
+                {headline.action} →
+              </button>
+              <details>
+                <summary>How this was calculated</summary>
+                <p class="small muted">{headline.method}</p>
+              </details>
+            </section>
+          {:else}
+            <section class="overview-intro">
+              <h2 id="overview-heading" tabindex="-1">Collection summary</h2>
+              <p class="small muted">
+                {matched.length.toLocaleString()}
+                {filters.length ? 'selected' : 'loaded'} submissions.
+              </p>
+            </section>
+          {/if}
         {/if}
         <Timeline
           records={timelineBasis}
@@ -2345,57 +2410,28 @@
           analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
           bind:options={timeline}
           selectedDate={dateFilter}
-          {showComments}
+          showComments={browseSelection}
           compact={view === 'Overview'}
         />
         {#if view === 'Overview'}
-          <div class="overview-stories">
-            <section class="panel">
-              <div class="module-head">
-                <h2>How similar is the wording?</h2>
-                <button class="link" onclick={() => selectView('Repeated messages')}>View groups →</button>
-              </div>
-              {#if grouped && inline}
-                <p class="muted small">
-                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
-                  repeated-wording group.
-                </p>
-                {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
-                  <div class="distribution-row">
-                    <span>{row.label}</span>
-                    <div class="rank-track" aria-hidden="true">
-                      <i style:width={`${percent(row.count, inline)}%`}></i>
-                    </div>
-                    <strong>{percent(row.count, inline)}%</strong>
-                  </div>
-                {/each}
-                {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
-                {#if largestGroup}
-                  {const excerpt = $derived(byId.get(largestGroup.message.representative)?.text)}
-                  <div class="finding">
-                    <h3>Largest wording group</h3>
-                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
-                    <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
-                      View {largestGroup.count}
-                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
-                    </button>
-                  </div>
-                {/if}
-              {:else}
-                <p class="empty">
-                  {analysisBusy
-                    ? 'Wording analysis is in progress.'
-                    : grouped
-                      ? 'There is no eligible inline text in this selection.'
-                      : 'Repeated wording analysis is unavailable.'}
-                </p>
-              {/if}
-              <p class="muted small">
-                {matched.length - inline} without eligible inline text · {attachmentTotal}
-                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
-                this analysis.
-              </p>
+          {#if findings.length > 1}
+            <section class="panel supporting-findings" aria-labelledby="supporting-heading">
+              <h2 id="supporting-heading">Other findings</h2>
+              {#each findings.slice(1) as finding (finding.id)}
+                <article>
+                  <p>{finding.text}</p>
+                  <button class="link finding-action" onclick={() => openFinding(finding)}>
+                    {finding.action} →
+                  </button>
+                  <details>
+                    <summary>How this was calculated</summary>
+                    <p class="small muted">{finding.method}</p>
+                  </details>
+                </article>
+              {/each}
             </section>
+          {/if}
+          <div class="overview-stories">
             <section class="panel">
               <div class="module-head">
                 <h2>What themes appear?</h2>
@@ -2449,11 +2485,57 @@
                 <button class="link" onclick={showComments}>Browse comments →</button>
               {/if}
             </section>
+            <section class="panel">
+              <div class="module-head">
+                <h2>How similar is the wording?</h2>
+                <button class="link" onclick={() => selectView('Repeated messages')}>View groups →</button>
+              </div>
+              {#if grouped && inline}
+                <p class="muted small">
+                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
+                  repeated-wording group.
+                </p>
+                {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
+                  <div class="distribution-row">
+                    <span>{row.label}</span>
+                    <div class="rank-track" aria-hidden="true">
+                      <i style:width={`${percent(row.count, inline)}%`}></i>
+                    </div>
+                    <strong>{percent(row.count, inline)}%</strong>
+                  </div>
+                {/each}
+                {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
+                {#if largestGroup}
+                  {const excerpt = $derived(byId.get(largestGroup.message.representative)?.text)}
+                  <div class="finding">
+                    <h3>Largest wording group</h3>
+                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
+                    <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
+                      View {largestGroup.count}
+                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
+                    </button>
+                  </div>
+                {/if}
+              {:else}
+                <p class="empty">
+                  {analysisBusy
+                    ? 'Wording analysis is in progress.'
+                    : grouped
+                      ? 'There is no eligible inline text in this selection.'
+                      : 'Repeated wording analysis is unavailable.'}
+                </p>
+              {/if}
+              <p class="muted small">
+                {matched.length - inline} without eligible inline text · {attachmentTotal}
+                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
+                this analysis.
+              </p>
+            </section>
           </div>
           <section class="source-preview">
             <div class="module-head">
               <h2>Source comments</h2>
-              <button class="link" onclick={showComments}>
+              <button class="link" onclick={browseSelection}>
                 Browse {matched.length.toLocaleString()} comments →
               </button>
             </div>
