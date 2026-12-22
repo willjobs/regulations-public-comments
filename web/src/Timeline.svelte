@@ -12,6 +12,8 @@
     apply,
     grouped,
     selectedDate,
+    selectedCount,
+    undoDate,
     analysis,
     compact = false,
     showComments,
@@ -23,6 +25,8 @@
     apply: (filter: Filter) => void
     grouped: boolean
     selectedDate?: Filter
+    selectedCount?: number
+    undoDate?: () => void
     analysis?: AnalysisClient
     compact?: boolean
     showComments?: () => void
@@ -51,8 +55,16 @@
       [Infinity, -Infinity],
     ),
   )
+  let chartWidth = $state(0)
   let days = $derived(range[1] - range[0] + 1)
-  let interval = $derived(Math.max(width || (days <= 45 ? 1 : days <= 180 ? 7 : 30), Math.ceil(days / 366)))
+  let interval = $derived(
+    Math.max(
+      width || (days <= 45 ? 1 : days <= 180 ? 7 : 30),
+      Math.ceil(
+        days / (width || chartWidth >= 500 || !chartWidth ? 366 : Math.max(22, Math.floor(chartWidth / 12))),
+      ),
+    ),
+  )
   let groupLeaders = $derived.by(() => {
     const totals = new SvelteMap<string, number>()
     for (const record of records) {
@@ -150,7 +162,16 @@
       current = false
     }
   })
-  let axis = $derived(share ? 100 : Math.max(1, ...bins.map((bin) => bin.total)))
+  let peak = $derived(
+    bins.reduce<(typeof bins)[number] | undefined>(
+      (best, bin) => (!best || bin.total > best.total ? bin : best),
+      undefined,
+    ),
+  )
+  let axis = $derived(share ? 100 : Math.max(1, peak?.total ?? 0))
+  let uniquePeak = $derived(
+    peak && bins.filter((bin) => bin.total === peak?.total).length === 1 ? peak : undefined,
+  )
   function overlapsSelection(start: number, end: number) {
     const [selectedField, from, to] = selectedDate?.value.split('/') ?? []
     return selectedField === field && iso(start) <= to && iso(end) >= from
@@ -171,12 +192,36 @@
       <h2 id="activity-heading" tabindex="-1">
         {field === 'posted' ? 'When were comments posted?' : 'When were comments received?'}
       </h2>
-      <p class="muted">{records.length - dated.length} without a {field} date are excluded.</p>
+      {#if records.length > dated.length}
+        <p class="muted">
+          {records.length - dated.length}
+          {records.length - dated.length === 1 ? 'submission has' : 'submissions have'} no {field} date.
+        </p>
+      {/if}
     </div>
-    {#if showComments}<button class="link timeline-comments" onclick={showComments}>
+    {#if showComments && !selectedDate}<button class="link timeline-comments" onclick={showComments}>
         View comments →
       </button>{/if}
   </div>
+  {#if selectedDate}
+    <div class="controls date-selection">
+      <strong>{selectedDate.label}</strong>
+      {#if showComments && selectedCount !== undefined}
+        <button class="link" onclick={showComments}>View {selectedCount.toLocaleString()}</button>
+      {/if}
+      {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
+    </div>
+  {/if}
+  {#if uniquePeak && !share}
+    <p class="peak-date">
+      <button class="link" onclick={() => select(uniquePeak!.start, uniquePeak!.end)}>
+        Peak · {dateLabel(uniquePeak.start)}{uniquePeak.start !== uniquePeak.end
+          ? `–${dateLabel(uniquePeak.end)}`
+          : ''} · {uniquePeak.total.toLocaleString()}
+        {uniquePeak.total === 1 ? 'submission' : 'submissions'}
+      </button>
+    </p>
+  {/if}
   <details class="chart-options">
     <summary>Chart options</summary>
     <div class="controls">
@@ -224,9 +269,7 @@
       <button>Apply dates</button>
     </form>
   {/if}
-  {#if selectedDate}<p class="muted small">
-      Selected: {selectedDate.label}. The chart shows all dates within the other filters.
-    </p>{/if}
+  {#if selectedDate}<p class="muted small">The chart shows all dates within the other filters.</p>{/if}
   {#if bins.length}
     <div class="legend">
       {#each legend as item (item.id)}<span><i style:background={item.color}></i>{item.label}</span>{/each}
@@ -234,17 +277,19 @@
     <p class="muted small">
       {interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {share
         ? 'Share of dated records within each bin. Empty bins have no share.'
-        : `Peak bin: ${axis} submissions.`}
+        : !uniquePeak
+          ? `Peak bin: ${axis} submissions.`
+          : 'Counts by date.'}
     </p>
     <div class="chart-plot">
       <div class="chart-axis" aria-hidden="true">
         <span>{axis.toLocaleString()}{share ? '%' : ''}</span>
         <span>0</span>
       </div>
-      <div class="chart-scroll">
+      <div class="chart-scroll" bind:clientWidth={chartWidth}>
         <div
-          class="bars"
-          style:grid-template-columns={`repeat(${bins.length}, ${compact ? 'minmax(12px, 1fr)' : 'minmax(24px, 1fr)'})`}
+          class={['bars', { 'fit-bars': !width }]}
+          style:grid-template-columns={`repeat(${bins.length}, minmax(var(--bar-min, 24px), 1fr))`}
         >
           {#each bins as bin, i (bin.start)}
             {const label = $derived(
@@ -272,6 +317,9 @@
         </div>
       </div>
     </div>
+    {#if width && bins.length * 24 > chartWidth}
+      <p class="small muted">Scroll to see all dates, {dateLabel(range[0])}–{dateLabel(range[1])}.</p>
+    {/if}
     <details>
       <summary>Activity counts by date</summary>
       <div class="chart-scroll">

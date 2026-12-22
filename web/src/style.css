@@ -887,7 +887,8 @@ button.discussion-title {
 .overview-intro {
   grid-column: 1 / -1;
 }
-.editorial-summary, .supporting-findings {
+.editorial-summary,
+.supporting-findings {
   overflow-wrap: anywhere;
 }
 .editorial-summary {
@@ -1357,4 +1358,50 @@ button.discussion-title {
   font-size: 0.72rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.timeline.compact {
+  --bar-min: 0px;
+}
+.date-selection {
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  background: var(--sage);
+}
+.peak-date {
+  margin-block: 0.25rem;
+}
+.count-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block: 0.45rem;
+}
+.count-switch button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.topic-counts {
+  display: block;
+  color: var(--muted);
+  margin: 0.2rem 0 0;
+}
+.group-evidence {
+  margin: 0.1rem 0 0.7rem;
+}
+@media (max-width: 650px) {
+  .timeline .fit-bars {
+    --bar-min: 0px;
+    width: 100%;
+    gap: 1px;
+    padding-inline: 0.25rem;
+  }
+  .timeline .fit-bars .bar {
+    padding-inline: 0 1px;
+  }
+  .count-switch button {
+    flex: 1;
+    min-height: 44px;
+  }
 }

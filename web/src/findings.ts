@@ -209,7 +209,10 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
       id: 'missing-text',
       family: 'coverage',
       score: !inline ? 100 : 30,
-      text: records.length === 1 ? 'The selected submission has no inline text.' : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
+      text:
+        records.length === 1
+          ? 'The selected submission has no inline text.'
+          : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
       method: 'Wording and topic analysis use inline text. Attachment contents are outside this analysis.',
       evidence: { kind: 'records' },
       action: 'Browse source submissions',
@@ -220,7 +223,10 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
       id: 'attachments',
       family: 'coverage',
       score: 25,
-      text: records.length === 1 ? 'The selected submission lists attachments.' : `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
+      text:
+        records.length === 1
+          ? 'The selected submission lists attachments.'
+          : `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
       method:
         'Counts submissions with a positive attachment count. Attachment contents are outside this analysis.',
       evidence: { kind: 'attachments' },

@@ -75,7 +75,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await expect(
     page.getByRole('button', { name: /Please require a 60-day notice/, exact: false }),
   ).toHaveAttribute('aria-pressed', 'true')
-  await page.getByLabel('Count by').selectOption({ label: 'All submissions' })
+  await page.getByRole('button', { name: 'Submissions with text', exact: true }).click()
   await expect(page.getByText('Ranked by share of 37 submissions')).toBeVisible()
   await page
     .getByLabel('Active filters', { exact: true })
@@ -83,7 +83,9 @@ test('desktop analytical views, synchronized filters, original records, and down
     .click()
   await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.getByRole('button', { name: 'bill assistance', exact: true }).click()
-  await expect(page.getByText(/4 ranked example submissions shown in 3 results/)).toBeVisible()
+  await expect(
+    page.getByText(/4 ranked example submissions · 3 results with similar wording grouped/),
+  ).toBeVisible()
   await expect(page.getByText('SAMPLE-006', { exact: true })).toBeVisible()
   await page.getByText('1 more matching submission', { exact: true }).click()
   await expect(page.getByText('SAMPLE-001', { exact: true })).toBeVisible()
@@ -315,7 +317,7 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await expect(mode.getByRole('option', { name: /Keyword expression/ })).toHaveCount(1, { timeout: 30_000 })
   await mode.selectOption('fts')
   await page.getByLabel('Search inline text').fill('wetland OR bus')
-  await expect(page.getByText(/matching submissions shown in/)).toBeVisible()
+  await expect(page.getByText(/matching submissions · .* results with similar wording grouped/)).toBeVisible()
   await expect(page.getByText('SYN-00', { exact: true }).first()).toBeVisible()
   expect(resources.some((url) => url.endsWith('regulations_public_comments-2.0.0-py3-none-any.whl'))).toBe(
     true,

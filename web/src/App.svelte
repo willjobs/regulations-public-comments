@@ -279,7 +279,7 @@
       const id = message?.topic ?? unassigned
       const current = counts.get(id) ?? { submissions: 0, units: new Set<string>() }
       current.submissions++
-      if (distinct) current.units.add(message?.representative ?? record.id)
+      current.units.add(message?.representative ?? record.id)
       counts.set(id, current)
     }
     return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
@@ -288,15 +288,14 @@
         return {
           ...topic,
           submissions: current?.submissions ?? 0,
+          messages: current?.units.size ?? 0,
           count: (distinct ? current?.units.size : current?.submissions) ?? 0,
         }
       })
       .sort((a, b) => b.count - a.count)
   })
   let topicSummary = $derived(rankedTopics.find((topic) => topic.id === activeTopic))
-  let previewTopic = $derived(
-    topicSummary ?? rankedTopics.find((topic) => topic.id !== unassigned && topic.count),
-  )
+  let previewTopic = $derived(topicSummary?.count ? topicSummary : undefined)
   let topicPoints = $derived(
     (dataset?.messages ?? []).filter((message) => message.members.some((id) => topicBasisIds.has(id))),
   )
@@ -343,7 +342,7 @@
       .flatMap(
         (message) =>
           byId.get(message.representative) ??
-          topicBasis.find((record) => message.members.includes(record.id)) ??
+          byId.get(message.members.find((id) => topicBasisIds.has(id)) ?? '') ??
           [],
       ),
   )
@@ -1025,7 +1024,6 @@
     request = undefined
     issue = ''
     reset()
-    mode = 'smart'
     dataset = adapter.example()
     stage = 'topics'
   }
@@ -2309,6 +2307,17 @@
       {/if}
       <div class="sheet-actions">
         <button class="link" onclick={() => clear()}>Clear filters</button>
+        {#if queryDraft && filters.length}
+          <button
+            class="link"
+            onclick={() => {
+              setQuery('')
+              clear()
+            }}
+          >
+            Reset search and filters
+          </button>
+        {/if}
         <form method="dialog">
           <button class="primary">
             View {matched.length.toLocaleString()}
@@ -2322,7 +2331,7 @@
         <h2 id="share-title">Share this view</h2>
         <form method="dialog"><button aria-label="Close share">×</button></form>
       </div>
-      <p>Share a link to this collection and analysis view.</p>
+
       <div class="share-context">
         <h3>{dataset.title}</h3>
         <p>
@@ -2332,6 +2341,20 @@
         </p>
         {#if filters.length}<p>{filters.map((filter) => filter.label).join(' · ')}</p>{/if}
         {#if query}<p>Search: {query}</p>{/if}
+        <p class="small muted">
+          {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded submissions{dataset.partial
+            ? ' · Partial collection'
+            : ''}
+          {#if view === 'Topics' || view === 'Overview'}
+            · {distinct ? 'Distinct messages' : 'Submissions with text'}{/if}
+        </p>
+        {#if view === 'Comments' && query.trim() && query === queryDraft && !searchBusy && !searchIssue && !searchUnavailable && !unsupportedQuery}
+          <p class="small muted">
+            {returned.length.toLocaleString()}
+            {smartMode ? 'ranked submissions' : 'search matches'}
+          </p>
+        {/if}
+        {#if dataset.source}<p class="small"><a href={dataset.source}>Official source</a></p>{/if}
       </div>
       <label>
         Selection link <input readonly value={shareLink} onfocus={(event) => event.currentTarget.select()} />
@@ -2410,6 +2433,8 @@
           analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
           bind:options={timeline}
           selectedDate={dateFilter}
+          undoDate={() => clear('date')}
+          selectedCount={matched.length}
           showComments={browseSelection}
           compact={view === 'Overview'}
         />
@@ -2579,65 +2604,68 @@
                 <i style:width={`${percent(count, groupDenominator)}%`}></i>
               </span>
             </button>
+            {#if activeGroup?.message === message && activeGroup}
+              <div class="group-evidence panel">
+                <h3 id="group-evidence" tabindex="-1">
+                  {groupRepresentative &&
+                  !groupSubmissions.some((record) => record.id === groupRepresentative?.id)
+                    ? 'Example from the full group'
+                    : 'Representative comment'}
+                </h3>
+                {#if groupRepresentative}
+                  {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
+                      class="muted small"
+                    >
+                      This comment falls outside the matching submissions below.
+                    </p>{/if}
+                  <CommentCard record={groupRepresentative} expanded />
+                {:else}<p>Representative record is outside this collection.</p>{/if}
+                <div class="controls evidence-actions">
+                  <button
+                    disabled={groupFilter === activeGroup.message.groupId}
+                    onclick={() => filterGroup(activeGroup.message)}
+                  >
+                    Filter by this group
+                  </button>
+                  <button
+                    class="link"
+                    onclick={() => {
+                      filterGroup(activeGroup.message)
+                      showComments()
+                    }}
+                  >
+                    {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
+                  </button>
+                  <button
+                    class="link"
+                    onclick={() => {
+                      filterGroup(activeGroup.message)
+                      selectView('Timeline')
+                    }}
+                  >
+                    View group activity
+                  </button>
+                </div>
+                <h3>Matching submissions ({activeGroup.count})</h3>
+                {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
+                  <CommentCard {record} />
+                {/each}
+                {#if activeGroup.count > pageSize}
+                  <div class="controls pager">
+                    <button disabled={!groupPage} onclick={() => groupPage--}>Previous</button><span>
+                      Page {groupPage + 1}
+                    </span><button
+                      disabled={(groupPage + 1) * pageSize >= activeGroup.count}
+                      onclick={() => groupPage++}
+                    >
+                      Next
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
           {/each}
         </div>
-        {#if activeGroup}
-          <h3 id="group-evidence" tabindex="-1">
-            {groupRepresentative && !groupSubmissions.some((record) => record.id === groupRepresentative?.id)
-              ? 'Example from the full group'
-              : 'Representative comment'}
-          </h3>
-          {#if groupRepresentative}
-            {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
-                class="muted small"
-              >
-                This comment falls outside the matching submissions below.
-              </p>{/if}
-            <CommentCard record={groupRepresentative} expanded />
-          {:else}<p>Representative record is outside this collection.</p>{/if}
-          <div class="controls evidence-actions">
-            <button
-              disabled={groupFilter === activeGroup.message.groupId}
-              onclick={() => filterGroup(activeGroup.message)}
-            >
-              Filter by this group
-            </button>
-            <button
-              class="link"
-              onclick={() => {
-                filterGroup(activeGroup.message)
-                showComments()
-              }}
-            >
-              {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
-            </button>
-            <button
-              class="link"
-              onclick={() => {
-                filterGroup(activeGroup.message)
-                selectView('Timeline')
-              }}
-            >
-              View group activity
-            </button>
-          </div>
-          <h3>Matching submissions ({activeGroup.count})</h3>
-          {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
-            <CommentCard {record} />
-          {/each}
-          {#if activeGroup.count > pageSize}
-            <div class="controls pager">
-              <button disabled={!groupPage} onclick={() => groupPage--}>Previous</button><span>
-                Page {groupPage + 1}
-              </span><button
-                disabled={(groupPage + 1) * pageSize >= activeGroup.count}
-                onclick={() => groupPage++}
-              >
-                Next
-              </button>
-            </div>
-          {/if}
-        {/if}
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
@@ -2647,8 +2675,46 @@
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>
         {:else}
+          <div class="section-head topic-head">
+            <div>
+              <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
+              <p class="muted">
+                Ranked by share of {topicTotal.toLocaleString()}
+                {distinct ? 'distinct messages' : 'submissions with inline text'}. Shares compare across
+                topics. Each message has one primary topic and may discuss several issues.
+                {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
+              </p>
+            </div>
+            <div class="count-switch" role="group" aria-label="Count by">
+              <button aria-pressed={distinct} onclick={() => (distinct = true)}>Distinct messages</button>
+              <button aria-pressed={!distinct} onclick={() => (distinct = false)}>
+                Submissions with text
+              </button>
+            </div>
+          </div>
+          <div class="ranked">
+            {#each rankedTopics as item (item.id)}
+              <button
+                class="rank-row"
+                aria-pressed={activeTopic === item.id}
+                disabled={!item.count}
+                onclick={() => inspectTopic(item.id)}
+              >
+                <span>
+                  <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
+                  <small class="topic-counts">
+                    {item.submissions.toLocaleString()} submissions · {item.messages.toLocaleString()} distinct
+                    messages
+                  </small>
+                </span><strong>{percent(item.count, topicTotal)}%</strong>
+                <span class="rank-track" aria-hidden="true">
+                  <i style:width={`${percent(item.count, topicTotal)}%`} style:background={item.color}></i>
+                </span>
+              </button>
+            {/each}
+          </div>
           <div class="topic-layout">
-            <div class="panel topic-plot">
+            <div class="panel topic-plot" id="topic-plot" tabindex="-1" aria-label="Text similarity map">
               {#if points.length}
                 <TopicMap
                   {dataset}
@@ -2677,8 +2743,7 @@
               </div>
             </div>
             <aside class="panel topic-inspector" aria-label="Topic inspector">
-              {#if previewTopic}
-                {#if !activeTopic}<p class="small muted">Largest topic in this comparison</p>{/if}
+              {#if previewTopic && !inspected}
                 <h2 id="topic-evidence" tabindex="-1">
                   <i class="swatch" style:background={previewTopic.color}></i>{previewTopic.keywords.join(
                     ' · ',
@@ -2704,6 +2769,38 @@
                 >
                   {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching comments{/if}
                 </button>
+              {:else if inspected && selection}
+                {const message = $derived(index.get(selection))}
+                <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
+                <button
+                  class="link"
+                  onclick={() => {
+                    selection = undefined
+                    void focusHeading('topic-plot')
+                  }}
+                >
+                  Back to map
+                </button>
+                {#if message && message.members.length > 1}
+                  <p class="muted">
+                    Representative comment for {message.members.length} submissions with repeated wording.
+                  </p>
+                  <button class="link" onclick={() => inspectGroup(message)}>
+                    View repeated message group
+                  </button>
+                {:else}
+                  <p class="muted">This point represents one submission.</p>
+                {/if}
+                {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
+                    Example from outside the current selection.
+                  </p>{/if}
+                <CommentCard record={inspected} expanded />
+                {#if activeTopic}<button
+                    disabled={topicFilter === activeTopic}
+                    onclick={() => topic(activeTopic)}
+                  >
+                    Filter by this topic
+                  </button>{/if}
               {:else}
                 <h2>Explore a topic</h2>
                 <p class="muted">
@@ -2715,66 +2812,12 @@
               {/if}
             </aside>
           </div>
-          {#if inspected && selection}
-            {const message = $derived(index.get(selection))}
-            <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
-            {#if message && message.members.length > 1}
-              <p class="muted">
-                Representative comment for {message.members.length} submissions with repeated wording.
-              </p>
-              <button class="link" onclick={() => inspectGroup(message)}>View repeated message group</button>
-            {:else}
-              <p class="muted">This point represents one submission.</p>
-            {/if}
-            {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
-                Example from outside the current selection.
-              </p>{/if}
-            <CommentCard record={inspected} expanded />
-            {#if activeTopic}<button
-                disabled={topicFilter === activeTopic}
-                onclick={() => topic(activeTopic)}
-              >
-                Filter by this topic
-              </button>{/if}
-          {/if}
           {#if typeof dataset.provenance?.missingEmbeddings === 'number' && dataset.provenance.missingEmbeddings > 0}
             <p class="small muted">
               {dataset.provenance.missingEmbeddings} distinct messages lacked embeddings in this dataset.
             </p>
           {/if}
-          <div class="section-head topic-head">
-            <div>
-              <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
-              <p class="muted">
-                Ranked by share of {topicTotal}
-                {distinct ? 'distinct messages' : 'submissions with inline text'}. Shares compare across
-                topics. Each message has one primary topic and may discuss several issues.
-              </p>
-            </div>
-            <label>
-              Count by <select bind:value={distinct}>
-                <option value={true}>Distinct messages</option><option value={false}>All submissions</option>
-              </select>
-            </label>
-          </div>
-          <div class="ranked">
-            {#each rankedTopics as item (item.id)}
-              <button
-                class="rank-row"
-                aria-pressed={activeTopic === item.id}
-                disabled={!item.count}
-                onclick={() => inspectTopic(item.id)}
-              >
-                <span>
-                  <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
-                </span><strong>{item.count} · {percent(item.count, topicTotal)}%</strong>
-                <span class="rank-track" aria-hidden="true">
-                  <i style:width={`${percent(item.count, topicTotal)}%`} style:background={item.color}></i>
-                </span>
-              </button>
-            {/each}
-          </div>
-          {#if activeTopic && topicSummary?.submissions}
+          {#if activeTopic && topicSummary?.submissions && !selection}
             <h3>{topicLabel(dataset, activeTopic)}</h3>
             <div class="controls evidence-actions">
               {#if !selection}<button
@@ -2788,8 +2831,7 @@
                 class="link"
                 onclick={() => {
                   topic(activeTopic)
-                  view = 'Overview'
-                  void focusHeading('activity-heading')
+                  selectView('Timeline')
                 }}
               >
                 View topic activity
@@ -2859,27 +2901,30 @@
               Enable Smart search
             </button>
           {/if}
-          {#if dataset.origin === 'synthetic' && smartMode}
+          {#if dataset.origin === 'synthetic'}
             <p class="muted small">
-              Try a Smart search example:
+              Smart search in this example supports these preset queries:
               {#each Object.keys(dataset.smartQueries) as item (item)}<button
                   class="link example-query"
                   onclick={() => {
+                    mode = 'smart'
                     setQuery(item)
                   }}
                 >
                   {item}
                 </button>{/each}
             </p>
-            <button
-              class="link"
-              onclick={() => {
-                mode = 'exact'
-                commitQuery()
-              }}
-            >
-              Search all comment text
-            </button>
+            {#if smartMode}
+              <button
+                class="link"
+                onclick={() => {
+                  mode = 'exact'
+                  commitQuery()
+                }}
+              >
+                Search all comment text
+              </button>
+            {/if}
           {:else if smartMode}
             <p class="muted small">
               Smart search ranks up to 100 submissions using keyword and meaning matches.
@@ -2905,7 +2950,7 @@
                   ? 'ranked example submissions'
                   : 'ranked submissions'
                 : 'matching submissions'}{collapse && entryCount !== returned.length
-                ? ` shown in ${entryCount} results`
+                ? ` · ${entryCount} ${entryCount === 1 ? 'result' : 'results'} with similar wording grouped`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
           </p>
@@ -2935,6 +2980,8 @@
             class="empty"
           >
             No comments match this search and selection.
+            {#if query}<button class="link" onclick={() => setQuery('')}>Clear search</button>{/if}
+            {#if filters.length}<button class="link" onclick={() => clear()}>Remove filters</button>{/if}
           </p>{/if}
         {#each visibleEntries as members (members[0].id)}
           <CommentCard record={members[0]} query={query.trim()} evidence={hitEvidence.get(members[0].id)} />
