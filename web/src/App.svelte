@@ -340,6 +340,10 @@
           topics: stage === 'topics' ? dataset?.topics : undefined,
           grouped,
           postedEvidence: !dateFilter?.value.startsWith('received/'),
+          reportedTotal:
+            !filters.length && dataset?.origin === 'live' && typeof dataset.provenance?.expected === 'number'
+              ? dataset.provenance.expected
+              : undefined,
         })
       : [],
   )
@@ -2038,7 +2042,7 @@
                 ? 'Published snapshot'
                 : 'Local import'}
           · {records.length.toLocaleString()} loaded comments{#if dataset.snapshot}
-            · <time datetime={dataset.snapshot}>{dataset.snapshot}</time>{/if}{dataset.partial
+            {' · '}<time datetime={dataset.snapshot}>{dataset.snapshot}</time>{/if}{dataset.partial
             ? ' · Partial collection'
             : ''}
         </p>
@@ -2764,7 +2768,9 @@
                   )}
                 </h2>
                 <p>
-                  {previewTopic.submissions.toLocaleString()} comments in this topic within the current comparison.
+                  {previewTopic.submissions.toLocaleString()}
+                  {previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within the current
+                  comparison.
                 </p>
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
                 {#if example?.text}

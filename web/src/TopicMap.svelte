@@ -147,7 +147,10 @@
     <div class="section-head">
       <div>
         <h2>Text similarity</h2>
-        <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
+        <p class="muted">
+          {points.length}
+          {points.length === 1 ? 'distinct message' : 'distinct messages'} · {dataset.projection} projection
+        </p>
       </div>
       <a
         href="#topic-list"

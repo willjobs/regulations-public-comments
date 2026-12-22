@@ -1364,6 +1364,7 @@ button.discussion-title {
   --bar-min: 0px;
 }
 .date-selection {
+  margin-block: 0.35rem 0.6rem;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;
   background: var(--sage);

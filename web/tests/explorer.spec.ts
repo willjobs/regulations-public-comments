@@ -906,3 +906,19 @@ test('portrait topics put the counting basis before the map', async ({ page }) =
   ).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
+
+test.describe('portrait touch input', () => {
+  test.use({ viewport: { width: 360, height: 756 }, isMobile: true, hasTouch: true })
+
+  test('a bar tap brings its evidence and clear action into view', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox does not support mobile viewport emulation.')
+    await page.goto('./?data=example&view=timeline')
+    const bar = page.getByRole('button', { name: /^2025-04-06: 5 total/ })
+    await bar.tap()
+    await expect(bar).toHaveAttribute('aria-pressed', 'true')
+    const selection = page.getByRole('group', { name: 'Selected date' })
+    await expect(selection.getByRole('button', { name: 'View 5', exact: true })).toBeInViewport()
+    await selection.getByRole('button', { name: 'Clear date', exact: true }).tap()
+    await expect(bar).toHaveAttribute('aria-pressed', 'false')
+  })
+})

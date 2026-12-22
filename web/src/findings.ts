@@ -22,6 +22,7 @@ type Inputs = {
   topics?: Topic[]
   grouped: boolean
   postedEvidence: boolean
+  reportedTotal?: number
 }
 
 const number = new Intl.NumberFormat('en-US')
@@ -50,7 +51,14 @@ function leaders(counts: Map<string, number>) {
 }
 
 /** Summarize the exact analytical selection. Order and prose depend only on the input. */
-export function summarizeFindings({ records, index, topics, grouped, postedEvidence }: Inputs): Finding[] {
+export function summarizeFindings({
+  records,
+  index,
+  topics,
+  grouped,
+  postedEvidence,
+  reportedTotal,
+}: Inputs): Finding[] {
   const candidates: Finding[] = []
   const days = new Map<string, number>()
   const groups = new Map<string, number>()
@@ -234,6 +242,23 @@ export function summarizeFindings({ records, index, topics, grouped, postedEvide
     })
   }
 
+  if (
+    reportedTotal !== undefined &&
+    Number.isSafeInteger(reportedTotal) &&
+    reportedTotal > records.length &&
+    records.length
+  ) {
+    candidates.push({
+      id: 'collection-coverage',
+      family: 'coverage',
+      score: 90,
+      text: `This collection loaded ${number.format(records.length)} of ${number.format(reportedTotal)} API-reported public submissions.`,
+      method:
+        'Compares loaded records with the total reported by Regulations.gov for the collection request.',
+      evidence: { kind: 'records' },
+      action: 'Browse loaded submissions',
+    })
+  }
   if (organizations >= 3)
     candidates.push({
       id: 'organization-metadata',

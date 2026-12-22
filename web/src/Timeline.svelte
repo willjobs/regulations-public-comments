@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
   import type { AnalysisClient, DailyCounts } from './analysis'
   import { SvelteMap } from 'svelte/reactivity'
@@ -177,12 +178,16 @@
     return selectedField === field && iso(start) <= to && iso(end) >= from
   }
 
-  function select(start: number, end: number) {
+  let dateActions = $state<HTMLDivElement>()
+
+  async function select(start: number, end: number) {
     apply({
       category: 'date',
       value: `${field}/${iso(start)}/${iso(end)}`,
       label: `${field === 'posted' ? 'Posted' : 'Received'} ${iso(start)}${start !== end ? ` to ${iso(end)}` : ''}`,
     })
+    await tick()
+    dateActions?.focus()
   }
 </script>
 
@@ -203,15 +208,6 @@
         View comments →
       </button>{/if}
   </div>
-  {#if selectedDate}
-    <div class="controls date-selection">
-      <strong>{selectedDate.label}</strong>
-      {#if showComments && selectedCount !== undefined}
-        <button class="link" onclick={showComments}>View {selectedCount.toLocaleString()}</button>
-      {/if}
-      {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
-    </div>
-  {/if}
   {#if uniquePeak && !share}
     <p class="peak-date">
       <button class="link" onclick={() => select(uniquePeak!.start, uniquePeak!.end)}>
@@ -317,6 +313,21 @@
         </div>
       </div>
     </div>
+    {#if selectedDate}
+      <div
+        class="controls date-selection"
+        bind:this={dateActions}
+        tabindex="-1"
+        role="group"
+        aria-label="Selected date"
+      >
+        <strong>{selectedDate.label}</strong>
+        {#if showComments && selectedCount !== undefined}
+          <button class="link" onclick={showComments}>View {selectedCount.toLocaleString()}</button>
+        {/if}
+        {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
+      </div>
+    {/if}
     {#if width && bins.length * 24 > chartWidth}
       <p class="small muted">Scroll to see all dates, {dateLabel(range[0])}–{dateLabel(range[1])}.</p>
     {/if}
