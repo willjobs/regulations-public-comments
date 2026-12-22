@@ -12,19 +12,19 @@ test('published snapshot opens and exports without starting Python or calling th
   page.on('request', (request) => {
     if (/\/runtime\/|api\.regulations\.gov/.test(request.url())) background.push(request.url())
   })
-  await page.goto('./')
   const response = page.waitForResponse((reply) => new URL(reply.url()).pathname.endsWith('/example.json'))
+  await page.goto('./')
   await page.getByRole('button', { name: 'Open public snapshot' }).click()
   const dataset = readSnapshot(await (await response).json())
   await expect(page.getByRole('heading', { name: dataset.title })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Requested official record' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /Requested official record/ })).toHaveAttribute(
     'href',
     dataset.source!,
   )
   const group = dataset.messages
     .filter((message) => message.groupId)
     .sort((a, b) => b.members.length - a.members.length)[0]
-  await page.getByRole('button', { name: `View ${group.members.length} submissions` }).click()
+  await page.getByRole('button', { name: new RegExp(`View ${group.members.length} submissions`) }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeVisible()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(
@@ -39,9 +39,9 @@ test('published snapshot opens and exports without starting Python or calling th
   )
   await expect(page.locator('.results-head p strong')).toHaveText(String(expected.length))
   expect(expected.length).toBeGreaterThan(0)
-  await page.getByText('Download comments', { exact: true }).click()
+  await page.getByText('Export', { exact: true }).click()
   const pending = page.waitForEvent('download')
-  await page.locator('.dataset-head').getByRole('button', { name: 'JSON' }).click()
+  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
   const download = await pending
   expect(JSON.parse(await readFile((await download.path())!, 'utf8'))).toHaveLength(dataset.records.length)
   expect(background).toEqual([])
