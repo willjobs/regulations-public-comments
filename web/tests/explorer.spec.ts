@@ -29,14 +29,14 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.getByRole('button', { name: /View 16 submissions/ }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeFocused()
   await expect(page.getByText('SAMPLE-001', { exact: true }).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
   await page.getByRole('button', { name: /^2025-04-06: 5 total/ }).click()
   await expect(page.getByRole('button', { name: /^2025-04-06: 5 total/ })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
   await expect(page.getByRole('button', { name: /^2025-04-05: 4 total/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Repeated wording', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Repeated wording|Groups)$/ }).click()
   const group = page.getByRole('button', { name: /require a 60-day notice.*2 · 40%/ })
   await group.click()
   await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
@@ -48,7 +48,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await capture(page, info, 'form-letters')
   await page.getByRole('button', { name: /Remove date filter/ }).click()
   await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(page.getByText('10 distinct messages · Illustrative projection')).toBeVisible()
   await capture(page, info, 'topics')
@@ -74,8 +74,8 @@ test('desktop analytical views, synchronized filters, original records, and down
   ).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('Count by').selectOption({ label: 'All submissions' })
   await expect(page.getByText('Ranked by share of 37 submissions')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters' }).click()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.getByRole('button', { name: 'bill assistance', exact: true }).click()
   await expect(page.getByText(/4 ranked example submissions shown in 3 results/)).toBeVisible()
   await expect(page.getByText('SAMPLE-006', { exact: true })).toBeVisible()
@@ -244,7 +244,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await page.reload()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(
     page.getByLabel('Search mode').getByRole('option', { name: /Keyword expression/ }),
   ).toHaveCount(1, { timeout: 30_000 })
@@ -272,11 +272,11 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
   await expect(
     page.getByText('2 of 2 comments with inline text belong to a repeated-wording group.'),
   ).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -285,7 +285,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
     if (request.url().endsWith('model_quantized.onnx')) modelTransfers.push(request.url())
   })
   await page.reload()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -304,7 +304,7 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   const corpus = await readFile('../examples/analytics/synthetic.json')
   const input = page.locator('input[type=file]')
   await input.setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: corpus })
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   const mode = page.getByLabel('Search mode')
   await expect(mode.getByRole('option', { name: /Keyword expression/ })).toHaveCount(1, { timeout: 30_000 })
   await mode.selectOption('fts')
@@ -349,18 +349,18 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   })
   await expect(page.getByText(/Metadata only/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/1\s*comments? with attachments/)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: /^Filters(?: · \d+)?$/ }).click()
   await page.getByRole('combobox', { name: 'Attachments', exact: true }).selectOption('yes')
   await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
   await expect(page.getByText('1 of 2 loaded records')).toBeVisible()
   await expect(page.getByText('2 attachments', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Official comment' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: /^Filters(?: · \d+)?$/ }).click()
   await page.getByLabel('Parent document').selectOption('DOC-2')
   await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
   await expect(page.getByText('0 of 2 loaded records')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await page.getByLabel('Active filters', { exact: true }).getByRole('button', { name: 'Clear filters' }).click()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
   await input.setInputFiles({ name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from('[]') })
   await expect(page.getByText('0 of 0 loaded records')).toBeVisible()
@@ -403,7 +403,7 @@ test('a stalled or cancelled model leaves keyword browsing usable', async ({ pag
       buffer: Buffer.from(JSON.stringify([{ id: 'local-1', text: 'Glacial sediment monitoring.' }])),
     })
     await expect(page.getByText('Loading the local language model')).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Comments', exact: true }).click()
+    await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
     await page.getByLabel('Search mode').selectOption('fts')
     await page.getByLabel('Search inline text').fill('sediment AND monitoring')
     await expect(page.getByText('local-1', { exact: true })).toBeVisible()
@@ -587,7 +587,7 @@ test('local imports survive skip navigation and history traversal', async ({ pag
     location.hash = 'main'
   })
   await expect(page).toHaveURL(/#main$/)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.goBack()
   await expect(title).toBeVisible()
   await page.goForward()

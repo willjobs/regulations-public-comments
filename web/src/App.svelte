@@ -55,6 +55,8 @@
     topics: 'Topics and map ready',
   }
   let dataset = $state.raw<Dataset>()
+  const mobileViewNames = ['Summary', 'Dates', 'Groups', 'Topics', 'Records']
+  const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
   let view = $state<(typeof views)[number]>('Overview')
   let stage = $state<Stage>()
   let filters = $state<Filter[]>([])
@@ -1519,6 +1521,11 @@
           : 'No search matches',
   )
 
+  function openFilters() {
+    filterOpen = true
+    filterDialog?.showModal()
+  }
+
   function openExport() {
     exportScope = view === 'Comments' && queryDraft.trim() ? 'search' : filters.length ? 'selection' : 'all'
     exportDialog?.showModal()
@@ -1535,7 +1542,15 @@
   function selectView(next: typeof view) {
     if (next === view) return
     view = next
-    void focusHeading('view-start')
+    void focusHeading(
+      {
+        Overview: 'activity-heading',
+        Timeline: 'activity-heading',
+        'Repeated messages': 'groups-heading',
+        Topics: 'topics-heading',
+        Comments: 'comments-heading',
+      }[next],
+    )
   }
 
   async function exportComments(
@@ -2001,24 +2016,30 @@
     <div class="view-switch" bind:offsetHeight={stickyHeight}>
       <div class="workspace-toolbar">
         <nav class="analysis-tabs" aria-label="Analysis views">
-          {#each views as name (name)}
+          {#each views as name, i (name)}
             <button aria-current={view === name ? 'page' : undefined} onclick={() => selectView(name)}>
-              {name === 'Repeated messages' ? 'Repeated wording' : name}
+              <span class="desktop-view-name">
+                {name === 'Repeated messages' ? 'Repeated wording' : name}
+              </span>
+              <span class="mobile-view-name">
+                <span class="view-symbol" aria-hidden="true">{viewSymbols[i]}</span>
+                {mobileViewNames[i]}
+              </span>
             </button>
           {/each}
         </nav>
         <div class="controls workspace-actions">
           <button class="share-button" disabled={busy || !!pendingAnalysis} onclick={openShare}>Share</button>
+          <button
+            class="mobile-search"
+            onclick={() => {
+              view = 'Comments'
+              void focusHeading('comment-query')
+            }}
+          >
+            Search
+          </button>
           {#if view !== 'Comments'}
-            <button
-              class="mobile-search"
-              onclick={() => {
-                view = 'Comments'
-                void focusHeading('comment-query')
-              }}
-            >
-              Search
-            </button>
             <form
               class="toolbar-search"
               onsubmit={(event) => {
@@ -2040,25 +2061,28 @@
           {/if}
           <button
             onclick={() => {
-              filterOpen = true
-              filterDialog?.showModal()
+              openFilters()
             }}
           >
-            Filters
+            Filters{filters.length ? ` · ${filters.length}` : ''}
           </button>
           <button onclick={openExport}>Export</button>
         </div>
       </div>
-      <div class="filters" aria-label="Active filters">
+      <div
+        class:many-filters={filters.length + Number(!!query && view === 'Comments') > 1}
+        class="filters"
+        aria-label="Active filters"
+      >
         <strong aria-live="polite">
           {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded records
         </strong>
-        {#if query}
+        {#if query && view === 'Comments'}
           <button class="chip" onclick={() => setQuery('')} aria-label="Clear search">
             Comment search · {query} ×
           </button>
         {/if}
-        {#each filters as filter (filter.category)}
+        {#each filters as filter, i (filter.category)}
           {const label = $derived(
             filter.category === 'topic' && dataset?.topics.some((item) => item.id === filter.value)
               ? topicLabel(dataset, filter.value)
@@ -2066,6 +2090,7 @@
           )}
           <button
             class="chip"
+            class:latest-filter={i === filters.length - 1}
             aria-label={`Remove ${filter.category} filter: ${label}`}
             onclick={() => clear(filter.category)}
           >
@@ -2091,9 +2116,7 @@
           {#if view === 'Comments' && queryDraft.trim()}
             <label class="check">
               <input type="radio" bind:group={exportScope} value="search" disabled={!canExportSearch} />
-              {canExportSearch
-                ? `${sorted.length.toLocaleString()} search matches`
-                : 'Search matches unavailable'} · “{queryDraft}”
+              {searchExportLabel} · “{queryDraft}”
             </label>
           {/if}
           {#if filters.length}
@@ -2132,6 +2155,16 @@
         <form method="dialog"><button aria-label="Close filters">×</button></form>
       </div>
       {#if filterOpen}
+        {#if filters.length > 1 || (filters.length && query && view === 'Comments')}
+          <div class="controls active-filter-list" aria-label="Remove active filters">
+            {#if query && view === 'Comments'}
+              <button class="chip" onclick={() => setQuery('')}>Search · {query} ×</button>
+            {/if}
+            {#each filters as filter (filter.category)}
+              <button class="chip" onclick={() => clear(filter.category)}>{filter.label} ×</button>
+            {/each}
+          </div>
+        {/if}
         <p class="muted small">Filters intersect. Choosing another value in the same category replaces it.</p>
         <div class="controls">
           <label>
@@ -2267,7 +2300,6 @@
       </p>
     {/if}
 
-    <div id="view-start" tabindex="-1"></div>
     {#if view === 'Overview' || view === 'Timeline'}
       <section
         aria-label={view}
@@ -2437,7 +2469,7 @@
       </section>
     {:else if view === 'Repeated messages'}
       <section class="view" aria-label="Repeated wording">
-        <h2>Repeated wording</h2>
+        <h2 id="groups-heading" tabindex="-1">Repeated wording</h2>
         <p class="muted">
           Shares use {groupDenominator} submissions with inline text across groups. Date and other filters still
           apply. Group membership describes similar wording and cannot establish coordination or intent.
@@ -2502,7 +2534,6 @@
               onclick={() => {
                 filterGroup(activeGroup.message)
                 selectView('Timeline')
-                void focusHeading('activity-heading')
               }}
             >
               View group activity
@@ -2528,8 +2559,8 @@
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
+        <h2 id="topics-heading" tabindex="-1">Topics</h2>
         {#if stage !== 'topics'}
-          <h2>Topics</h2>
           <p class="empty">
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>
@@ -2548,7 +2579,7 @@
                   viewComments={viewMapComments}
                 />
               {:else}
-                <h2>Text similarity</h2>
+                <h3>Text similarity</h3>
                 <p class="empty">No similarity coordinates are available in this selection.</p>
               {/if}
               <div class="topic-legend" aria-label="Plotted topics">

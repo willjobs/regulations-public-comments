@@ -811,6 +811,9 @@ button.discussion-title {
   border-radius: 0;
   background: transparent;
 }
+.mobile-view-name {
+  display: none;
+}
 .workspace-toolbar nav button[aria-current] {
   border-color: var(--rust);
   background: transparent;
@@ -1181,19 +1184,73 @@ button.discussion-title {
     grid-column: 2;
     grid-row: 1 / span 2;
   }
+  html:has(.analysis-tabs) {
+    scroll-padding-bottom: calc(54px + env(safe-area-inset-bottom));
+  }
+  body:has(.analysis-tabs) footer {
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  }
+  .dataset-head {
+    padding-top: 0.45rem;
+  }
+  .dataset-head h1 {
+    margin-block: 0.15rem 0.3rem;
+    font-size: clamp(1.65rem, 6.8vw, 2.2rem);
+    overflow-wrap: anywhere;
+  }
+  .dataset-head .breadcrumb > :not(button) {
+    display: none;
+  }
+  .dataset-head .provenance {
+    margin-block: 0.3rem;
+  }
   .workspace-toolbar nav {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    position: fixed;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 0 -3px 12px #211c1412;
   }
   .workspace-toolbar nav button {
-    flex: none;
-    white-space: nowrap;
-    font-size: 0.82rem;
-    padding-inline: 0.45rem;
+    text-align: center;
+    min-height: 50px;
+    font-size: 0.75rem;
+    padding: 0.15rem;
+  }
+  .workspace-toolbar nav button[aria-current] {
+    background: var(--sage);
+  }
+  .desktop-view-name {
+    display: none;
+  }
+  .mobile-view-name,
+  .view-symbol {
+    display: block;
+  }
+  .view-symbol {
+    font-size: 1.15rem;
+    line-height: 1.2;
   }
   .workspace-actions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     min-width: 0;
+  }
+  .workspace-actions > button {
+    min-height: 44px;
+    flex: 1;
+  }
+  .filters.many-filters .chip:not(.latest-filter) {
+    display: none;
+  }
+  .filters .chip {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .workspace-actions .toolbar-search {
     display: none;

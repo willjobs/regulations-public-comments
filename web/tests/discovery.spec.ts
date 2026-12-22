@@ -62,11 +62,11 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: 'Recent activity', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
   await page.getByRole('button', { name: /Explore docket/ }).click()
-  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: /^(?:Overview|Summary)$/ })).toHaveAttribute(
     'aria-current',
     'page',
   )
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(page.locator('.record .original').first()).toHaveText(
     "A resident's view § 110. It’s important.",
   )

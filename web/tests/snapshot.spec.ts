@@ -30,7 +30,7 @@ test('published snapshot opens and exports without starting Python or calling th
   await expect(
     page.getByText(new RegExp(`distinct messages · ${dataset.projection} projection`)),
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   const original = dataset.records.find((record) => record.id === group.representative)!
   const phrase = /[A-Za-z]{4,}/.exec(original.text!)?.[0] ?? original.text!.trim().slice(0, 3)
   await page.getByLabel('Search inline text').fill(phrase)
@@ -59,7 +59,7 @@ test('published snapshot keeps its analysis through Smart search failure and ret
   const map = page.getByText(/distinct messages · (UMAP|PCA) projection/)
   await expect(map).toBeVisible()
   const caption = await map.textContent()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   const enable = page.getByRole('button', { name: 'Enable Smart search' })
   await enable.click()
   await expect(page.getByText(/runtime assets are unavailable/)).toBeVisible()
