@@ -92,7 +92,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await capture(page, info, 'comments')
   await page.getByText('Export 4 search matches', { exact: true }).click()
   let pending = page.waitForEvent('download')
-  await page.getByLabel('Format', { exact: true }).selectOption('json')
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
   await page.getByRole('button', { name: 'Download 4 submissions' }).click()
   let file = await pending
   expect(file.suggestedFilename()).toBe('public-comments-search.json')
@@ -104,7 +104,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.getByText('Export', { exact: true }).click()
   await page.getByRole('radio', { name: '40 loaded submissions' }).check()
   pending = page.waitForEvent('download')
-  await page.getByLabel('Format', { exact: true }).selectOption('json')
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
   await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   file = await pending
   expect(JSON.parse(await readFile((await file.path())!, 'utf8'))).toHaveLength(40)
@@ -332,7 +332,7 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await expect(page.getByRole('link', { name: 'Jump to topic list' })).toBeVisible()
   await page.getByText('Export', { exact: true }).click()
   const download = page.waitForEvent('download')
-  await page.getByLabel('Format', { exact: true }).selectOption('csv')
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('csv')
   await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const exportFile = await download
   const csv = await readFile((await exportFile.path())!, 'utf8')
@@ -489,7 +489,7 @@ test('opt-in large import and export with the runtime unavailable', async ({ pag
   const imported = performance.now()
   await page.getByText('Export', { exact: true }).click()
   const pending = page.waitForEvent('download')
-  await page.getByLabel('Format', { exact: true }).selectOption('json')
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
   await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const file = await pending
   const payload = await readFile((await file.path())!)
@@ -857,9 +857,52 @@ test('portrait findings open the exact supporting records', async ({ page }) => 
     'aria-current',
     'page',
   )
-  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeInViewport()
   for (const name of ['Summary', 'Dates', 'Groups', 'Topics', 'Records']) {
-    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport()
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('portrait export distinguishes search, filters, and loaded records', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=comments&q=libraries&mode=exact')
+  await expect(page.getByText('9 matching submissions', { exact: false }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Export comments' })
+  await expect(dialog.getByRole('radio', { name: /9 search matches/ })).toBeChecked()
+  await dialog.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  const pending = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download 9 submissions' }).click()
+  const file = await pending
+  expect(JSON.parse(await readFile((await file.path())!, 'utf8'))).toHaveLength(9)
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const group = page.getByRole('combobox', { name: 'Repeated-text group' })
+  await expect(group).toBeVisible()
+  expect((await group.boundingBox())!.x + (await group.boundingBox())!.width).toBeLessThan(390)
+  await group.selectOption('sample-group-1')
+  await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await expect(dialog.getByRole('radio', { name: /16 submissions matching filters/ })).toBeVisible()
+  await dialog.getByRole('radio', { name: '40 loaded submissions' }).check()
+  const pendingAll = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download 40 submissions' }).click()
+  const all = await pendingAll
+  expect(all.suggestedFilename()).toBe('public-comments-all.json')
+  expect(JSON.parse(await readFile((await all.path())!, 'utf8'))).toHaveLength(40)
+})
+
+test('portrait topics put the counting basis before the map', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=topics')
+  const list = page.getByRole('heading', { name: 'Topics in this selection' })
+  const map = page.getByRole('heading', { name: 'Text similarity' })
+  expect((await list.boundingBox())!.y).toBeLessThan((await map.boundingBox())!.y)
+  await expect(page.getByText(/Ranked by share of 10 distinct messages/)).toBeVisible()
+  await page.getByRole('button', { name: 'Submissions with text', exact: true }).click()
+  await expect(page.getByText(/Ranked by share of 37 submissions/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /rate increases.*18 submissions.*3 distinct messages.*48.6%/ }),
+  ).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
