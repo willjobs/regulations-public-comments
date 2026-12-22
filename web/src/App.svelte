@@ -2326,6 +2326,12 @@
           </label>
         </div>
       {/if}
+      {#if view === 'Comments' && queryDraft.trim()}
+        <p class="small muted">
+          {matched.length.toLocaleString()}
+          {matched.length === 1 ? 'submission matches' : 'submissions match'} these filters before search.
+        </p>
+      {/if}
       <div class="sheet-actions">
         <button class="link" onclick={() => clear()}>Clear filters</button>
         {#if queryDraft && filters.length}
@@ -2341,8 +2347,12 @@
         {/if}
         <form method="dialog">
           <button class="primary">
-            View {matched.length.toLocaleString()}
-            {matched.length === 1 ? 'submission' : 'submissions'}
+            {#if view === 'Comments' && queryDraft.trim()}
+              View search results
+            {:else}
+              View {matched.length.toLocaleString()}
+              {matched.length === 1 ? 'submission' : 'submissions'}
+            {/if}
           </button>
         </form>
       </div>
@@ -2693,9 +2703,9 @@
             <div>
               <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
               <p class="muted">
-                Ranked by share of {topicTotal.toLocaleString()}
-                {distinct ? 'distinct messages' : 'submissions with inline text'}. Shares compare across
-                topics. Each message has one primary topic and may discuss several issues.
+                Ranked by share of {`${topicTotal.toLocaleString()} ${distinct ? 'distinct messages' : 'submissions with inline text'}`}.
+                Shares compare across topics. Each message has one primary topic and may discuss several
+                issues.
                 {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
               </p>
             </div>
@@ -2717,8 +2727,9 @@
                 <span>
                   <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
                   <small class="topic-counts">
-                    {item.submissions.toLocaleString()} submissions · {item.messages.toLocaleString()} distinct
-                    messages
+                    {item.submissions.toLocaleString()}
+                    {item.submissions === 1 ? 'submission' : 'submissions'} · {item.messages.toLocaleString()}
+                    {item.messages === 1 ? 'distinct message' : 'distinct messages'}
                   </small>
                 </span><strong>{percent(item.count, topicTotal)}%</strong>
                 <span class="rank-track" aria-hidden="true">
@@ -3020,18 +3031,20 @@
                 {members.length - 1} more matching {members.length === 2 ? 'submission' : 'submissions'}
               </summary>
               {#if expandedResult === members[0].id}
-                {#each members.slice(1 + expandedResultPage * pageSize, 1 + (expandedResultPage + 1) * pageSize) as record (record.id)}
+                {const remainingPages = $derived(Math.ceil((members.length - 1) / pageSize))}
+                {const resultPage = $derived(Math.min(expandedResultPage, remainingPages - 1))}
+                {#each members.slice(1 + resultPage * pageSize, 1 + (resultPage + 1) * pageSize) as record (record.id)}
                   <CommentCard {record} query={query.trim()} evidence={hitEvidence.get(record.id)} />
                 {/each}
-                {#if members.length - 1 > pageSize}
+                {#if remainingPages > 1}
                   <div class="controls pager">
-                    <button disabled={!expandedResultPage} onclick={() => expandedResultPage--}>
+                    <button disabled={!resultPage} onclick={() => (expandedResultPage = resultPage - 1)}>
                       Previous
                     </button>
-                    <span>Page {expandedResultPage + 1} of {Math.ceil((members.length - 1) / pageSize)}</span>
+                    <span>Page {resultPage + 1} of {remainingPages}</span>
                     <button
-                      disabled={(expandedResultPage + 1) * pageSize >= members.length - 1}
-                      onclick={() => expandedResultPage++}
+                      disabled={resultPage + 1 >= remainingPages}
+                      onclick={() => (expandedResultPage = resultPage + 1)}
                     >
                       Next
                     </button>

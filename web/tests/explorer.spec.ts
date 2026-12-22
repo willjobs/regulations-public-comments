@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -468,7 +468,7 @@ test('resume backfills records after a transient checkpoint write failure', asyn
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
 })
 
-test('opt-in large import and export with the runtime unavailable', async ({ page }) => {
+test('opt-in large import and export with the runtime unavailable', async ({ page }, info) => {
   test.skip(process.env.EXPLORER_TEST_LARGE !== '1', 'Set EXPLORER_TEST_LARGE=1 to run the export workload.')
   test.setTimeout(90_000)
   const count = 10_000
@@ -479,17 +479,16 @@ test('opt-in large import and export with the runtime unavailable', async ({ pag
   }))
   await page.route('**/runtime/**', (route) => route.abort())
   await page.goto('./')
+  await mkdir(info.outputDir, { recursive: true })
+  const filename = info.outputPath('synthetic-large.json')
+  await writeFile(filename, JSON.stringify(rows))
   const started = performance.now()
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'synthetic-large.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(rows)),
-  })
+  await page.locator('input[type=file]').setInputFiles(filename, { timeout: 25_000 })
   await expect(page.getByText(/10,?000 of 10,?000 loaded records/)).toBeVisible({ timeout: 25_000 })
   const imported = performance.now()
   await page.getByText('Export', { exact: true }).click()
-  const pending = page.waitForEvent('download')
   await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  const pending = page.waitForEvent('download', { timeout: 25_000 })
   await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const file = await pending
   const payload = await readFile((await file.path())!)
