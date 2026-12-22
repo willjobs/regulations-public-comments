@@ -2042,9 +2042,9 @@
                 ? 'Published snapshot'
                 : 'Local import'}
           · {records.length.toLocaleString()} loaded comments{#if dataset.snapshot}
-            {' · '}<time datetime={dataset.snapshot}>{dataset.snapshot}</time>{/if}{dataset.partial
-            ? ' · Partial collection'
-            : ''}
+            <span>
+              &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
+            </span>{/if}{dataset.partial ? ' · Partial collection' : ''}
         </p>
         {#if dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
