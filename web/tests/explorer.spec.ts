@@ -881,7 +881,7 @@ test('portrait export distinguishes search, filters, and loaded records', async 
   await expect(group).toBeVisible()
   expect((await group.boundingBox())!.x + (await group.boundingBox())!.width).toBeLessThan(390)
   await group.selectOption('sample-group-1')
-  await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
+  await page.getByRole('button', { name: 'View search results' }).click()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await expect(dialog.getByRole('radio', { name: /16 submissions matching filters/ })).toBeVisible()
   await dialog.getByRole('radio', { name: '40 loaded submissions' }).check()

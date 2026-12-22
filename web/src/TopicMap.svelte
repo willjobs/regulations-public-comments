@@ -18,8 +18,8 @@
     representatives: Map<string, CommentRecord>
     selected?: string
     selectedTopic?: string
-    inspect: (message: Message) => void
-    selectTopics: (topic: string) => void
+    inspect?: (message: Message) => void
+    selectTopics?: (topic: string) => void
     viewComments?: (bounds: MapArea) => void
     compact?: boolean
   } = $props()
@@ -118,7 +118,7 @@
       const { x, y } = coordinates(event)
       if (Math.hypot(x - tapStart.x, y - tapStart.y) < 12) {
         const message = nearest(x, y, event.pointerType === 'touch' ? 22 : 15)
-        if (message) inspect(message)
+        if (message) inspect?.(message)
       }
       tapStart = undefined
     }
@@ -243,14 +243,14 @@
             <button
               class="link"
               aria-pressed={selected === message.representative}
-              onclick={() => inspect(message)}
+              onclick={() => inspect?.(message)}
             >
               {commentExcerpt(
                 representatives.get(message.representative)?.text ?? message.representative,
                 90,
               )}
             </button>
-            <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
+            <button class="chip" onclick={() => selectTopics?.(message.topic ?? unassigned)}>
               Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
             </button>
           </li>

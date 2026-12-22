@@ -4,7 +4,7 @@
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
-  import type { Collection, Dataset, Message, Source, Stage } from './contracts'
+  import type { Collection, CommentRecord, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
   import ActivityPreview from './ActivityPreview.svelte'
@@ -252,12 +252,27 @@
       .filter((group) => group.count)
       .sort((a, b) => b.count - a.count),
   )
-  let largestGroup = $derived(
-    allGroups
-      .map((message) => ({ message, count: selectionGroupCounts.get(message.groupId!) ?? 0 }))
-      .filter((group) => group.count)
-      .sort((a, b) => b.count - a.count)[0],
-  )
+  let largestGroup = $derived.by(() => {
+    let largest: { message: Message; count: number; tied: boolean } | undefined
+    for (const message of allGroups) {
+      const count = selectionGroupCounts.get(message.groupId!) ?? 0
+      if (!count) continue
+      if (!largest || count > largest.count) largest = { message, count, tied: false }
+      else if (count === largest.count) largest.tied = true
+    }
+    return largest
+  })
+  let largestGroupExample = $derived.by(() => {
+    if (!largestGroup || largestGroup.tied) return
+    const message = largestGroup.message
+    let example: CommentRecord | undefined
+    for (const record of matched) {
+      if (index.get(record.id)?.groupId !== message.groupId || !record.text) continue
+      if (record.id === message.representative) return record
+      if (!example || record.id < example.id) example = record
+    }
+    return example
+  })
   let activeGroup = $derived(
     rankedGroups.find((group) => group.message.groupId === (inspectedGroupId ?? groupFilter)),
   )
@@ -916,7 +931,7 @@
         selectView('Topics')
         return
       case 'dates':
-        timeline = { ...timeline, field: 'posted' }
+        timeline = { ...timeline, field: 'posted', width: 1, share: false }
         selectView('Timeline')
         return
       case 'group': {
@@ -944,8 +959,10 @@
   }
 
   function viewMapComments(bounds: MapArea) {
+    // The map compares all topics across the remaining filters.
+    if (topicFilter) clear('topic')
     apply(mapAreaFilter(bounds))
-    showComments()
+    browseSelection()
   }
 
   function apply(filter: Filter) {
@@ -2469,18 +2486,7 @@
                 </p>
                 <div class="overview-topics">
                   {#if points.length}
-                    <TopicMap
-                      {dataset}
-                      {points}
-                      representatives={byId}
-                      selectedTopic={activeTopic}
-                      inspect={(message) => {
-                        view = 'Topics'
-                        inspect(message)
-                      }}
-                      selectTopics={inspectTopic}
-                      compact
-                    />
+                    <TopicMap {dataset} {points} representatives={byId} selectedTopic={activeTopic} compact />
                   {/if}
                   <ul class="topic-preview-list">
                     {#each rankedTopics.filter((item) => item.count).slice(0, 5) as item (item.id)}
@@ -2530,8 +2536,12 @@
                   </div>
                 {/each}
                 {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
-                {#if largestGroup}
-                  {const excerpt = $derived(byId.get(largestGroup.message.representative)?.text)}
+                {#if largestGroup?.tied}
+                  <p class="small muted">
+                    Several wording groups tie at {largestGroup.count.toLocaleString()} submissions each.
+                  </p>
+                {:else if largestGroup}
+                  {const excerpt = $derived(largestGroupExample?.text)}
                   <div class="finding">
                     <h3>Largest wording group</h3>
                     {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
@@ -2730,6 +2740,10 @@
                 <h3>Text similarity</h3>
                 <p class="empty">No similarity coordinates are available in this selection.</p>
               {/if}
+              {#if topicFilter}<p class="small muted">
+                  The map compares all topics. Opening an area replaces the topic filter with the selected
+                  area.
+                </p>{/if}
               <div class="topic-legend" aria-label="Plotted topics">
                 {#each plottedTopics as item (item.id)}
                   <button
