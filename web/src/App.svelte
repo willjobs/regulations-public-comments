@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte'
-  import { SvelteMap, SvelteURL, SvelteURLSearchParams } from 'svelte/reactivity'
+  import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
   import type { Collection, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
-  import { readSnapshot, snapshotFilename } from './snapshot'
   import Discovery from './Discovery.svelte'
+  import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
-  import { loadFeatured } from './discovery'
+  import { loadFeatured, loadPublishedSnapshot } from './discovery'
   import {
     commentExcerpt,
     countUnits,
@@ -29,6 +29,10 @@
 
   import {
     datasetVersion,
+    analysisLevel,
+    analysisSelectionKeys,
+    analysisVersion,
+    invalidSelection,
     timelineDefaults,
     readCollectionSpec,
     readSelection,
@@ -85,6 +89,9 @@
   let featuredId = $state<string | undefined>()
   let latestScope = $state(false)
   let showSyntheticExample = $state(false)
+  let sample = $derived(
+    showSyntheticExample && !import.meta.env.EXPLORER_HAS_SNAPSHOT ? adapter.example() : undefined,
+  )
   let snapshotLoading = $state(false)
   let snapshotError = $state('')
   let snapshotController: AbortController | undefined
@@ -117,7 +124,6 @@
   const importFiles = new SvelteMap<string, File>()
   let observedUrl = ''
   let missingImport = $state<{ id: string; selection: string }>()
-  let linkedVersion = $state<string | null>(null)
   let timeline = $state({ ...timelineDefaults })
   let refreshFor = $state('')
   let refreshStatus = $state('')
@@ -132,7 +138,20 @@
   let pendingLink = $state.raw<{ params: URLSearchParams; spec: CollectionSpec }>()
   let checkingCollectionCache = $state(false)
   let shareStatus = $state('')
-  let shareFallback = $state('')
+  let shareLink = $state('')
+  let menuOpen = $state(false)
+  let shareDialog = $state<HTMLDialogElement>()
+  let filterDialog = $state<HTMLDialogElement>()
+  let filterOpen = $state(false)
+  let savedDialog: HTMLDialogElement
+  let restoreIssue = $state('')
+  let pendingAnalysis = $state.raw<{
+    params: URLSearchParams
+    level: NonNullable<ReturnType<typeof analysisLevel>>
+  }>()
+  let expandedResult = $state('')
+  let expandedResultPage = $state(0)
+  let importLink = $state<URLSearchParams>()
   try {
     const storedKey = localStorage.getItem(keyName) ?? ''
     key = storedKey
@@ -201,7 +220,6 @@
     const end = start + pageSize
     return entries ? entries.slice(start, end) : sorted.slice(start, end).map((record) => [record])
   })
-  let versionMismatch = $derived(!!dataset && !!linkedVersion && datasetVersion(dataset) !== linkedVersion)
   let groupFilter = $derived(filters.find((filter) => filter.category === 'group')?.value)
   let topicFilter = $derived(filters.find((filter) => filter.category === 'topic')?.value)
   let unavailableSelection = $derived(
@@ -247,25 +265,47 @@
   let topicBasisIds = $derived(new Set(topicBasis.map((record) => record.id)))
   let activeTopic = $derived(inspectedTopicId ?? topicFilter)
   let topicTotal = $derived(countUnits(topicBasis, index, distinct))
-  let rankedTopics = $derived(
-    [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
+  let rankedTopics = $derived.by(() => {
+    const counts = new SvelteMap<string, { submissions: number; units: Set<string> }>()
+    for (const record of topicBasis) {
+      if (!record.text) continue
+      const message = index.get(record.id)
+      const id = message?.topic ?? unassigned
+      const current = counts.get(id) ?? { submissions: 0, units: new Set<string>() }
+      current.submissions++
+      if (distinct) current.units.add(message?.representative ?? record.id)
+      counts.set(id, current)
+    }
+    return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
       .map((topic) => {
-        const submissions = topicBasis.filter(
-          (record) => record.text && (index.get(record.id)?.topic ?? unassigned) === topic.id,
-        )
+        const current = counts.get(topic.id)
         return {
           ...topic,
-          submissions: submissions.length,
-          count: distinct ? countUnits(submissions, index, true) : submissions.length,
+          submissions: current?.submissions ?? 0,
+          count: (distinct ? current?.units.size : current?.submissions) ?? 0,
         }
       })
-      .sort((a, b) => b.count - a.count),
-  )
+      .sort((a, b) => b.count - a.count)
+  })
   let topicSummary = $derived(rankedTopics.find((topic) => topic.id === activeTopic))
+  let previewTopic = $derived(
+    topicSummary ?? rankedTopics.find((topic) => topic.id !== unassigned && topic.count),
+  )
   let topicPoints = $derived(
     (dataset?.messages ?? []).filter((message) => message.members.some((id) => topicBasisIds.has(id))),
   )
+  let previewExample = $derived(topicPoints.find((message) => message.topic === previewTopic?.id))
   let points = $derived(topicPoints.filter((message) => message.point))
+  let plottedTopics = $derived.by(() => {
+    const counts = new SvelteMap<string, number>()
+    for (const message of points) {
+      const id = message.topic ?? unassigned
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    return rankedTopics.flatMap((topic) =>
+      counts.has(topic.id) ? [{ ...topic, count: counts.get(topic.id)! }] : [],
+    )
+  })
   let inspected = $derived(
     selection
       ? (byId.get(selection) ??
@@ -366,7 +406,8 @@
   )
 
   $effect(() => {
-    if (!navigationReady || navigationKey === lastNavigation) return
+    if (!navigationReady || (busy && pendingLink) || pendingAnalysis || navigationKey === lastNavigation)
+      return
     const local = dataset && !shareableDataset
     const url = untrack(() => (local ? selectionUrl(new URLSearchParams()) : shareUrl()))
     const state = local
@@ -376,13 +417,37 @@
     observedUrl = location.href
     lastNavigation = navigationKey
     shareStatus = ''
-    shareFallback = ''
   })
 
   function restoreSelection(params: URLSearchParams) {
     if (!dataset) return
     clearTimeout(queryTimer)
-    const restored = readSelection(params, dataset)
+    expandedResult = ''
+    pendingAnalysis = undefined
+    const version = params.get('version')
+    const changed = !!version && version !== datasetVersion(dataset)
+    const safe = new SvelteURLSearchParams(params)
+    const level = analysisLevel(params)
+    const expected = params.get('analysis')
+    const readyForSelection = level === 'groups' ? grouped : stage === 'topics'
+    const analysisChanged = !!(
+      expected &&
+      level &&
+      readyForSelection &&
+      expected !== analysisVersion(dataset, level)
+    )
+    if (changed || analysisChanged || (level && !readyForSelection)) {
+      for (const key of [...analysisSelectionKeys, 'page', 'groupPage', 'topicPage']) safe.delete(key)
+    }
+    if (!changed && level && !readyForSelection) pendingAnalysis = { params, level }
+    const restored = readSelection(safe, dataset)
+    restoreIssue = changed
+      ? 'This collection differs from the shared version. Group, topic, map and message selections were cleared.'
+      : analysisChanged
+        ? 'This analysis differs from the shared version. Group, topic, map and message selections were cleared.'
+        : invalidSelection(params)
+          ? 'Some options in this link are invalid. The available selection has been restored.'
+          : ''
     view = restored.view
     filters = restored.filters
     query = restored.query
@@ -397,9 +462,36 @@
     groupPage = restored.groupPage
     topicPage = restored.topicPage
     timeline = restored.timeline
-    linkedVersion = params.get('version')
     queryDraft = query
   }
+
+  $effect(() => {
+    const current = dataset
+    const pending = pendingAnalysis
+    if (!current || !pending || !(pending.level === 'groups' ? grouped : stage === 'topics')) return
+    untrack(() => {
+      pendingAnalysis = undefined
+      const expected = pending.params.get('analysis')
+      if (expected && analysisVersion(current, pending.level) !== expected) {
+        restoreIssue =
+          'This analysis differs from the shared version. Group, topic, map and message selections were cleared.'
+        return
+      }
+      const restored = readSelection(pending.params, current)
+      const isAnalysisFilter = (filter: Filter) =>
+        analysisSelectionKeys.some((key) => key === filter.category)
+      filters = [
+        ...filters.filter((filter) => !isAnalysisFilter(filter)),
+        ...restored.filters.filter(isAnalysisFilter),
+      ]
+      selection = restored.selection
+      inspectedGroupId = restored.inspectedGroupId
+      inspectedTopicId = restored.inspectedTopicId
+      groupPage = restored.groupPage
+      topicPage = restored.topicPage
+      page = restored.page
+    })
+  })
 
   function restoreLocation() {
     const url = new URL(location.href)
@@ -407,6 +499,12 @@
     observedUrl = url.href
     const params = url.searchParams
     const local = history.state?.explorer
+    importLink = undefined
+    if (params.has('format') && params.get('format') !== '1') {
+      home()
+      entryError = 'This shared view uses an unsupported link format.'
+      return
+    }
     if (!local && url.hash && previous?.search === url.search && previous.hash !== url.hash) {
       if (dataset?.origin === 'import')
         history.replaceState(
@@ -416,7 +514,7 @@
       return
     }
     shareStatus = ''
-    shareFallback = ''
+    shareLink = ''
     if (local) {
       if (dataset?.origin !== 'import' || local.id !== localDatasetId) {
         home()
@@ -425,6 +523,14 @@
         if (imported) readImport(imported)
       }
       restoreSelection(new URLSearchParams(local.selection))
+    } else if (params.get('data') === 'import') {
+      if (dataset?.origin === 'import' && params.get('version') === datasetVersion(dataset))
+        restoreSelection(params)
+      else {
+        home()
+        if (/^1-\d+-[a-z0-9]+$/.test(params.get('version') ?? '')) importLink = params
+        else entryError = 'This imported collection link is invalid.'
+      }
     } else if (params.get('data') === 'example') {
       if (dataset?.origin !== 'synthetic') openExample()
       restoreSelection(params)
@@ -497,9 +603,9 @@
     }
   }
 
-  function versionedSelection(version = linkedVersion) {
+  function versionedSelection() {
     const params = new SvelteURLSearchParams(navigation)
-    if (dataset && (!busy || version)) params.set('version', version ?? datasetVersion(dataset))
+    if (dataset && !busy) params.set('version', datasetVersion(dataset))
     return params
   }
 
@@ -507,17 +613,58 @@
     return selectionUrl(versionedSelection())
   }
 
-  async function copySelectionLink() {
+  function openShare() {
+    if (!dataset) return
     if (queryDraft !== query) commitQuery()
-    const url = new SvelteURL(location.href)
-    url.search = versionedSelection(null).toString()
-    url.hash = ''
+    const params = versionedSelection()
+    params.set('format', '1')
+    if (dataset.origin === 'import') {
+      // Keep locally sourced filter values, identifiers and search text out of portable URLs.
+      for (const key of [
+        'q',
+        'topic',
+        'group',
+        'parent',
+        'organization',
+        'message',
+        'inspectGroup',
+        'inspectTopic',
+        'area',
+        'page',
+        'groupPage',
+        'topicPage',
+      ])
+        params.delete(key)
+      params.set('data', 'import')
+    }
+    const level = analysisLevel(params)
+    if (level && (level === 'groups' ? grouped : stage === 'topics'))
+      params.set('analysis', analysisVersion(dataset, level))
+    shareLink = new URL(location.pathname + '?' + params.toString(), location.origin).href
+    shareStatus = ''
+    shareDialog?.showModal()
+  }
+
+  async function copySelectionLink() {
     try {
-      await navigator.clipboard.writeText(url.href)
+      await navigator.clipboard.writeText(shareLink)
       shareStatus = 'Link copied.'
     } catch {
-      shareFallback = url.href
+      const field = shareDialog?.querySelector('input')
+      field?.focus()
+      field?.select()
       shareStatus = 'Select and copy this link.'
+    }
+  }
+
+  async function openSavedCollection() {
+    try {
+      const saved = await loadCheckpoint()
+      if (!saved) return
+      goHome()
+      restoreCheckpoint(saved)
+    } catch {
+      storeIssue = 'The saved collection could not be opened.'
     }
   }
 
@@ -735,8 +882,6 @@
   })
 
   function showComments() {
-    setQuery('')
-    sort = 'relevance'
     collapse = false
     page = 0
     view = 'Comments'
@@ -749,6 +894,7 @@
   }
 
   function apply(filter: Filter) {
+    if (analysisSelectionKeys.some((key) => key === filter.category)) pendingAnalysis = undefined
     filters = [...filters.filter((current) => current.category !== filter.category), filter]
     page = 0
     groupPage = 0
@@ -756,6 +902,7 @@
   }
 
   function clear(category?: Category) {
+    if (!category || analysisSelectionKeys.some((key) => key === category)) pendingAnalysis = undefined
     filters = category ? filters.filter((filter) => filter.category !== category) : []
     page = 0
     groupPage = 0
@@ -793,12 +940,14 @@
     savingRefresh = false
     refreshIssue = ''
     updatesAvailable = false
-    linkedVersion = null
+    pendingAnalysis = undefined
+    expandedResult = ''
+    restoreIssue = ''
     timeline = { ...timelineDefaults }
     pendingLink = undefined
     checkingCollectionCache = false
     shareStatus = ''
-    shareFallback = ''
+    shareLink = ''
     snapshotError = ''
     snapshotController?.abort()
     snapshotController = undefined
@@ -825,11 +974,7 @@
     stage = 'topics'
   }
 
-  async function openSnapshot(
-    link?: URLSearchParams,
-    selectedId = link?.get('featured') ?? undefined,
-    openComments = false,
-  ) {
+  async function openSnapshot(link?: URLSearchParams, selectedId = link?.get('featured') ?? undefined) {
     if (snapshotController) return
     const controller = new AbortController()
     snapshotController = controller
@@ -840,26 +985,7 @@
         ? (await loadFeatured(controller.signal)).find((entry) => entry.id === selectedId)
         : undefined
       if (selectedId && !item) throw new Error('Featured analysis unavailable')
-      const filename = item ? `featured/${item.id}-${item.sha256}.json` : snapshotFilename
-      const response = await fetch(new URL(filename, document.baseURI), { signal: controller.signal })
-      if (!response.ok) throw new Error('Snapshot unavailable')
-      const bytes = await response.arrayBuffer()
-      if (item) {
-        const digest = await crypto.subtle.digest('SHA-256', bytes)
-        const checksum = Array.from(new Uint8Array(digest), (byte) =>
-          byte.toString(16).padStart(2, '0'),
-        ).join('')
-        if (checksum !== item.sha256) throw new Error('Snapshot checksum mismatch')
-      }
-      const loaded = readSnapshot(JSON.parse(new TextDecoder().decode(bytes)))
-      if (
-        item &&
-        (loaded.source !== `https://www.regulations.gov/document/${item.document}` ||
-          loaded.snapshot !== item.date ||
-          loaded.records.length !== item.records ||
-          loaded.title !== item.title)
-      )
-        throw new Error('Invalid featured snapshot metadata')
+      const loaded = await loadPublishedSnapshot(item, controller.signal)
       if (controller.signal.aborted) return
       abandonCollection()
       request = undefined
@@ -868,7 +994,6 @@
       dataset = loaded
       featuredId = selectedId
       stage = 'topics'
-      if (openComments) showComments()
       if (link) {
         restoreSelection(link)
         lastNavigation = navigationKey
@@ -914,6 +1039,8 @@
   }
 
   function goHome() {
+    menuOpen = false
+    importLink = undefined
     if (missingImport || (!dataset && new URLSearchParams(location.search).has('data'))) {
       history.pushState(null, '', selectionUrl(new URLSearchParams()))
       observedUrl = location.href
@@ -969,7 +1096,15 @@
     needsConfirm = false
     resolving = true
     try {
-      const resolved = await adapter.lookup(adapter.resolve(input), key || 'DEMO_KEY')
+      const reference = adapter.resolve(input)
+      const published = await loadFeatured().catch(() => [])
+      if (generation !== resolveGeneration) return
+      const match = published.find((item) => item.document === reference.id)
+      if (match) {
+        await openSnapshot(undefined, match.id)
+        return
+      }
+      const resolved = await adapter.lookup(reference, key || 'DEMO_KEY')
       if (generation !== resolveGeneration) return
       source = resolved
       scope = latestScope && resolved.kind === 'document' ? 'document' : 'docket'
@@ -1102,6 +1237,8 @@
         )
       }
       if (controller !== run) return
+      const params = new SvelteURLSearchParams(navigation)
+      if (dataset) params.set('version', datasetVersion(dataset))
       request = undefined
       activeCollection = next
       liveRows = rows
@@ -1111,12 +1248,12 @@
       stage = 'loaded'
       issue = collectionIssue ?? ''
       updatesAvailable = false
-      // Keep the original version attached to the restored selection when the records changed.
-      const params = versionedSelection()
-      params.set('version', linkedVersion ?? datasetVersion(dataset))
-      const url = selectionUrl(params)
-      history.replaceState(history.state, '', url)
+      restoreSelection(params)
+      const refreshed = new SvelteURLSearchParams(navigation)
+      refreshed.set('version', datasetVersion(dataset))
+      history.replaceState(history.state, '', selectionUrl(refreshed))
       observedUrl = location.href
+      lastNavigation = navigationKey
       refreshStatus = 'Comments refreshed.'
       void analyze()
     } catch (error) {
@@ -1194,15 +1331,9 @@
         (event) => {
           if (controller !== run) return
           if (event.type === 'stage') {
-            const firstPublish = !dataset
             activeCollection = current
             dataset = event.dataset
             stage = event.stage
-            if (firstPublish && link) {
-              restoreSelection(link.params)
-              pendingLink = undefined
-              if (sameCollection(current, link.spec)) lastNavigation = navigationKey
-            }
           } else if (event.type === 'progress') {
             collected = event.collected
             expected = event.expected ?? 0
@@ -1221,6 +1352,11 @@
             dataset = collectionDataset(current, [...liveRows.values()], !!result.issue, result.expected)
             stage = 'loaded'
           }
+        }
+        if (dataset && link) {
+          restoreSelection(link.params)
+          pendingLink = result.complete ? undefined : link
+          if (sameCollection(current, link.spec)) lastNavigation = navigationKey
         }
         if (dataset && (!preserveSnapshot || result.complete)) void analyze(result.complete)
       }
@@ -1258,11 +1394,18 @@
         issue = ''
         request = undefined
         const reopen = missingImport
+        const sharedImport = importLink
         reset()
         if (reopen) localDatasetId = reopen.id
         dataset = data.dataset
         importFiles.set(localDatasetId, file)
-        if (reopen) {
+        if (sharedImport) {
+          if (sharedImport.get('version') === datasetVersion(dataset)) restoreSelection(sharedImport)
+          else
+            restoreIssue =
+              'This file differs from the shared collection. The file was opened without the shared selection.'
+          importLink = undefined
+        } else if (reopen) {
           restoreSelection(new URLSearchParams(reopen.selection))
           lastNavigation = navigationKey
         }
@@ -1420,17 +1563,69 @@
 <header class="site-header">
   <div class="header-inner">
     <button class="brand" onclick={goHome}>Public Comment Explorer</button>
-    <div class="controls header-controls">
-      <a href="./docs/">Documentation</a>
-      <button onclick={() => fileInput.click()}>Import CSV / JSON</button>
-      <button aria-expanded={keyOpen} onclick={() => (keyOpen = !keyOpen)}>
+    <button
+      class="menu-toggle"
+      aria-label="Menu"
+      aria-expanded={menuOpen}
+      aria-controls="site-menu"
+      onclick={() => (menuOpen = !menuOpen)}
+    >
+      ☰
+    </button>
+    <nav id="site-menu" class={['site-nav', { menuOpen }]} aria-label="Main navigation">
+      <button aria-current="page" onclick={goHome}>Explore</button>
+      <button
+        onclick={() => {
+          menuOpen = false
+          savedDialog.showModal()
+        }}
+      >
+        Saved collections
+      </button>
+      <a href="./docs/" aria-label="Documentation">About</a>
+      <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
+      <button
+        aria-expanded={keyOpen}
+        onclick={() => {
+          menuOpen = false
+          keyOpen = !keyOpen
+        }}
+      >
         <span class={['status-dot', { connected: connection }]}></span>{connection
           ? 'API key connected'
           : 'API key'}
       </button>
-    </div>
+    </nav>
   </div>
 </header>
+<dialog bind:this={savedDialog} aria-labelledby="saved-title" class="sheet">
+  <div class="sheet-head">
+    <h2 id="saved-title">Saved collections</h2>
+    <form method="dialog"><button aria-label="Close saved collections">×</button></form>
+  </div>
+  {#if hasCheckpoint}
+    <button
+      class="primary"
+      disabled={busy}
+      onclick={() => {
+        savedDialog.close()
+        void openSavedCollection()
+      }}
+    >
+      Open saved collection
+    </button>
+  {:else}
+    <p class="muted">No collection is saved on this device.</p>
+  {/if}
+  <button
+    onclick={() => {
+      savedDialog.close()
+      fileInput.click()
+    }}
+  >
+    Import CSV / JSON
+  </button>
+</dialog>
 
 <main id="main" tabindex="-1" style:--sticky-offset={`${stickyHeight + 12}px`}>
   <input
@@ -1482,171 +1677,147 @@
     <p class="notice" role="status">Reopen your local file to restore this selection.</p>
   {/if}
   {#if !dataset}
-    <section class="hero">
-      <h1>Explore public comments</h1>
-      <p>
-        See when comments were posted, find repeated messages, and follow themes back to individual
-        submissions.
-      </p>
+    <section class="hero" id="find-regulation">
+      <h1>Explore the public record<span>.</span></h1>
+      <p>Search, explore, and understand public comments on federal rules and policies.</p>
+      {#if pendingLink}
+        <p role="status">
+          {#if checkingCollectionCache}<LoadingIndicator />{/if}
+          {checkingCollectionCache
+            ? 'Checking for a saved collection…'
+            : `Download comments for ${pendingLink.spec.source.id} to open this shared selection.`}
+        </p>
+      {/if}
+      <form
+        class="open-form"
+        onsubmit={(event) => {
+          event.preventDefault()
+          void resolve()
+        }}
+      >
+        <label>
+          <span class="sr-only">Docket ID, document ID, or Regulations.gov URL</span>
+          <input
+            bind:value={input}
+            placeholder="Enter a docket ID or Regulations.gov URL"
+            oninput={() => {
+              latestScope = false
+              pendingLink = undefined
+              checkingCollectionCache = false
+              resolveGeneration++
+              resolving = false
+              source = undefined
+              needsConfirm = false
+            }}
+            required
+          />
+        </label>
+        <button type="submit" class="primary" disabled={resolving || busy}>
+          {#if resolving}<LoadingIndicator />{/if}
+          {resolving ? 'Finding regulation…' : 'Open docket →'}
+        </button>
+      </form>
+      <div class="hero-links">
+        <a href="https://www.regulations.gov/">Browse Regulations.gov</a>
+        <button class="link" onclick={() => fileInput.click()}>Import data</button>
+        <button class="link" onclick={openExample}>Try a sample</button>
+      </div>
+      {#if importLink}
+        <p class="notice" role="status">Import the matching CSV or JSON file to open this shared view.</p>
+      {/if}
+      {#if source}
+        <div class="resolved">
+          <h3>{source.title}</h3>
+          <p><a href={source.url}>Open official {source.kind}</a></p>
+          <p class="muted">
+            The demo key supports small live collections. Connect a personal API key to collect more records.
+          </p>
+          <form
+            onsubmit={(event) => {
+              event.preventDefault()
+              void collect()
+            }}
+          >
+            <div class="controls">
+              <label>
+                Collection scope <select
+                  disabled={latestScope}
+                  bind:value={scope}
+                  onchange={() => (needsConfirm = false)}
+                >
+                  <option value="docket">Whole docket</option>{#if source.kind === 'document'}<option
+                      value="document"
+                    >
+                      This document
+                    </option>{/if}
+                </select>
+              </label>
+              {#if !latestScope}<label>
+                  Record limit <input
+                    type="number"
+                    min="1"
+                    max="100000"
+                    bind:value={limit}
+                    oninput={() => (needsConfirm = false)}
+                    required
+                  />
+                </label>
+                <label>
+                  Posted on or after <input
+                    type="date"
+                    bind:value={since}
+                    oninput={() => (needsConfirm = false)}
+                  />
+                </label>{/if}
+            </div>
+            {#if latestScope}
+              <p class="muted">
+                Collect all available public records for this document. A personal API key is required.
+                Collections above the browser limit of 100,000 records remain partial.
+              </p>
+            {/if}
+            <label class="check">
+              <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+            </label>
+            {#if needsConfirm && typeof limit === 'number'}<p class="notice">
+                {latestScope
+                  ? 'A full collection may take time and use substantial API quota and device storage.'
+                  : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
+              </p>{/if}
+            <button class="primary" disabled={busy || checkingCollectionCache}>
+              {needsConfirm
+                ? 'Confirm collection'
+                : pendingLink
+                  ? 'Download comments'
+                  : latestScope
+                    ? 'Collect latest full dataset'
+                    : 'Start collection'}
+            </button>
+          </form>
+        </div>
+      {/if}
     </section>
+    {#if sample}
+      <section class="featured-analysis" aria-label="Sample analysis">
+        <div>
+          <span class="tag">Synthetic example</span>
+          <h2>{sample.title}</h2>
+          <p>{sample.records.length} fictional comments · No API key needed</p>
+          <button class="primary" onclick={openExample}>Open example</button>
+        </div>
+        <ActivityPreview records={sample.records} />
+      </section>
+    {/if}
     <Discovery
-      open={(id, openComments) => void openSnapshot(undefined, id, openComments)}
+      open={(id) => void openSnapshot(undefined, id)}
+      load={(id) => {
+        input = id
+        void resolve()
+        document.getElementById('find-regulation')?.scrollIntoView()
+      }}
       bind:showSyntheticExample
       busy={busy || snapshotLoading}
     />
-    <div class="entry-grid">
-      <section class="entry" id="find-regulation">
-        <h2>Find a regulation</h2>
-        <p><a href="https://www.regulations.gov/">Browse dockets on Regulations.gov</a></p>
-        {#if pendingLink}
-          <p role="status">
-            {#if checkingCollectionCache}<LoadingIndicator />{/if}
-            {checkingCollectionCache
-              ? 'Checking for a saved collection…'
-              : `Download comments for ${pendingLink.spec.source.id} to open this shared selection.`}
-          </p>
-        {/if}
-        <p class="muted">
-          The demo key supports small live collections. Connect a personal API key to collect more records.
-        </p>
-        <form
-          onsubmit={(event) => {
-            event.preventDefault()
-            void resolve()
-          }}
-        >
-          <label>
-            Docket ID, document ID, or Regulations.gov URL
-            <input
-              bind:value={input}
-              placeholder="EPA-HQ-OAR-2024-0001"
-              oninput={() => {
-                latestScope = false
-                pendingLink = undefined
-                checkingCollectionCache = false
-                resolveGeneration++
-                resolving = false
-                source = undefined
-                needsConfirm = false
-              }}
-              required
-            />
-          </label>
-          <button type="submit" class="primary" disabled={resolving || busy}>
-            {#if resolving}<LoadingIndicator />{/if}
-            {resolving ? 'Finding regulation…' : 'Find regulation'}
-          </button>
-        </form>
-        {#if source}
-          <div class="resolved">
-            <h3>{source.title}</h3>
-            <p><a href={source.url}>Open official {source.kind}</a></p>
-            <form
-              onsubmit={(event) => {
-                event.preventDefault()
-                void collect()
-              }}
-            >
-              <div class="controls">
-                <label>
-                  Collection scope <select
-                    disabled={latestScope}
-                    bind:value={scope}
-                    onchange={() => (needsConfirm = false)}
-                  >
-                    <option value="docket">Whole docket</option>{#if source.kind === 'document'}<option
-                        value="document"
-                      >
-                        This document
-                      </option>{/if}
-                  </select>
-                </label>
-                {#if !latestScope}<label>
-                    Record limit <input
-                      type="number"
-                      min="1"
-                      max="100000"
-                      bind:value={limit}
-                      oninput={() => (needsConfirm = false)}
-                      required
-                    />
-                  </label>
-                  <label>
-                    Posted on or after <input
-                      type="date"
-                      bind:value={since}
-                      oninput={() => (needsConfirm = false)}
-                    />
-                  </label>{/if}
-              </div>
-              {#if latestScope}
-                <p class="muted">
-                  Collect all available public records for this document. A personal API key is required.
-                  Collections above the browser limit of 100,000 records remain partial.
-                </p>
-              {/if}
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
-              {#if needsConfirm && typeof limit === 'number'}<p class="notice">
-                  {latestScope
-                    ? 'A full collection may take time and use substantial API quota and device storage.'
-                    : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
-                </p>{/if}
-              <button class="primary" disabled={busy || checkingCollectionCache}>
-                {needsConfirm
-                  ? 'Confirm collection'
-                  : pendingLink
-                    ? 'Download comments'
-                    : latestScope
-                      ? 'Collect latest full dataset'
-                      : 'Start collection'}
-              </button>
-            </form>
-          </div>
-        {/if}
-      </section>
-      {#if import.meta.env.EXPLORER_HAS_SNAPSHOT}
-        <section class="entry sample">
-          <span class="tag">Public snapshot</span>
-          <h2>Explore public comments</h2>
-          <p>Browse a bounded collection of real submissions with precomputed repeat groups and topics.</p>
-          <button
-            class="primary"
-            disabled={snapshotLoading}
-            onclick={() => {
-              const params = new URLSearchParams(location.search)
-              void openSnapshot(params.get('data') === 'snapshot' ? params : undefined)
-            }}
-          >
-            {snapshotLoading ? 'Loading snapshot…' : 'Open public snapshot'}
-          </button>
-          <p class="small muted">No API key needed</p>
-        </section>
-      {:else if showSyntheticExample}
-        <section class="entry sample">
-          <span class="tag">Synthetic example</span>
-          <h2>Drinking water rate notices</h2>
-          <p>
-            Explore 40 fictional submissions about rate increases, language access, and reporting for small
-            utilities.
-          </p>
-          <button class="primary" onclick={openExample}>Open example</button>
-          <p class="small muted">
-            Snapshot dated April 30, 2025 · Two fictional documents · No API key needed
-          </p>
-        </section>
-      {/if}
-      <section class="entry import">
-        <h2>Import your data</h2>
-        <p>
-          Open a comment CSV or JSON file from your device. Browse inline text, posting dates, and available
-          metadata.
-        </p>
-        <button onclick={() => fileInput.click()}>Choose a file</button>
-        <p class="small muted">Files stay in this browser session.</p>
-      </section>
-    </div>
   {/if}
 
   {#if busy || issue}
@@ -1692,36 +1863,53 @@
     </section>
   {/if}
   {#if dataset}
-    {#if !busy && versionMismatch}
-      <p class="notice" role="status">
-        This link was created with a different version of these records. Some filters or selections may be
-        unavailable.
+    {#if pendingAnalysis}
+      <p class="notice small" role="status">
+        The shared selection requires analysis of this collection.
+        <button class="link" onclick={() => (pendingAnalysis = undefined)}>Continue without it</button>
       </p>
     {/if}
+    {#if restoreIssue}<p class="notice" role="status">{restoreIssue}</p>{/if}
     {#if unavailableSelection}
       <p class="notice" role="status">A selected group, topic, or message is unavailable in these records.</p>
     {/if}
     <section class="dataset-head">
       <div class="dataset-copy">
-        <span class="tag">
+        <div class="breadcrumb">
+          <button class="link" onclick={goHome}>Explore</button><span aria-hidden="true">/</span><span>
+            Collection
+          </span>
+        </div>
+        <h1>{dataset.title}</h1>
+        {#if dataset.source}
+          <p class="source-line">
+            <span>{dataset.source.split('/').at(-1)}</span><a href={dataset.source}>
+              Requested official record
+            </a>
+          </p>
+        {/if}
+        <p class="provenance">
+          <span class="provenance-dot" aria-hidden="true"></span>
           {dataset.origin === 'synthetic'
             ? 'Synthetic example'
             : dataset.origin === 'live'
-              ? 'Regulations.gov collection'
+              ? 'Current collection'
               : dataset.origin === 'snapshot'
-                ? 'Public snapshot'
-                : 'Local import'}{dataset.partial ? ' · Partial collection' : ''}
-        </span>
-        <h1>{dataset.title}</h1>
+                ? 'Published snapshot'
+                : 'Local import'}
+          · {records.length.toLocaleString()} loaded comments{#if dataset.snapshot}
+            · <time datetime={dataset.snapshot}>{dataset.snapshot}</time>{/if}{dataset.partial
+            ? ' · Partial collection'
+            : ''}
+        </p>
         {#if dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
         {:else}
           <details class="dataset-details">
-            <summary>About this dataset{dataset.snapshot ? ` · ${dataset.snapshot}` : ''}</summary>
+            <summary>About this dataset</summary>
             <p class="small muted">{dataset.description}</p>
           </details>
         {/if}
-        {#if dataset.source}<a href={dataset.source}>Requested official record</a>{/if}
         {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
           <p>
             Collect this document’s current public records. A personal API key is required. Large collections
@@ -1753,13 +1941,58 @@
           {#if refreshIssue}<p role="alert">{refreshIssue}</p>{/if}
         {/if}
       </div>
-      <div>
-        <div class="controls">
-          {#if shareableDataset}
-            <button class="primary" disabled={busy} onclick={() => void copySelectionLink()}>Share</button>
+    </section>
+
+    <div class="view-switch" bind:offsetHeight={stickyHeight}>
+      <div class="workspace-toolbar">
+        <nav class="analysis-tabs" aria-label="Analysis views">
+          {#each views as name (name)}
+            <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
+              {name === 'Repeated messages' ? 'Repeated wording' : name}
+            </button>
+          {/each}
+        </nav>
+        <div class="controls workspace-actions">
+          <button class="share-button" disabled={busy || !!pendingAnalysis} onclick={openShare}>Share</button>
+          {#if view !== 'Comments'}
+            <button
+              class="mobile-search"
+              onclick={() => {
+                view = 'Comments'
+                void focusHeading('comment-query')
+              }}
+            >
+              Search
+            </button>
+            <form
+              class="toolbar-search"
+              onsubmit={(event) => {
+                event.preventDefault()
+                commitQuery()
+                view = 'Comments'
+                void focusHeading('comments-heading')
+              }}
+            >
+              <input
+                type="search"
+                aria-label="Search comments"
+                placeholder="Search comments…"
+                value={queryDraft}
+                oninput={(event) => setQuery(event.currentTarget.value, true)}
+              />
+              <button type="submit">Search</button>
+            </form>
           {/if}
+          <button
+            onclick={() => {
+              filterOpen = true
+              filterDialog?.showModal()
+            }}
+          >
+            Filters
+          </button>
           <details class="download">
-            <summary>Download comments</summary>
+            <summary>Export</summary>
             <div class="download-options">
               <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
               <div class="controls">
@@ -1776,31 +2009,16 @@
             </div>
           </details>
         </div>
-        {#if shareableDataset}
-          <span role="status">{shareStatus}</span>
-          {#if shareFallback}
-            <label>
-              Selection link <input
-                readonly
-                value={shareFallback}
-                onfocus={(event) => event.currentTarget.select()}
-              />
-            </label>
-          {/if}
-        {/if}
       </div>
-    </section>
-
-    <div class="view-switch" bind:offsetHeight={stickyHeight}>
-      <nav class="analysis-tabs" aria-label="Analysis views">
-        {#each views as name (name)}
-          <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
-            {name}
-          </button>
-        {/each}
-      </nav>
       <div class="filters" aria-label="Active filters">
-        <strong aria-live="polite">{matched.length} of {records.length} loaded records</strong>
+        <strong aria-live="polite">
+          {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded records
+        </strong>
+        {#if query}
+          <button class="chip" onclick={() => setQuery('')} aria-label="Clear search">
+            Comment search · {query} ×
+          </button>
+        {/if}
         {#each filters as filter (filter.category)}
           {const label = $derived(
             filter.category === 'topic' && dataset?.topics.some((item) => item.id === filter.value)
@@ -1819,51 +2037,183 @@
       </div>
     </div>
 
-    {#if view === 'Overview'}
-      <section aria-label="Overview" class="view">
-        {#if grouped && inline}
-          <h2>
-            {repeats} of {inline}
-            {filters.length ? 'selected ' : ''}comments with text share repeated wording
-          </h2>
-          <div class="proportion" aria-hidden="true">
-            <span style:width={`${percent(repeats, inline)}%`}></span>
-          </div>
-          <p class="muted small">
-            {percent(repeats, inline)}% are in repeated-text groups · {inline - repeats} are outside those groups.
-          </p>
-          {#if summary && dataset.origin !== 'synthetic'}
-            <p class="small muted">{summary.distinct_messages} distinct messages in this selection.</p>
-          {/if}
-          {#if largestGroup}
-            {const excerpt = $derived(
-              byId.get(largestGroup.message.representative)?.text ??
-                matched.find((record) => index.get(record.id)?.groupId === largestGroup?.message.groupId)
-                  ?.text,
-            )}
-            <div class="finding">
-              <h3>Most repeated message</h3>
-              {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 170)}”</blockquote>{/if}
-              <button class="primary" onclick={() => inspectGroup(largestGroup.message)}>
-                View {largestGroup.count}
-                {largestGroup.count === 1 ? 'submission' : 'submissions'}
-              </button>
-            </div>
-          {/if}
-        {:else}
-          <h2>At a glance</h2>
-          <p>
-            {inline
-              ? `${inline} comments have inline text. Repeated-text groups are unavailable.`
-              : 'There is no inline text in this selection.'}
-          </p>
-        {/if}
-        <p class="muted small">
-          {matched.length - inline} without inline text · {attachmentTotal}
-          {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside this
-          analysis.
+    <dialog
+      bind:this={filterDialog}
+      aria-labelledby="filter-title"
+      class="sheet filter-options"
+      onclose={() => (filterOpen = false)}
+    >
+      <div class="sheet-head">
+        <h2 id="filter-title">Filter comments</h2>
+        <form method="dialog"><button aria-label="Close filters">×</button></form>
+      </div>
+      {#if filterOpen}
+        <p class="muted small">Filters intersect. Choosing another value in the same category replaces it.</p>
+        <div class="controls">
+          <label>
+            Posted date <input
+              type="date"
+              value={postedDay}
+              onchange={(event) => {
+                const day = event.currentTarget.value
+                choose('date', day ? `posted/${day}/${day}` : '', `Posted ${day}`)
+              }}
+            />
+          </label>
+          <label>
+            Topic <select
+              value={topicFilter ?? ''}
+              onchange={(event) => {
+                const id = event.currentTarget.value
+                if (id) topic(id)
+                else clear('topic')
+              }}
+            >
+              <option value="">
+                Any topic
+              </option>{#if dataset.topics.length}{#each [...dataset.topics.map((item) => item.id), unassigned] as id (id)}<option
+                    value={id}
+                  >
+                    {topicLabel(dataset, id)}
+                  </option>{/each}{/if}
+            </select>
+          </label>
+          <label>
+            Repeated-text group <select
+              value={filters.find((filter) => filter.category === 'group')?.value ?? ''}
+              onchange={(event) =>
+                choose('group', event.currentTarget.value, `Group · ${event.currentTarget.value}`)}
+            >
+              <option value="">Any group</option>
+              {#each dataset.messages.filter((message) => message.groupId) as message (message.representative)}
+                <option value={message.groupId}>
+                  {commentExcerpt(byId.get(message.representative)?.text ?? message.representative, 65)}
+                </option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            Parent document <select
+              value={filters.find((filter) => filter.category === 'parent')?.value ?? ''}
+              onchange={(event) => choose('parent', event.currentTarget.value)}
+            >
+              <option value="">
+                Any document
+              </option>{#each [...new Set(records.flatMap((record) => record.parent ?? []))].sort() as id (id)}<option
+                  value={id}
+                >
+                  {id}
+                </option>{/each}
+            </select>
+          </label>
+          <label>
+            Organization <select
+              value={filters.find((filter) => filter.category === 'organization')?.value ?? ''}
+              onchange={(event) => choose('organization', event.currentTarget.value)}
+            >
+              <option value="">
+                Any organization
+              </option>{#each [...new Set(records.flatMap((record) => record.organization ?? []))].sort() as name (name)}<option
+                  value={name}
+                >
+                  {name}
+                </option>{/each}
+            </select>
+          </label>
+          <label>
+            Attachments <select
+              value={filters.find((filter) => filter.category === 'attachment')?.value ?? ''}
+              onchange={(event) =>
+                choose(
+                  'attachment',
+                  event.currentTarget.value,
+                  event.currentTarget.value === 'yes' ? 'Has attachments' : 'Zero attachments',
+                )}
+            >
+              <option value="">Any attachment status</option><option value="yes">
+                Has attachments
+              </option><option value="no">Zero attachments</option>
+            </select>
+          </label>
+        </div>
+      {/if}
+      <div class="sheet-actions">
+        <button class="link" onclick={() => clear()}>Clear filters</button>
+        <form method="dialog"><button class="primary">Done</button></form>
+      </div>
+    </dialog>
+    <dialog bind:this={shareDialog} aria-labelledby="share-title" class="sheet">
+      <div class="sheet-head">
+        <h2 id="share-title">Share this view</h2>
+        <form method="dialog"><button aria-label="Close share">×</button></form>
+      </div>
+      <p>Share a link to this collection and analysis view.</p>
+      <div class="share-context">
+        <h3>{dataset.title}</h3>
+        <p>
+          {view === 'Repeated messages' ? 'Repeated wording' : view}{dataset.snapshot
+            ? ` · ${dataset.snapshot}`
+            : ''}
         </p>
-        <button class="link" onclick={showComments}>Browse original comments</button>
+        {#if filters.length}<p>{filters.map((filter) => filter.label).join(' · ')}</p>{/if}
+        {#if query}<p>Search: {query}</p>{/if}
+      </div>
+      <label>
+        Selection link <input readonly value={shareLink} onfocus={(event) => event.currentTarget.select()} />
+      </label>
+      <button class="primary copy-link" onclick={() => void copySelectionLink()}>Copy link</button>
+      <p role="status" class="small">{shareStatus}</p>
+      <p class="small muted">
+        {dataset.origin === 'import'
+          ? 'Recipients need the matching file. Search text and filters or selections that use local record values are omitted.'
+          : 'Recipients may need to load the matching dataset to reproduce this view.'}
+      </p>
+    </dialog>
+
+    {#if filters.length && !matched.length}
+      <p class="notice" role="status">
+        No loaded comments match these filters. <button class="link" onclick={() => clear()}>
+          Clear filters
+        </button>
+      </p>
+    {/if}
+
+    {#if view === 'Overview' || view === 'Timeline'}
+      <section
+        aria-label={view}
+        class={[
+          'view',
+          {
+            'overview-grid': view === 'Overview',
+            'evidence-first':
+              view === 'Overview' &&
+              matched.length > 0 &&
+              (inline < 4 || (stage !== 'topics' && matched.length <= 10)),
+          },
+        ]}
+      >
+        {#if view === 'Overview'}
+          <aside class="metrics panel" aria-label="Collection metrics">
+            <div>
+              <strong>{matched.length.toLocaleString()}</strong><span>
+                {filters.length ? 'selected comments' : 'loaded comments'}
+              </span>
+            </div>
+            <div>
+              {#if grouped && inline}
+                <strong>{percent(repeats, inline)}%</strong><span>
+                  of comments with inline text in repeated-wording groups
+                </span>
+              {:else}
+                <span>
+                  {grouped
+                    ? 'No eligible inline text for wording analysis.'
+                    : 'Repeated wording analysis unavailable.'}
+                </span>
+              {/if}
+            </div>
+          </aside>
+        {/if}
         <Timeline
           records={timelineBasis}
           {dataset}
@@ -1873,14 +2223,134 @@
           analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
           bind:options={timeline}
           selectedDate={dateFilter}
+          {showComments}
+          compact={view === 'Overview'}
         />
+        {#if view === 'Overview'}
+          <div class="overview-stories">
+            <section class="panel">
+              <div class="module-head">
+                <h2>How similar is the wording?</h2>
+                <button class="link" onclick={() => (view = 'Repeated messages')}>View groups →</button>
+              </div>
+              {#if grouped && inline}
+                <p class="muted small">
+                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
+                  repeated-wording group.
+                </p>
+                {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
+                  <div class="distribution-row">
+                    <span>{row.label}</span>
+                    <div class="rank-track" aria-hidden="true">
+                      <i style:width={`${percent(row.count, inline)}%`}></i>
+                    </div>
+                    <strong>{percent(row.count, inline)}%</strong>
+                  </div>
+                {/each}
+                {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
+                {#if largestGroup}
+                  {const excerpt = $derived(byId.get(largestGroup.message.representative)?.text)}
+                  <div class="finding">
+                    <h3>Largest wording group</h3>
+                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
+                    <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
+                      View {largestGroup.count}
+                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
+                    </button>
+                  </div>
+                {/if}
+              {:else}
+                <p class="empty">
+                  {analysisBusy
+                    ? 'Wording analysis is in progress.'
+                    : grouped
+                      ? 'There is no eligible inline text in this selection.'
+                      : 'Repeated wording analysis is unavailable.'}
+                </p>
+              {/if}
+              <p class="muted small">
+                {matched.length - inline} without eligible inline text · {attachmentTotal}
+                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
+                this analysis.
+              </p>
+            </section>
+            <section class="panel">
+              <div class="module-head">
+                <h2>What themes appear?</h2>
+                <button class="link" onclick={() => (view = 'Topics')}>View topics →</button>
+              </div>
+              {#if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
+                <p class="muted small">
+                  Primary topics across the other active filters. Shares use {topicTotal.toLocaleString()}
+                  {distinct ? 'distinct messages' : 'submissions'}.
+                </p>
+                <div class="overview-topics">
+                  {#if points.length}
+                    <TopicMap
+                      {dataset}
+                      {points}
+                      representatives={byId}
+                      selectedTopic={activeTopic}
+                      inspect={(message) => {
+                        view = 'Topics'
+                        inspect(message)
+                      }}
+                      selectTopics={inspectTopic}
+                      compact
+                    />
+                  {/if}
+                  <ul class="topic-preview-list">
+                    {#each rankedTopics.filter((item) => item.count).slice(0, 5) as item (item.id)}
+                      <li>
+                        <button
+                          class="link"
+                          onclick={() => {
+                            view = 'Topics'
+                            inspectTopic(item.id)
+                          }}
+                        >
+                          <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
+                        </button>
+                        <strong>{percent(item.count, topicTotal)}%</strong>
+                      </li>
+                    {/each}
+                  </ul>
+                </div>
+              {:else}
+                <p class="empty">
+                  {analysisBusy
+                    ? 'Analysis is in progress.'
+                    : stage === 'topics'
+                      ? 'No clear topics are available for the selected text.'
+                      : 'Topic analysis is unavailable for this collection.'}
+                </p>
+                <button class="link" onclick={showComments}>Browse comments →</button>
+              {/if}
+            </section>
+          </div>
+          <section class="source-preview">
+            <div class="module-head">
+              <h2>Source comments</h2>
+              <button class="link" onclick={showComments}>
+                Browse {matched.length.toLocaleString()} comments →
+              </button>
+            </div>
+            {#each matched.slice(0, 3) as record (record.id)}
+              <div class="source-row">
+                <time datetime={record.posted}>{record.posted ?? 'Undated'}</time>
+                <span>{record.text ? commentExcerpt(record.text, 170) : 'Inline text unavailable.'}</span>
+                {#if record.source}<a href={record.source}>Official record</a>{/if}
+              </div>
+            {/each}
+          </section>
+        {/if}
       </section>
     {:else if view === 'Repeated messages'}
-      <section class="view" aria-label="Repeated messages">
-        <h2>Repeated messages</h2>
+      <section class="view" aria-label="Repeated wording">
+        <h2>Repeated wording</h2>
         <p class="muted">
           Shares use {groupDenominator} submissions with inline text across groups. Date and other filters still
-          apply.
+          apply. Group membership describes similar wording and cannot establish coordination or intent.
         </p>
         {#if !grouped}<p class="empty">
             Repeated-text groups are unavailable. You can browse the original records in Comments.
@@ -1935,13 +2405,13 @@
                 showComments()
               }}
             >
-              View {activeGroup.count} matching comments
+              {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
             </button>
             <button
               class="link"
               onclick={() => {
                 filterGroup(activeGroup.message)
-                view = 'Overview'
+                view = 'Timeline'
                 void focusHeading('activity-heading')
               }}
             >
@@ -1974,16 +2444,74 @@
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>
         {:else}
-          <TopicMap
-            {dataset}
-            {points}
-            representatives={byId}
-            selected={selection}
-            selectedTopic={activeTopic}
-            {inspect}
-            selectTopics={inspectTopic}
-            viewComments={viewMapComments}
-          />
+          <div class="topic-layout">
+            <div class="panel topic-plot">
+              {#if points.length}
+                <TopicMap
+                  {dataset}
+                  {points}
+                  representatives={byId}
+                  selected={selection}
+                  selectedTopic={activeTopic}
+                  {inspect}
+                  selectTopics={inspectTopic}
+                  viewComments={viewMapComments}
+                />
+              {:else}
+                <h2>Text similarity</h2>
+                <p class="empty">No similarity coordinates are available in this selection.</p>
+              {/if}
+              <div class="topic-legend" aria-label="Plotted topics">
+                {#each plottedTopics as item (item.id)}
+                  <button
+                    class="chip"
+                    aria-pressed={activeTopic === item.id}
+                    onclick={() => inspectTopic(item.id)}
+                  >
+                    <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')} · {item.count}
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <aside class="panel topic-inspector" aria-label="Topic inspector">
+              {#if previewTopic}
+                {#if !activeTopic}<p class="small muted">Largest topic in this comparison</p>{/if}
+                <h2 id="topic-evidence" tabindex="-1">
+                  <i class="swatch" style:background={previewTopic.color}></i>{previewTopic.keywords.join(
+                    ' · ',
+                  )}
+                </h2>
+                <p>
+                  {previewTopic.submissions.toLocaleString()} comments in this topic within the current comparison.
+                </p>
+                {const example = $derived(previewExample && byId.get(previewExample.representative))}
+                {#if example?.text}
+                  <h3>Representative comment</h3>
+                  <blockquote>“{commentExcerpt(example.text, 240)}”</blockquote>
+                  {#if !topicBasisIds.has(example.id)}<p class="small muted">
+                      Example from outside the current selection.
+                    </p>{/if}
+                {/if}
+                <button
+                  class="primary"
+                  onclick={() => {
+                    if (previewTopic) topic(previewTopic.id)
+                    showComments()
+                  }}
+                >
+                  {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching comments{/if}
+                </button>
+              {:else}
+                <h2>Explore a topic</h2>
+                <p class="muted">
+                  Choose a topic in the legend or ranked list to see representative wording and original
+                  comments.
+                </p>
+                {#if !dataset.topics.length}<p>No clear topics were identified in the available text.</p>{/if}
+                <button class="link" onclick={showComments}>Browse comments →</button>
+              {/if}
+            </aside>
+          </div>
           {#if inspected && selection}
             {const message = $derived(index.get(selection))}
             <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
@@ -2044,7 +2572,7 @@
             {/each}
           </div>
           {#if activeTopic && topicSummary?.submissions}
-            <h3 id="topic-evidence" tabindex="-1">{topicLabel(dataset, activeTopic)}</h3>
+            <h3>{topicLabel(dataset, activeTopic)}</h3>
             <div class="controls evidence-actions">
               {#if !selection}<button
                   disabled={topicFilter === activeTopic}
@@ -2052,15 +2580,7 @@
                 >
                   Filter by this topic
                 </button>{/if}
-              <button
-                class="link"
-                onclick={() => {
-                  topic(activeTopic)
-                  showComments()
-                }}
-              >
-                View {topicSummary.submissions} matching comments
-              </button>
+
               <button
                 class="link"
                 onclick={() => {
@@ -2116,6 +2636,7 @@
             </label>
             <label class="query">
               Search inline text <input
+                id="comment-query"
                 type="search"
                 value={queryDraft}
                 oninput={(event) => setQuery(event.currentTarget.value, true)}
@@ -2165,99 +2686,6 @@
           {:else}<p class="muted small">
               Exact search matches a literal phrase in inline text, ignoring case.
             </p>{/if}
-          <details class="filter-options">
-            <summary>Filter comments</summary>
-            <p class="muted small">
-              Filters intersect. Choosing another value in the same category replaces it.
-            </p>
-            <div class="controls">
-              <label>
-                Posted date <input
-                  type="date"
-                  value={postedDay}
-                  onchange={(event) => {
-                    const day = event.currentTarget.value
-                    choose('date', day ? `posted/${day}/${day}` : '', `Posted ${day}`)
-                  }}
-                />
-              </label>
-              <label>
-                Topic <select
-                  value={topicFilter ?? ''}
-                  onchange={(event) => {
-                    const id = event.currentTarget.value
-                    if (id) topic(id)
-                    else clear('topic')
-                  }}
-                >
-                  <option value="">
-                    Any topic
-                  </option>{#if dataset.topics.length}{#each [...dataset.topics.map((item) => item.id), unassigned] as id (id)}<option
-                        value={id}
-                      >
-                        {topicLabel(dataset, id)}
-                      </option>{/each}{/if}
-                </select>
-              </label>
-              <label>
-                Repeated-text group <select
-                  value={filters.find((filter) => filter.category === 'group')?.value ?? ''}
-                  onchange={(event) =>
-                    choose('group', event.currentTarget.value, `Group · ${event.currentTarget.value}`)}
-                >
-                  <option value="">Any group</option>
-                  {#each dataset.messages.filter((message) => message.groupId) as message (message.representative)}
-                    <option value={message.groupId}>
-                      {commentExcerpt(byId.get(message.representative)?.text ?? message.representative, 65)}
-                    </option>
-                  {/each}
-                </select>
-              </label>
-              <label>
-                Parent document <select
-                  value={filters.find((filter) => filter.category === 'parent')?.value ?? ''}
-                  onchange={(event) => choose('parent', event.currentTarget.value)}
-                >
-                  <option value="">
-                    Any document
-                  </option>{#each [...new Set(records.flatMap((record) => record.parent ?? []))].sort() as id (id)}<option
-                      value={id}
-                    >
-                      {id}
-                    </option>{/each}
-                </select>
-              </label>
-              <label>
-                Organization <select
-                  value={filters.find((filter) => filter.category === 'organization')?.value ?? ''}
-                  onchange={(event) => choose('organization', event.currentTarget.value)}
-                >
-                  <option value="">
-                    Any organization
-                  </option>{#each [...new Set(records.flatMap((record) => record.organization ?? []))].sort() as name (name)}<option
-                      value={name}
-                    >
-                      {name}
-                    </option>{/each}
-                </select>
-              </label>
-              <label>
-                Attachments <select
-                  value={filters.find((filter) => filter.category === 'attachment')?.value ?? ''}
-                  onchange={(event) =>
-                    choose(
-                      'attachment',
-                      event.currentTarget.value,
-                      event.currentTarget.value === 'yes' ? 'Has attachments' : 'Zero attachments',
-                    )}
-                >
-                  <option value="">Any attachment status</option><option value="yes">
-                    Has attachments
-                  </option><option value="no">Zero attachments</option>
-                </select>
-              </label>
-            </div>
-          </details>
         </div>
         <div class="section-head results-head">
           <p aria-live="polite">
@@ -2318,15 +2746,38 @@
         {#each visibleEntries as members (members[0].id)}
           <CommentCard record={members[0]} query={query.trim()} evidence={hitEvidence.get(members[0].id)} />
           {#if members.length > 1}
-            <details class="similar">
+            <details
+              class="similar"
+              open={expandedResult === members[0].id}
+              ontoggle={(event) => {
+                if (event.currentTarget.open && expandedResult !== members[0].id) {
+                  expandedResult = members[0].id
+                  expandedResultPage = 0
+                } else if (!event.currentTarget.open && expandedResult === members[0].id) expandedResult = ''
+              }}
+            >
               <summary>
                 {members.length - 1} more matching {members.length === 2 ? 'submission' : 'submissions'}
               </summary>
-              {#each members.slice(1) as record (record.id)}<CommentCard
-                  {record}
-                  query={query.trim()}
-                  evidence={hitEvidence.get(record.id)}
-                />{/each}
+              {#if expandedResult === members[0].id}
+                {#each members.slice(1 + expandedResultPage * pageSize, 1 + (expandedResultPage + 1) * pageSize) as record (record.id)}
+                  <CommentCard {record} query={query.trim()} evidence={hitEvidence.get(record.id)} />
+                {/each}
+                {#if members.length - 1 > pageSize}
+                  <div class="controls pager">
+                    <button disabled={!expandedResultPage} onclick={() => expandedResultPage--}>
+                      Previous
+                    </button>
+                    <span>Page {expandedResultPage + 1} of {Math.ceil((members.length - 1) / pageSize)}</span>
+                    <button
+                      disabled={(expandedResultPage + 1) * pageSize >= members.length - 1}
+                      onclick={() => expandedResultPage++}
+                    >
+                      Next
+                    </button>
+                  </div>
+                {/if}
+              {/if}
             </details>
           {/if}
         {/each}

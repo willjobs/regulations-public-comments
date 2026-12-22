@@ -1,15 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import ActivityPreview from './ActivityPreview.svelte'
+  import type { Dataset } from './contracts'
   import LoadingIndicator from './LoadingIndicator.svelte'
-  import { categories, discussionMetric, loadDiscovery, loadFeatured } from './discovery'
-  import type { Category, Discussion, Featured } from './discovery'
+  import {
+    categories,
+    discussionMetric,
+    loadDiscovery,
+    loadFeatured,
+    loadPublishedSnapshot,
+  } from './discovery'
+  import type { Category, Featured } from './discovery'
 
   let {
     open,
+    load,
     busy,
     showSyntheticExample = $bindable(false),
   }: {
-    open: (id: string, openComments?: boolean) => void
+    open: (id?: string) => void
+    load: (id: string) => void
     busy: boolean
     showSyntheticExample: boolean
   } = $props()
@@ -19,6 +29,9 @@
   let featured = $state<Featured[]>([])
   let status = $state('Loading discussions…')
   let featuredError = $state(false)
+  let lead = $state<Dataset>()
+  let leadPending = $state(false)
+  let featuredLead = $derived(featured[0])
   let feedPending = $state(true)
   let featuredPending = $state(true)
   let featuredByDocument = $derived(new Map(featured.map((item) => [item.document, item])))
@@ -29,8 +42,6 @@
       'active',
   )
   let ranked = $derived(feed?.categories[selectedCategory] ?? [])
-  let available = $derived(ranked.filter((row) => featuredByDocument.has(row.id)))
-  let awaitingSnapshot = $derived(ranked.filter((row) => !featuredByDocument.has(row.id)))
 
   $effect(() => {
     showSyntheticExample =
@@ -54,11 +65,25 @@
         if (!controller.signal.aborted) feedPending = false
       })
     void loadFeatured(controller.signal)
-      .then((loaded) => {
-        featured = loaded
-      })
       .catch(() => {
         if (!controller.signal.aborted) featuredError = true
+        return []
+      })
+      .then((loaded) => {
+        if (controller.signal.aborted) return
+        featured = loaded
+        if (!loaded.length && !import.meta.env.EXPLORER_HAS_SNAPSHOT) return
+        leadPending = true
+        void loadPublishedSnapshot(loaded[0], controller.signal)
+          .then((snapshot) => {
+            lead = snapshot
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) featuredError = true
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) leadPending = false
+          })
       })
       .finally(() => {
         if (!controller.signal.aborted) featuredPending = false
@@ -67,118 +92,100 @@
   })
 </script>
 
-{#snippet metadata(row: Discussion)}
-  <p class="small muted">
-    {row.agency} · Document · {discussionMetric(selectedCategory, row)}
-    {#if selectedCategory === 'repeated' || selectedCategory === 'diverse'}
-      · Analysis dated {(selectedCategory === 'diverse'
-        ? (row.topicAnalyzedAt ?? row.analyzedAt)
-        : row.analyzedAt
-      )?.slice(0, 10)}
-    {/if}
-  </p>
-{/snippet}
-
-{#if featured.length || featuredError}
-  <section class="discovery-section">
-    <h2>Featured analyses</h2>
-    {#if featuredError}<p role="status">Could not load featured analyses.</p>{/if}
-    <div class="featured-grid">
-      {#each featured as item (item.id)}
-        <article class="entry">
-          <h3>{item.title}</h3>
-          <p class="muted">{item.agency} · Document snapshot · {item.date}</p>
-          <p>{item.insight}</p>
-          <p class="small muted">{item.records.toLocaleString()} published records · No API key needed</p>
-          <button class="primary" disabled={busy} onclick={() => open(item.id)}>Open comments</button>
-        </article>
-      {/each}
+{#if featuredLead || lead}
+  <section class="featured-analysis" aria-label="Featured analysis">
+    <div>
+      <span class="tag">Featured analysis</span>
+      <h2>{featuredLead?.title ?? lead?.title}</h2>
+      <p class="small">
+        {(featuredLead?.records ?? lead?.records.length)?.toLocaleString()} loaded comments · Published snapshot
+        · {featuredLead?.date ?? lead?.snapshot}
+      </p>
+      <p>{featuredLead?.insight ?? lead?.description}</p>
+      <button class="link" disabled={busy} onclick={() => open(featuredLead?.id)}>
+        {featuredLead ? 'Explore docket →' : 'Open public snapshot'}
+      </button>
     </div>
+    {#if lead}
+      <ActivityPreview records={lead.records} />
+    {:else if leadPending}
+      <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>
+    {/if}
   </section>
+  {#if featured.length > 1}
+    <details class="other-analyses">
+      <summary>More published analyses</summary>
+      <ul>
+        {#each featured.slice(1) as item (item.id)}
+          <li>
+            <button class="link" disabled={busy} onclick={() => open(item.id)}>{item.title}</button>
+            <span class="muted small">{item.records.toLocaleString()} loaded comments · {item.date}</span>
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
 {/if}
+{#if featuredError}<p class="muted small" role="status">Some featured data could not be loaded.</p>{/if}
 
 <section class="discovery-section">
-  <h2>Discover discussions</h2>
+  <div class="module-head">
+    <h2>Discover dockets</h2>
+    {#if feed}<p class="small muted">
+        Among {feed.candidateCount.toLocaleString()} observed federal documents
+      </p>{/if}
+  </div>
   {#if status}
     <p class="muted" role="status">
       {#if feedPending}<LoadingIndicator />{/if}{status}
+      {#if !feedPending}<a href="https://www.regulations.gov/">Browse the official catalog</a>{/if}
     </p>
   {:else if feed}
-    <p class="muted">
-      {feed.candidateCount} observed documents · Seven-day window ending before {feed.endExclusive} UTC
-      {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
-        · Feed may be out of date{/if}
-    </p>
-    <div class="controls" role="group" aria-label="Discovery category">
+    <div class="discovery-tabs" role="group" aria-label="Discovery category">
       {#each categoryKeys as key (key)}
-        <button
-          aria-pressed={selectedCategory === key}
-          class={{ primary: selectedCategory === key }}
-          onclick={() => (category = key)}
-        >
+        <button aria-pressed={selectedCategory === key} onclick={() => (category = key)}>
           {categories[key]}
         </button>
       {/each}
     </div>
+    <p class="small muted discovery-date">
+      Seven-day window ending before {feed.endExclusive} UTC
+      {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
+        · Feed may be out of date{/if}
+    </p>
     {#if featuredPending}
       <p role="status" class="muted"><LoadingIndicator />Checking for published comments…</p>
     {:else if !ranked.length}
       <p role="status">No discussions qualified for this category.</p>
     {:else}
-      {#if available.length}
-        <ol class="discussion-list">
-          {#each available as row (row.id)}
-            <li>
-              <button
-                class="link"
-                disabled={busy}
-                onclick={() => open(featuredByDocument.get(row.id)!.id, true)}
-              >
-                {row.title}
+      <ol class="discussion-list">
+        {#each ranked as row (row.id)}
+          {const item = $derived(featuredByDocument.get(row.id))}
+          <li>
+            <div>
+              {#if item}<button class="link discussion-title" disabled={busy} onclick={() => open(item.id)}>
+                  {row.title}
+                </button>
+              {:else}<a class="discussion-title" href={row.url}>{row.title}</a>{/if}
+              <p class="small muted">
+                {row.id} · {row.agency} · {item ? 'Published snapshot' : 'Collection required'}
+              </p>
+            </div>
+            <p class="discussion-metric">
+              {discussionMetric(selectedCategory, row)}
+              {#if selectedCategory === 'repeated' || selectedCategory === 'diverse'}
+                <span class="muted small"> · {(row.topicAnalyzedAt ?? row.analyzedAt)?.slice(0, 10)}</span>
+              {/if}
+            </p>
+            {#if item}<button class="row-action" disabled={busy} onclick={() => open(item.id)}>
+                Explore →
               </button>
-              {@render metadata(row)}
-            </li>
-          {/each}
-        </ol>
-      {:else}
-        <p class="muted">No published snapshots for this category yet.</p>
-      {/if}
-      {#if awaitingSnapshot.length}
-        <details>
-          <summary>Other ranked discussions · No published snapshot</summary>
-          <ol class="discussion-list">
-            {#each awaitingSnapshot as row (row.id)}
-              <li>
-                <a href={row.url}>{row.title}</a>
-                {@render metadata(row)}
-              </li>
-            {/each}
-          </ol>
-        </details>
-      {/if}
+            {:else}<button class="row-action" disabled={busy} onclick={() => load(row.id)}>
+                Load comments
+              </button>{/if}
+          </li>
+        {/each}
+      </ol>
     {/if}
   {/if}
 </section>
-
-<style>
-  .discovery-section {
-    margin-block: 1.5rem;
-  }
-  .featured-grid {
-    display: grid;
-    gap: 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  }
-  .discussion-list {
-    padding-inline-start: 1.5rem;
-  }
-  .discussion-list li {
-    padding-block: 0.65rem;
-  }
-  .discussion-list p {
-    margin-block: 0.25rem;
-  }
-  .discussion-list button {
-    text-align: left;
-  }
-</style>

@@ -21,12 +21,12 @@ test('desktop analytical views, synchronized filters, original records, and down
   await capture(page, info, 'opening')
   await page.getByRole('button', { name: 'Open example' }).click()
   await expect(
-    page.getByRole('heading', { name: '30 of 37 comments with text share repeated wording' }),
+    page.getByText('30 of 37 comments with inline text belong to a repeated-wording group.'),
   ).toBeVisible()
   await expect(page.getByText('Chart options')).toBeVisible()
   await expect(page.getByLabel('Bin width')).toBeHidden()
   await capture(page, info, 'overview')
-  await page.getByRole('button', { name: 'View 16 submissions' }).click()
+  await page.getByRole('button', { name: /View 16 submissions/ }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeFocused()
   await expect(page.getByText('SAMPLE-001', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Overview', exact: true }).click()
@@ -36,7 +36,7 @@ test('desktop analytical views, synchronized filters, original records, and down
     'true',
   )
   await expect(page.getByRole('button', { name: /^2025-04-05: 4 total/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Repeated messages', exact: true }).click()
+  await page.getByRole('button', { name: 'Repeated wording', exact: true }).click()
   const group = page.getByRole('button', { name: /require a 60-day notice.*2 · 40%/ })
   await group.click()
   await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
@@ -92,10 +92,10 @@ test('desktop analytical views, synchronized filters, original records, and down
       (record: { commentId: string }) => record.commentId,
     ),
   ).toEqual(['SAMPLE-006', 'SAMPLE-036', 'SAMPLE-031', 'SAMPLE-001'])
-  await page.getByText('Download comments', { exact: true }).click()
+  await page.getByText('Export', { exact: true }).click()
   await expect(page.getByText('Current selection · 40 records')).toBeVisible()
   pending = page.waitForEvent('download')
-  await page.locator('.dataset-head').getByRole('button', { name: 'JSON' }).click()
+  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
   file = await pending
   expect(JSON.parse(await readFile((await file.path())!, 'utf8'))).toHaveLength(40)
   await page.getByLabel('Search inline text').fill('budget worksheet')
@@ -217,6 +217,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
     'This browser does not support JSPI acquisition.',
   )
+  await page.getByRole('button', { name: 'Menu', exact: true }).click()
   await page.getByRole('button', { name: 'API key', exact: true }).click()
   await page.getByLabel('API key', { exact: true }).fill('invalid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
@@ -225,11 +226,12 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await expect(page.getByRole('alert')).toContainText('rejected the API key', { timeout: 30_000 })
   await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
+  await page.getByRole('button', { name: 'Menu', exact: true }).click()
   await expect(page.getByRole('button', { name: 'API key connected' })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('public-comment-explorer.api-key.v1'))).toBeNull()
   await page.getByRole('button', { name: 'API key connected' }).click()
   await page.getByLabel('Docket ID, document ID').fill(documentId)
-  await page.getByRole('button', { name: 'Find regulation' }).click()
+  await page.getByRole('button', { name: /Open docket/ }).click()
   await expect(page.getByText('Synthetic water monitoring rule')).toBeVisible()
   await expect(page.getByLabel('Collection scope')).toHaveValue('docket')
   await page.getByLabel('Collection scope').selectOption('document')
@@ -246,6 +248,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   ).toHaveCount(1, { timeout: 30_000 })
   await page.getByLabel('Search mode').selectOption('fts')
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
+  await page.getByRole('button', { name: 'Menu', exact: true }).click()
   await page.getByRole('button', { name: 'API key', exact: true }).click()
   await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
   await page.getByRole('button', { name: 'Validate key' }).click()
@@ -269,7 +272,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
   await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: '2 of 2 comments with text share repeated wording' }),
+    page.getByText('2 of 2 comments with inline text belong to a repeated-wording group.'),
   ).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
@@ -317,9 +320,9 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('link', { name: 'Jump to topic list' })).toBeVisible()
-  await page.getByText('Download comments', { exact: true }).click()
+  await page.getByText('Export', { exact: true }).click()
   const download = page.waitForEvent('download')
-  await page.locator('.dataset-head').getByRole('button', { name: 'CSV' }).click()
+  await page.locator('.workspace-actions').getByRole('button', { name: 'CSV' }).click()
   const exportFile = await download
   const csv = await readFile((await exportFile.path())!, 'utf8')
   expect(csv).toContain('groupId')
@@ -344,12 +347,15 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   await expect(page.getByText(/Metadata only/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/1\s*comments? with attachments/)
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  await page.getByText('Filter comments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await page.getByRole('combobox', { name: 'Attachments', exact: true }).selectOption('yes')
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByText('1 of 2 loaded records')).toBeVisible()
   await expect(page.getByText('2 attachments', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Official comment' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await page.getByLabel('Parent document').selectOption('DOC-2')
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByText('0 of 2 loaded records')).toBeVisible()
   await page.getByRole('button', { name: 'Clear all' }).click()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
@@ -368,7 +374,7 @@ test('opt-in live Regulations.gov demo lookup and bounded collection', async ({ 
   )
   const ref = process.env.EXPLORER_LIVE_DOCUMENT ?? 'FDA-2009-N-0501-0012'
   await page.getByLabel('Docket ID, document ID').fill(ref)
-  await page.getByRole('button', { name: 'Find regulation' }).click()
+  await page.getByRole('button', { name: /Open docket/ }).click()
   await expect(page.getByRole('link', { name: 'Open official document' })).toBeVisible({ timeout: 45_000 })
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Record limit').fill('1')
@@ -435,7 +441,7 @@ test('resume backfills records after a transient checkpoint write failure', asyn
     }
   })
   await page.getByLabel('Docket ID, document ID').fill(documentId)
-  await page.getByRole('button', { name: 'Find regulation' }).click()
+  await page.getByRole('button', { name: /Open docket/ }).click()
   await expect(page.getByLabel('Collection scope')).toBeVisible({ timeout: 30_000 })
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Keep collection progress').check()
@@ -467,9 +473,9 @@ test('opt-in large import and export with the runtime unavailable', async ({ pag
   })
   await expect(page.getByText(/10,?000 of 10,?000 loaded records/)).toBeVisible({ timeout: 25_000 })
   const imported = performance.now()
-  await page.getByText('Download comments', { exact: true }).click()
+  await page.getByText('Export', { exact: true }).click()
   const pending = page.waitForEvent('download')
-  await page.locator('.dataset-head').getByRole('button', { name: 'JSON' }).click()
+  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
   const file = await pending
   const payload = await readFile((await file.path())!)
   const exported = performance.now()
@@ -489,7 +495,7 @@ test('selection URLs restore the explorer and browser history walks through chan
   })
   await page.goto('./')
   await page.getByRole('button', { name: 'Open example' }).click()
-  await page.getByRole('button', { name: 'View 16 submissions' }).click()
+  await page.getByRole('button', { name: /View 16 submissions/ }).click()
   const group = page.getByRole('heading', { name: 'Representative comment' })
   await expect(group).toBeVisible()
   await page.getByRole('button', { name: 'View 16 matching comments' }).click()
@@ -500,9 +506,16 @@ test('selection URLs restore the explorer and browser history walks through chan
   await page.getByLabel('Sort').selectOption('newest')
   await expect(page).toHaveURL(/sort=newest/)
   await page.getByRole('button', { name: 'Share', exact: true }).click()
+  await page.getByRole('button', { name: 'Copy link' }).click()
   await expect(page.getByText('Link copied.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close share' }).click()
   const shared = await page.evaluate(() => sessionStorage.getItem('copied-selection'))
-  expect(shared).toBe(page.url())
+  const portable = new URL(shared!)
+  expect(portable.searchParams.get('format')).toBe('1')
+  expect(portable.searchParams.has('analysis')).toBe(true)
+  portable.searchParams.delete('format')
+  portable.searchParams.delete('analysis')
+  expect(portable.href).toBe(page.url())
 
   await page.goBack()
   await expect(page.getByLabel('Sort')).toHaveValue('relevance')
@@ -587,9 +600,9 @@ test('local imports survive skip navigation and history traversal', async ({ pag
 
 test('shared timeline links preserve chart settings and warn about different records', async ({ page }) => {
   await page.goto('./?data=example&version=other')
-  await expect(page.getByText(/different version of these records/)).toBeVisible()
-  await page.locator('.timeline select').first().selectOption('received')
+  await expect(page.getByText(/differs from the shared version/)).toBeVisible()
   await page.getByText('Chart options').click()
+  await page.getByLabel('Date field', { exact: true }).selectOption('received')
   await page.getByLabel('Bin width').selectOption('7')
   await page.getByLabel('Scale').selectOption({ label: 'Share' })
   await expect(page).toHaveURL(/scale=share/)
@@ -597,8 +610,8 @@ test('shared timeline links preserve chart settings and warn about different rec
   await expect(page.getByLabel('Scale')).toHaveValue('false')
   await page.goForward()
   await page.reload()
-  await expect(page.locator('.timeline select').first()).toHaveValue('received')
   await page.getByText('Chart options').click()
+  await expect(page.getByLabel('Date field', { exact: true })).toHaveValue('received')
   await expect(page.getByLabel('Bin width')).toHaveValue('7')
   await expect(page.getByLabel('Scale')).toHaveValue('true')
 })
@@ -754,7 +767,7 @@ test('saved collection freshness and refresh preserve data until a replacement s
   await expect(page.getByText('Refreshed water monitoring comment')).toBeVisible()
   await expect(page.getByLabel('Search inline text')).toHaveValue('water')
   await expect(cards).toHaveText([firstComment, secondComment])
-  await expect(page.getByText(/different version of these records/)).toHaveCount(0)
+  await expect(page.getByText(/differs from the shared version/)).toHaveCount(0)
 })
 
 test('a topic map rectangle opens every represented comment and can be cleared', async ({ page }) => {
@@ -789,4 +802,26 @@ test('a topic map rectangle opens every represented comment and can be cleared',
   await expect(page.getByText('18 of 40 loaded records')).toBeVisible()
   await page.getByRole('button', { name: 'Remove area filter: Topic map area' }).click()
   await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
+})
+
+test('portable links omit unrelated URL parameters and reject changed analysis selections', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=comments&group=sample-group-1&api_key=private-fixture-parameter')
+  const share = page.getByRole('button', { name: 'Share', exact: true })
+  await share.click()
+  const dialog = page.getByRole('dialog', { name: 'Share this view' })
+  const link = new URL(await dialog.getByLabel('Selection link').inputValue())
+  expect(link.searchParams.get('format')).toBe('1')
+  expect(link.searchParams.get('view')).toBe('comments')
+  expect(link.searchParams.has('api_key')).toBe(false)
+  expect(link.searchParams.has('analysis')).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(share).toBeFocused()
+  link.searchParams.set('analysis', 'changed')
+  await page.goto(link.href)
+  await expect(page.getByText(/analysis differs from the shared version/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Remove group filter/ })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
 })

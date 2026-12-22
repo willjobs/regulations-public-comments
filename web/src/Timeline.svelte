@@ -13,6 +13,8 @@
     grouped,
     selectedDate,
     analysis,
+    compact = false,
+    showComments,
     options = $bindable({ ...timelineDefaults }),
   }: {
     records: CommentRecord[]
@@ -22,6 +24,8 @@
     grouped: boolean
     selectedDate?: Filter
     analysis?: AnalysisClient
+    compact?: boolean
+    showComments?: () => void
     options?: typeof timelineDefaults
   } = $props()
 
@@ -30,6 +34,13 @@
   const dateLabel = (day: number) =>
     new Date(day * dayMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
   let { field, width, share, breakdown } = $derived(options)
+  let startDate = $state('')
+  let endDate = $state('')
+  $effect(() => {
+    const [selectedField, start, end] = selectedDate?.value.split('/') ?? []
+    startDate = selectedField === field ? start : ''
+    endDate = selectedField === field ? end : ''
+  })
   const gray = '#788781'
   let dated = $derived(
     records.flatMap((record) => (record[field] ? [{ record, day: Date.parse(record[field]!) / dayMs }] : [])),
@@ -154,22 +165,27 @@
   }
 </script>
 
-<section class="timeline" aria-label="Comment activity">
+<section class={['timeline panel', { compact }]} aria-label="Comment activity">
   <div class="section-head">
     <div>
-      <h2 id="activity-heading" tabindex="-1">Comment activity</h2>
+      <h2 id="activity-heading" tabindex="-1">
+        {field === 'posted' ? 'When were comments posted?' : 'When were comments received?'}
+      </h2>
       <p class="muted">{records.length - dated.length} without a {field} date are excluded.</p>
     </div>
-    <label>
-      Date
-      <select bind:value={options.field}>
-        <option value="posted">Posted</option><option value="received">Received</option>
-      </select>
-    </label>
+    {#if showComments}<button class="link timeline-comments" onclick={showComments}>
+        View comments →
+      </button>{/if}
   </div>
   <details class="chart-options">
     <summary>Chart options</summary>
     <div class="controls">
+      <label>
+        Date
+        <select aria-label="Date field" bind:value={options.field}>
+          <option value="posted">Posted</option><option value="received">Received</option>
+        </select>
+      </label>
       <label>
         Bin width
         <select bind:value={options.width}>
@@ -194,6 +210,20 @@
       </label>
     </div>
   </details>
+  {#if !compact && bins.length}
+    <form
+      class="controls date-range"
+      onsubmit={(event) => {
+        event.preventDefault()
+        if (startDate && endDate && startDate <= endDate)
+          select(Date.parse(startDate) / dayMs, Date.parse(endDate) / dayMs)
+      }}
+    >
+      <label>From <input type="date" bind:value={startDate} max={endDate || undefined} required /></label>
+      <label>Through <input type="date" bind:value={endDate} min={startDate || undefined} required /></label>
+      <button>Apply dates</button>
+    </form>
+  {/if}
   {#if selectedDate}<p class="muted small">
       Selected: {selectedDate.label}. The chart shows all dates within the other filters.
     </p>{/if}
@@ -206,31 +236,40 @@
         ? 'Share of dated records within each bin. Empty bins have no share.'
         : `Peak bin: ${axis} submissions.`}
     </p>
-    <div class="chart-scroll">
-      <div class="bars" style:grid-template-columns={`repeat(${bins.length}, minmax(24px, 1fr))`}>
-        {#each bins as bin, i (bin.start)}
-          {const label = $derived(
-            `${iso(bin.start)}${bin.start === bin.end ? '' : ` to ${iso(bin.end)}`}: ${bin.total} total; ${legend.map((item) => `${item.label}: ${bin.counts.get(item.id) ?? 0}`).join('; ')}`,
-          )}
-          <button
-            class="bar"
-            aria-pressed={overlapsSelection(bin.start, bin.end)}
-            title={label}
-            aria-label={label}
-            onclick={() => select(bin.start, bin.end)}
-          >
-            {#each legend as item (item.id)}
-              {const count = $derived(bin.counts.get(item.id) ?? 0)}
-              <span
-                style:background={item.color}
-                style:height={`${share ? percent(count, bin.total) : (100 * count) / axis}%`}
-              ></span>
-            {/each}
-            {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && i % Math.ceil(bins.length / 5) === 0)}
-              <small aria-hidden="true">{dateLabel(bin.start)}</small>
-            {/if}
-          </button>
-        {/each}
+    <div class="chart-plot">
+      <div class="chart-axis" aria-hidden="true">
+        <span>{axis.toLocaleString()}{share ? '%' : ''}</span>
+        <span>0</span>
+      </div>
+      <div class="chart-scroll">
+        <div
+          class="bars"
+          style:grid-template-columns={`repeat(${bins.length}, ${compact ? 'minmax(12px, 1fr)' : 'minmax(24px, 1fr)'})`}
+        >
+          {#each bins as bin, i (bin.start)}
+            {const label = $derived(
+              `${iso(bin.start)}${bin.start === bin.end ? '' : ` to ${iso(bin.end)}`}: ${bin.total} total; ${legend.map((item) => `${item.label}: ${bin.counts.get(item.id) ?? 0}`).join('; ')}`,
+            )}
+            <button
+              class="bar"
+              aria-pressed={overlapsSelection(bin.start, bin.end)}
+              title={label}
+              aria-label={label}
+              onclick={() => select(bin.start, bin.end)}
+            >
+              {#each legend as item (item.id)}
+                {const count = $derived(bin.counts.get(item.id) ?? 0)}
+                <span
+                  style:background={item.color}
+                  style:height={`${share ? percent(count, bin.total) : (100 * count) / axis}%`}
+                ></span>
+              {/each}
+              {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && i + 1 < bins.length - Math.ceil(bins.length / 8) && i % Math.ceil(bins.length / 5) === 0)}
+                <small aria-hidden="true">{dateLabel(bin.start)}</small>
+              {/if}
+            </button>
+          {/each}
+        </div>
       </div>
     </div>
     <details>

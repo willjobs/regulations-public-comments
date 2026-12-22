@@ -9,11 +9,12 @@ import {
   type Filter,
 } from './selectors'
 
-export const views = ['Overview', 'Repeated messages', 'Topics', 'Comments'] as const
-const viewKeys = ['overview', 'repeats', 'topics', 'comments']
+export const views = ['Overview', 'Timeline', 'Repeated messages', 'Topics', 'Comments'] as const
+const viewKeys = ['overview', 'timeline', 'repeats', 'topics', 'comments']
 const categories: Category[] = ['date', 'topic', 'group', 'parent', 'organization', 'attachment', 'area']
 const keys = [
   'data',
+  'featured',
   'source',
   'scope',
   'limit',
@@ -35,6 +36,8 @@ const keys = [
   'breakdown',
   'scale',
   'version',
+  'format',
+  'analysis',
   ...categories,
 ]
 
@@ -103,6 +106,62 @@ export function selectionUrl(params: URLSearchParams) {
   return url
 }
 
+const dateRange = /^(posted|received)\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/
+const isoDate = (value: string) => {
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
+}
+
+export function invalidSelection(params: URLSearchParams) {
+  const allowed = {
+    view: viewKeys,
+    mode: ['smart', 'exact', 'fts'],
+    sort: ['relevance', 'newest', 'oldest'],
+    attachment: ['yes', 'no'],
+    dateField: ['posted', 'received'],
+    binWidth: ['0', '1', '7', '30'],
+    breakdown: ['repeat', 'group', 'topic'],
+    scale: ['count', 'share'],
+    distinct: ['0', '1'],
+    collapse: ['0', '1'],
+  }
+  if (Object.entries(allowed).some(([key, values]) => params.has(key) && !values.includes(params.get(key)!)))
+    return true
+  const date = params.get('date')
+  return !!date && !validDateRange(date)
+}
+
+function validDateRange(value: string) {
+  const date = dateRange.exec(value)
+  return date && isoDate(date[2]) && isoDate(date[3]) && date[2] <= date[3] ? date : undefined
+}
+
+export const analysisSelectionKeys = [
+  'topic',
+  'group',
+  'message',
+  'inspectTopic',
+  'inspectGroup',
+  'area',
+] as const
+export function analysisLevel(params: URLSearchParams) {
+  if (['topic', 'inspectTopic', 'message', 'area'].some((key) => params.has(key))) return 'topics'
+  if (params.has('group') || params.has('inspectGroup')) return 'groups'
+}
+
+export function analysisVersion(dataset: Dataset, level: NonNullable<ReturnType<typeof analysisLevel>>) {
+  const content =
+    level === 'topics'
+      ? [dataset.messages, dataset.topics, dataset.projection]
+      : dataset.messages
+          .filter((message) => message.groupId)
+          .map(({ representative, members, groupId }) => [representative, members, groupId])
+  const text = JSON.stringify(content)
+  let checksum = 2166136261
+  for (let i = 0; i < text.length; i++) checksum = Math.imul(checksum ^ text.charCodeAt(i), 16777619)
+  return `${level}-1-${(checksum >>> 0).toString(36)}`
+}
+
 export function readSelection(params: URLSearchParams, dataset: Dataset): Selection {
   const state = defaults(dataset.origin)
   state.view = views[viewKeys.indexOf(params.get('view') ?? '')] ?? state.view
@@ -134,8 +193,8 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
     let label = value
     switch (category) {
       case 'date': {
-        const date = /^(posted|received)\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/.exec(value)
-        if (!date || date[2] > date[3]) continue
+        const date = validDateRange(value)
+        if (!date) continue
         const [, field, start, end] = date
         label = `${field === 'posted' ? 'Posted' : 'Received'} ${start}${start === end ? '' : ` to ${end}`}`
         break

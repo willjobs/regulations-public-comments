@@ -1,10 +1,11 @@
+import { readSnapshot, snapshotFilename } from './snapshot'
 import { documentPattern, official } from './references'
 
 export const categories = {
-  active: 'Active',
-  emerging: 'Emerging',
-  repeated: 'Repeated messages',
-  diverse: 'Diverse discussions',
+  active: 'Recent activity',
+  emerging: 'Emerging activity',
+  repeated: 'Repeated wording',
+  diverse: 'Theme variety',
 }
 export type Category = keyof typeof categories
 
@@ -53,7 +54,7 @@ const nonempty = (value: unknown) => typeof value === 'string' && value.trim().l
 
 async function readJson(filename: string, signal?: AbortSignal) {
   const response = await fetch(new URL(filename, document.baseURI), { signal })
-  if (response.status === 404) return undefined
+  if (response.status === 404 || response.headers.get('content-type')?.includes('text/html')) return undefined
   if (!response.ok) throw new Error('Public data unavailable')
   return response.json()
 }
@@ -130,6 +131,28 @@ export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
   )
     throw new Error('Invalid featured analyses')
   return value.datasets
+}
+
+export async function loadPublishedSnapshot(item?: Featured, signal?: AbortSignal) {
+  const filename = item ? `featured/${item.id}-${item.sha256}.json` : snapshotFilename
+  const response = await fetch(new URL(filename, document.baseURI), { signal })
+  if (!response.ok) throw new Error('Snapshot unavailable')
+  const bytes = await response.arrayBuffer()
+  if (item) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const checksum = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    if (checksum !== item.sha256) throw new Error('Snapshot checksum mismatch')
+  }
+  const loaded = readSnapshot(JSON.parse(new TextDecoder().decode(bytes)))
+  if (
+    item &&
+    (loaded.source !== `${official}/document/${item.document}` ||
+      loaded.snapshot !== item.date ||
+      loaded.records.length !== item.records ||
+      loaded.title !== item.title)
+  )
+    throw new Error('Invalid featured snapshot metadata')
+  return loaded
 }
 
 export function discussionMetric(category: Category, row: Discussion): string {

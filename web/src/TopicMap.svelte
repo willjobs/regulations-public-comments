@@ -11,6 +11,7 @@
     inspect,
     selectTopics,
     viewComments,
+    compact = false,
   }: {
     dataset: Dataset
     points: Message[]
@@ -19,7 +20,8 @@
     selectedTopic?: string
     inspect: (message: Message) => void
     selectTopics: (topic: string) => void
-    viewComments: (bounds: MapArea) => void
+    viewComments?: (bounds: MapArea) => void
+    compact?: boolean
   } = $props()
 
   let canvas: HTMLCanvasElement
@@ -49,6 +51,8 @@
     canvas.width = width * ratio
     canvas.height = height * ratio
     ctx.scale(ratio, ratio)
+    const colors = new Map(dataset.topics.map((topic) => [topic.id, topic.color]))
+    const radius = points.length > 600 ? 2 : points.length > 100 ? 3.2 : 5
     for (const message of points) {
       if (!message.point) continue
       const { x, y } = position(message.point)
@@ -57,8 +61,8 @@
         message === hovered ||
         (selectedArea && inMapArea(message.point, selectedArea))
       ctx.beginPath()
-      ctx.arc(x, y, active ? 9 : 6, 0, 2 * Math.PI)
-      ctx.fillStyle = dataset.topics.find((topic) => topic.id === message.topic)?.color ?? '#788781'
+      ctx.arc(x, y, active ? radius + 2 : radius, 0, 2 * Math.PI)
+      ctx.fillStyle = colors.get(message.topic ?? unassigned) ?? '#788781'
       ctx.globalAlpha = selectedTopic && (message.topic ?? unassigned) !== selectedTopic ? 0.25 : 1
       ctx.fill()
       if (active) {
@@ -79,11 +83,19 @@
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
   }
   function nearest(x: number, y: number) {
-    return points.find((message) => {
+    let closest: Message | undefined
+    let best = 15 ** 2
+    for (const message of points) {
       const point = position(message.point!)
-      return Math.hypot(x - point.x, y - point.y) < 15
-    })
+      const distance = (x - point.x) ** 2 + (y - point.y) ** 2
+      if (distance < best) {
+        best = distance
+        closest = message
+      }
+    }
+    return closest
   }
+
   function start(event: PointerEvent) {
     const { x, y } = coordinates(event)
     if (mode === 'inspect') {
@@ -122,61 +134,63 @@
   }
 </script>
 
-<section aria-label="Topic map">
-  <div class="section-head">
-    <div>
-      <h2>Topic map</h2>
-      <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
-    </div>
-    <a
-      href="#topic-list"
-      onclick={(event) => {
-        event.preventDefault()
-        document.getElementById('topic-list')?.focus()
-      }}
-    >
-      Jump to topic list
-    </a>
-  </div>
-  <details
-    class="map-tools"
-    ontoggle={(event) => {
-      if (!event.currentTarget.open) mode = 'inspect'
-    }}
-  >
-    <summary>Map tools</summary>
-    <div class="controls">
-      <label>
-        Pointer mode <select bind:value={mode}>
-          <option value="inspect">Inspect</option><option value="pan">Pan</option><option value="area">
-            Select area
-          </option>
-        </select>
-      </label>
-      <button aria-label="Zoom in" disabled={zoom >= 4} onclick={() => (zoom = Math.min(4, zoom * 1.35))}>
-        +
-      </button>
-      <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom / 1.35))}>
-        −
-      </button>
-      <button
-        onclick={() => {
-          zoom = 1
-          pan = { x: 0, y: 0 }
-          selectedArea = undefined
-          mode = 'inspect'
+<section aria-label="Topic map" class={{ compact }}>
+  {#if !compact}
+    <div class="section-head">
+      <div>
+        <h2>Text similarity</h2>
+        <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
+      </div>
+      <a
+        href="#topic-list"
+        onclick={(event) => {
+          event.preventDefault()
+          document.getElementById('topic-list')?.focus()
         }}
       >
-        Reset map
-      </button>
+        Jump to topic list
+      </a>
     </div>
-  </details>
+    <details
+      class="map-tools"
+      ontoggle={(event) => {
+        if (!event.currentTarget.open) mode = 'inspect'
+      }}
+    >
+      <summary>Map tools</summary>
+      <div class="controls">
+        <label>
+          Pointer mode <select bind:value={mode}>
+            <option value="inspect">Inspect</option><option value="pan">Pan</option><option value="area">
+              Select area
+            </option>
+          </select>
+        </label>
+        <button aria-label="Zoom in" disabled={zoom >= 4} onclick={() => (zoom = Math.min(4, zoom * 1.35))}>
+          +
+        </button>
+        <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom / 1.35))}>
+          −
+        </button>
+        <button
+          onclick={() => {
+            zoom = 1
+            pan = { x: 0, y: 0 }
+            selectedArea = undefined
+            mode = 'inspect'
+          }}
+        >
+          Reset map
+        </button>
+      </div>
+    </details>
+  {/if}
   <div class="map-frame" bind:clientWidth={width} bind:clientHeight={height}>
     <canvas
       bind:this={canvas}
       aria-hidden="true"
-      onpointerdown={start}
-      onpointermove={move}
+      onpointerdown={compact ? undefined : start}
+      onpointermove={compact ? undefined : move}
       onpointerup={end}
       onpointercancel={() => {
         area = undefined
@@ -186,56 +200,63 @@
       style:touch-action={mode === 'inspect' ? 'pan-y' : 'none'}
     ></canvas>
   </div>
-  <p class="map-preview muted" aria-live="polite">
-    {hovered
-      ? commentExcerpt(representatives.get(hovered.representative)?.text ?? hovered.representative)
-      : 'Each point shows one comment. For repeated wording, it shows the group’s representative comment.'}
-  </p>
-  <p class="muted">
-    Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
-    differences precisely.
-  </p>
-  {#if selectedArea}
-    <div class="controls">
-      <button class="primary" disabled={!listed.length} onclick={() => viewComments(selectedArea!)}>
-        View selected comments
-      </button>
-      <button
-        onclick={() => {
-          selectedArea = undefined
-          listPage = 0
-        }}
-      >
-        Clear area selection ({listed.length})
-      </button>
-      {#if !listed.length}<span role="status">No points in this area.</span>{/if}
-    </div>
-  {/if}
-  <details open={selectedArea !== undefined}>
-    <summary>Map message list ({listed.length})</summary>
-    <ul class="point-list">
-      {#each listed.slice(page * 10, page * 10 + 10) as message (message.representative)}
-        <li>
-          <button
-            class="link"
-            aria-pressed={selected === message.representative}
-            onclick={() => inspect(message)}
-          >
-            {commentExcerpt(representatives.get(message.representative)?.text ?? message.representative, 90)}
-          </button>
-          <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
-            Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
-          </button>
-        </li>
-      {/each}
-    </ul>
-    {#if listed.length > 10}
+  {#if !compact}
+    <p class="map-preview muted" aria-live="polite">
+      {hovered
+        ? commentExcerpt(representatives.get(hovered.representative)?.text ?? hovered.representative)
+        : 'Each point shows one comment. For repeated wording, it shows the group’s representative comment.'}
+    </p>
+    <p class="muted">
+      Nearby points suggest approximate similarity in meaning. The map cannot show agreement or measure
+      differences precisely.
+    </p>
+    {#if selectedArea}
       <div class="controls">
-        <button disabled={!page} onclick={() => (listPage = page - 1)}>Previous</button>
-        <button disabled={(page + 1) * 10 >= listed.length} onclick={() => (listPage = page + 1)}>
-          Next
+        <button class="primary" disabled={!listed.length} onclick={() => viewComments?.(selectedArea!)}>
+          View selected comments
         </button>
+        <button
+          onclick={() => {
+            selectedArea = undefined
+            listPage = 0
+          }}
+        >
+          Clear area selection ({listed.length})
+        </button>
+        {#if !listed.length}<span role="status">No points in this area.</span>{/if}
       </div>
     {/if}
-  </details>
+    <details open={selectedArea !== undefined}>
+      <summary>Map message list ({listed.length})</summary>
+      <ul class="point-list">
+        {#each listed.slice(page * 10, page * 10 + 10) as message (message.representative)}
+          <li>
+            <button
+              class="link"
+              aria-pressed={selected === message.representative}
+              onclick={() => inspect(message)}
+            >
+              {commentExcerpt(
+                representatives.get(message.representative)?.text ?? message.representative,
+                90,
+              )}
+            </button>
+            <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
+              Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
+            </button>
+          </li>
+        {/each}
+      </ul>
+      {#if listed.length > 10}
+        <div class="controls">
+          <button disabled={!page} onclick={() => (listPage = page - 1)}>Previous</button>
+          <button disabled={(page + 1) * 10 >= listed.length} onclick={() => (listPage = page + 1)}>
+            Next
+          </button>
+        </div>
+      {/if}
+    </details>
+  {:else}
+    <p class="small muted">{points.length.toLocaleString()} plotted messages</p>
+  {/if}
 </section>
