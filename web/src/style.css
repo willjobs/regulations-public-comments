@@ -499,7 +499,13 @@ canvas {
   margin-inline: 0.2rem;
 }
 .filter-options .controls > label {
-  max-width: 16rem;
+  min-width: 0;
+  max-width: min(16rem, 100%);
+}
+.filter-options select,
+.filter-options input {
+  width: 100%;
+  min-width: 0;
 }
 .results-head {
   margin-block: 1rem 0.5rem;
@@ -825,21 +831,16 @@ button.discussion-title {
   width: 11rem;
   min-width: 0;
 }
-.workspace-actions .download {
-  position: relative;
-  margin: 0;
+.export-form {
+  display: grid;
+  gap: 0.85rem;
+  overflow-wrap: anywhere;
 }
-.workspace-actions .download-options {
-  position: absolute;
-  z-index: 2;
-  right: 0;
-  min-width: 15rem;
-  max-width: min(21rem, 85vw);
-  padding: 0.8rem;
+.export-form fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  box-shadow: 0 7px 18px #211c1420;
 }
 .filters {
   min-height: 0;

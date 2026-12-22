@@ -142,6 +142,9 @@
   let menuOpen = $state(false)
   let shareDialog = $state<HTMLDialogElement>()
   let filterDialog = $state<HTMLDialogElement>()
+  let exportDialog = $state<HTMLDialogElement>()
+  let exportScope = $state<'all' | 'selection' | 'search'>('all')
+  let exportFormat = $state<'csv' | 'json'>('csv')
   let filterOpen = $state(false)
   let savedDialog: HTMLDialogElement
   let restoreIssue = $state('')
@@ -494,6 +497,9 @@
   })
 
   function restoreLocation() {
+    exportDialog?.close()
+    filterDialog?.close()
+    shareDialog?.close()
     const url = new URL(location.href)
     const previous = observedUrl ? new URL(observedUrl) : undefined
     observedUrl = url.href
@@ -1483,6 +1489,55 @@
     }
   }
 
+  let canExportSearch = $derived(
+    view === 'Comments' &&
+      !!query.trim() &&
+      query === queryDraft &&
+      !searchBusy &&
+      !searchIssue &&
+      !searchUnavailable &&
+      !unsupportedQuery &&
+      sorted.length > 0,
+  )
+  let exportCount = $derived(
+    exportScope === 'search'
+      ? canExportSearch
+        ? sorted.length
+        : 0
+      : exportScope === 'selection'
+        ? matched.length
+        : records.length,
+  )
+
+  let searchExportLabel = $derived(
+    canExportSearch
+      ? `${sorted.length.toLocaleString()} search matches`
+      : searchBusy || query !== queryDraft
+        ? 'Search in progress'
+        : searchIssue || searchUnavailable || unsupportedQuery
+          ? 'Search matches unavailable'
+          : 'No search matches',
+  )
+
+  function openExport() {
+    exportScope = view === 'Comments' && queryDraft.trim() ? 'search' : filters.length ? 'selection' : 'all'
+    exportDialog?.showModal()
+  }
+
+  function submitExport(event: SubmitEvent) {
+    event.preventDefault()
+    if (!exportCount) return
+    const data = exportScope === 'search' ? sorted : exportScope === 'selection' ? matched : records
+    void exportComments(data, exportFormat, exportScope)
+    exportDialog?.close()
+  }
+
+  function selectView(next: typeof view) {
+    if (next === view) return
+    view = next
+    void focusHeading('view-start')
+  }
+
   async function exportComments(
     data: typeof records,
     format: 'csv' | 'json',
@@ -1947,7 +2002,7 @@
       <div class="workspace-toolbar">
         <nav class="analysis-tabs" aria-label="Analysis views">
           {#each views as name (name)}
-            <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
+            <button aria-current={view === name ? 'page' : undefined} onclick={() => selectView(name)}>
               {name === 'Repeated messages' ? 'Repeated wording' : name}
             </button>
           {/each}
@@ -1991,23 +2046,7 @@
           >
             Filters
           </button>
-          <details class="download">
-            <summary>Export</summary>
-            <div class="download-options">
-              <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
-              <div class="controls">
-                <button onclick={() => void exportComments(matched, 'csv', 'selection')}>CSV</button>
-                <button onclick={() => void exportComments(matched, 'json', 'selection')}>JSON</button>
-              </div>
-              {#if filters.length}
-                <p>All loaded · {records.length} {dataset.partial ? 'partial ' : ''}records</p>
-                <div class="controls">
-                  <button onclick={() => void exportComments(records, 'csv', 'all')}>CSV</button>
-                  <button onclick={() => void exportComments(records, 'json', 'all')}>JSON</button>
-                </div>
-              {/if}
-            </div>
-          </details>
+          <button onclick={openExport}>Export</button>
         </div>
       </div>
       <div class="filters" aria-label="Active filters">
@@ -2033,10 +2072,55 @@
             {label} <span aria-hidden="true">×</span>
           </button>
         {/each}
-        {#if filters.length}<button class="link" onclick={() => clear()}>Clear all</button>{/if}
+        {#if filters.length}<button class="link" onclick={() => clear()}>Clear filters</button>{/if}
       </div>
     </div>
 
+    <dialog bind:this={exportDialog} aria-labelledby="export-title" class="sheet">
+      <div class="sheet-head">
+        <h2 id="export-title">Export comments</h2>
+        <form method="dialog"><button aria-label="Close export">×</button></form>
+      </div>
+      {#if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
+      {#if view !== 'Comments' && query.trim()}
+        <p class="small muted">To export search matches for “{query}”, open Comments.</p>
+      {/if}
+      <form class="export-form" onsubmit={submitExport}>
+        <fieldset>
+          <legend>Choose submissions</legend>
+          {#if view === 'Comments' && queryDraft.trim()}
+            <label class="check">
+              <input type="radio" bind:group={exportScope} value="search" disabled={!canExportSearch} />
+              {canExportSearch
+                ? `${sorted.length.toLocaleString()} search matches`
+                : 'Search matches unavailable'} · “{queryDraft}”
+            </label>
+          {/if}
+          {#if filters.length}
+            <label class="check">
+              <input type="radio" bind:group={exportScope} value="selection" disabled={!matched.length} />
+              {matched.length.toLocaleString()} submissions matching filters
+            </label>
+            <p class="small muted">{filters.map((filter) => filter.label).join(' · ')}</p>
+          {/if}
+          <label class="check">
+            <input type="radio" bind:group={exportScope} value="all" disabled={!records.length} />
+            {records.length.toLocaleString()} loaded submissions
+          </label>
+        </fieldset>
+        <label>
+          Format
+          <select bind:value={exportFormat}>
+            <option value="csv">CSV</option>
+            <option value="json">JSON</option>
+          </select>
+        </label>
+        <button class="primary" disabled={!exportCount}>
+          Download {exportCount.toLocaleString()}
+          {exportCount === 1 ? 'submission' : 'submissions'}
+        </button>
+      </form>
+    </dialog>
     <dialog
       bind:this={filterDialog}
       aria-labelledby="filter-title"
@@ -2139,7 +2223,12 @@
       {/if}
       <div class="sheet-actions">
         <button class="link" onclick={() => clear()}>Clear filters</button>
-        <form method="dialog"><button class="primary">Done</button></form>
+        <form method="dialog">
+          <button class="primary">
+            View {matched.length.toLocaleString()}
+            {matched.length === 1 ? 'submission' : 'submissions'}
+          </button>
+        </form>
       </div>
     </dialog>
     <dialog bind:this={shareDialog} aria-labelledby="share-title" class="sheet">
@@ -2178,6 +2267,7 @@
       </p>
     {/if}
 
+    <div id="view-start" tabindex="-1"></div>
     {#if view === 'Overview' || view === 'Timeline'}
       <section
         aria-label={view}
@@ -2231,7 +2321,7 @@
             <section class="panel">
               <div class="module-head">
                 <h2>How similar is the wording?</h2>
-                <button class="link" onclick={() => (view = 'Repeated messages')}>View groups →</button>
+                <button class="link" onclick={() => selectView('Repeated messages')}>View groups →</button>
               </div>
               {#if grouped && inline}
                 <p class="muted small">
@@ -2277,7 +2367,7 @@
             <section class="panel">
               <div class="module-head">
                 <h2>What themes appear?</h2>
-                <button class="link" onclick={() => (view = 'Topics')}>View topics →</button>
+                <button class="link" onclick={() => selectView('Topics')}>View topics →</button>
               </div>
               {#if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
                 <p class="muted small">
@@ -2411,7 +2501,7 @@
               class="link"
               onclick={() => {
                 filterGroup(activeGroup.message)
-                view = 'Timeline'
+                selectView('Timeline')
                 void focusHeading('activity-heading')
               }}
             >
@@ -2725,18 +2815,8 @@
             </label>
           </div>
         </div>
-        {#if queryDraft === query && query.trim() && returned.length}
-          <details class="download result-download">
-            <summary>
-              Download {returned.length} search {returned.length === 1 ? 'result' : 'results'}{dataset.partial
-                ? ' · Partial collection'
-                : ''}
-            </summary>
-            <div class="download-options controls">
-              <button onclick={() => void exportComments(sorted, 'csv', 'search')}>CSV</button>
-              <button onclick={() => void exportComments(sorted, 'json', 'search')}>JSON</button>
-            </div>
-          </details>
+        {#if canExportSearch}
+          <button onclick={openExport}>Export {returned.length} search matches</button>
         {/if}
         {#if !entryCount && !unsupportedQuery && !searchUnavailable && !searchBusy && !searchIssue}<p
             class="empty"

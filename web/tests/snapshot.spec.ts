@@ -41,9 +41,10 @@ test('published snapshot opens and exports without starting Python or calling th
   expect(expected.length).toBeGreaterThan(0)
   await page.getByText('Export', { exact: true }).click()
   const pending = page.waitForEvent('download')
-  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
+  await page.getByLabel('Format', { exact: true }).selectOption('json')
+  await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const download = await pending
-  expect(JSON.parse(await readFile((await download.path())!, 'utf8'))).toHaveLength(dataset.records.length)
+  expect(JSON.parse(await readFile((await download.path())!, 'utf8'))).toHaveLength(expected.length)
   expect(background).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
