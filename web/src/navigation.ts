@@ -80,7 +80,7 @@ export function selectionParams(origin: Dataset['origin'], state: Selection) {
     if (filter) params.set(category, filter.value)
   }
   if (state.query) params.set('q', state.query)
-  if (state.mode !== initial.mode) params.set('mode', state.mode)
+  if (state.mode !== (state.query ? initial.mode : 'exact')) params.set('mode', state.mode)
   if (state.sort !== initial.sort) params.set('sort', state.sort)
   if (!state.collapse) params.set('collapse', '0')
   if (!state.distinct) params.set('distinct', '0')
@@ -166,6 +166,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
   const state = defaults(dataset.origin)
   state.view = views[viewKeys.indexOf(params.get('view') ?? '')] ?? state.view
   state.query = params.get('q') ?? ''
+  if (!state.query) state.mode = 'exact'
   const mode = params.get('mode')
   if (mode === 'exact' || mode === 'smart' || mode === 'fts') state.mode = mode
   const sort = params.get('sort')

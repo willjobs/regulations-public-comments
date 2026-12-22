@@ -1,11 +1,14 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import Record from '../src/Record.svelte'
 import Timeline from '../src/Timeline.svelte'
 import { example } from '../src/fixture'
 import { indexMessages, type Filter } from '../src/selectors'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 test('renders comment HTML as plain text and exposes supplied metadata and official links', () => {
   const text = '<img src=x onerror=alert(1)>'
@@ -27,6 +30,14 @@ test('renders comment HTML as plain text and exposes supplied metadata and offic
 })
 
 test('choosing a dated bar emits an inclusive filter with the posted date field', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
   const filters: Filter[] = []
   render(Timeline, {
     records: example.records,

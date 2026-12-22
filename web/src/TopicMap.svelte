@@ -18,8 +18,8 @@
     representatives: Map<string, CommentRecord>
     selected?: string
     selectedTopic?: string
-    inspect: (message: Message) => void
-    selectTopics: (topic: string) => void
+    inspect?: (message: Message) => void
+    selectTopics?: (topic: string) => void
     viewComments?: (bounds: MapArea) => void
     compact?: boolean
   } = $props()
@@ -82,9 +82,10 @@
     const bounds = canvas.getBoundingClientRect()
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
   }
-  function nearest(x: number, y: number) {
+  let tapStart: { x: number; y: number } | undefined
+  function nearest(x: number, y: number, radius = 15) {
     let closest: Message | undefined
-    let best = 15 ** 2
+    let best = radius ** 2
     for (const message of points) {
       const point = position(message.point!)
       const distance = (x - point.x) ** 2 + (y - point.y) ** 2
@@ -99,8 +100,7 @@
   function start(event: PointerEvent) {
     const { x, y } = coordinates(event)
     if (mode === 'inspect') {
-      const message = nearest(x, y)
-      if (message) inspect(message)
+      tapStart = { x, y }
       return
     }
     canvas.setPointerCapture(event.pointerId)
@@ -114,6 +114,14 @@
     else hovered = mode === 'inspect' ? nearest(x, y) : undefined
   }
   function end(event: PointerEvent) {
+    if (tapStart) {
+      const { x, y } = coordinates(event)
+      if (Math.hypot(x - tapStart.x, y - tapStart.y) < 12) {
+        const message = nearest(x, y, event.pointerType === 'touch' ? 22 : 15)
+        if (message) inspect?.(message)
+      }
+      tapStart = undefined
+    }
     if (area) {
       const { x, y } = area
       const { x: endX, y: endY } = coordinates(event)
@@ -139,7 +147,10 @@
     <div class="section-head">
       <div>
         <h2>Text similarity</h2>
-        <p class="muted">{points.length} distinct messages · {dataset.projection} projection</p>
+        <p class="muted">
+          {points.length}
+          {points.length === 1 ? 'distinct message' : 'distinct messages'} · {dataset.projection} projection
+        </p>
       </div>
       <a
         href="#topic-list"
@@ -193,6 +204,7 @@
       onpointermove={compact ? undefined : move}
       onpointerup={end}
       onpointercancel={() => {
+        tapStart = undefined
         area = undefined
         drag = undefined
       }}
@@ -234,14 +246,14 @@
             <button
               class="link"
               aria-pressed={selected === message.representative}
-              onclick={() => inspect(message)}
+              onclick={() => inspect?.(message)}
             >
               {commentExcerpt(
                 representatives.get(message.representative)?.text ?? message.representative,
                 90,
               )}
             </button>
-            <button class="chip" onclick={() => selectTopics(message.topic ?? unassigned)}>
+            <button class="chip" onclick={() => selectTopics?.(message.topic ?? unassigned)}>
               Inspect topic · {topicLabel(dataset, message.topic ?? unassigned)}
             </button>
           </li>

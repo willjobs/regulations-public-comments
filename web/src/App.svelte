@@ -4,11 +4,12 @@
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
-  import type { Collection, Dataset, Message, Source, Stage } from './contracts'
+  import type { Collection, CommentRecord, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
   import {
     commentExcerpt,
@@ -55,6 +56,8 @@
     topics: 'Topics and map ready',
   }
   let dataset = $state.raw<Dataset>()
+  const mobileViewNames = ['Summary', 'Dates', 'Groups', 'Topics', 'Records']
+  const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
   let view = $state<(typeof views)[number]>('Overview')
   let stage = $state<Stage>()
   let filters = $state<Filter[]>([])
@@ -142,6 +145,9 @@
   let menuOpen = $state(false)
   let shareDialog = $state<HTMLDialogElement>()
   let filterDialog = $state<HTMLDialogElement>()
+  let exportDialog = $state<HTMLDialogElement>()
+  let exportScope = $state<'all' | 'selection' | 'search'>('all')
+  let exportFormat = $state<'csv' | 'json'>('csv')
   let filterOpen = $state(false)
   let savedDialog: HTMLDialogElement
   let restoreIssue = $state('')
@@ -246,12 +252,27 @@
       .filter((group) => group.count)
       .sort((a, b) => b.count - a.count),
   )
-  let largestGroup = $derived(
-    allGroups
-      .map((message) => ({ message, count: selectionGroupCounts.get(message.groupId!) ?? 0 }))
-      .filter((group) => group.count)
-      .sort((a, b) => b.count - a.count)[0],
-  )
+  let largestGroup = $derived.by(() => {
+    let largest: { message: Message; count: number; tied: boolean } | undefined
+    for (const message of allGroups) {
+      const count = selectionGroupCounts.get(message.groupId!) ?? 0
+      if (!count) continue
+      if (!largest || count > largest.count) largest = { message, count, tied: false }
+      else if (count === largest.count) largest.tied = true
+    }
+    return largest
+  })
+  let largestGroupExample = $derived.by(() => {
+    if (!largestGroup || largestGroup.tied) return
+    const message = largestGroup.message
+    let example: CommentRecord | undefined
+    for (const record of matched) {
+      if (index.get(record.id)?.groupId !== message.groupId || !record.text) continue
+      if (record.id === message.representative) return record
+      if (!example || record.id < example.id) example = record
+    }
+    return example
+  })
   let activeGroup = $derived(
     rankedGroups.find((group) => group.message.groupId === (inspectedGroupId ?? groupFilter)),
   )
@@ -273,7 +294,7 @@
       const id = message?.topic ?? unassigned
       const current = counts.get(id) ?? { submissions: 0, units: new Set<string>() }
       current.submissions++
-      if (distinct) current.units.add(message?.representative ?? record.id)
+      current.units.add(message?.representative ?? record.id)
       counts.set(id, current)
     }
     return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
@@ -282,15 +303,14 @@
         return {
           ...topic,
           submissions: current?.submissions ?? 0,
+          messages: current?.units.size ?? 0,
           count: (distinct ? current?.units.size : current?.submissions) ?? 0,
         }
       })
       .sort((a, b) => b.count - a.count)
   })
   let topicSummary = $derived(rankedTopics.find((topic) => topic.id === activeTopic))
-  let previewTopic = $derived(
-    topicSummary ?? rankedTopics.find((topic) => topic.id !== unassigned && topic.count),
-  )
+  let previewTopic = $derived(topicSummary?.count ? topicSummary : undefined)
   let topicPoints = $derived(
     (dataset?.messages ?? []).filter((message) => message.members.some((id) => topicBasisIds.has(id))),
   )
@@ -312,6 +332,21 @@
           topicBasis.find((record) => index.get(record.id)?.representative === selection))
       : undefined,
   )
+  let findings = $derived.by(() =>
+    view === 'Overview'
+      ? summarizeFindings({
+          records: matched,
+          index,
+          topics: stage === 'topics' ? dataset?.topics : undefined,
+          grouped,
+          postedEvidence: !dateFilter?.value.startsWith('received/'),
+          reportedTotal:
+            !filters.length && dataset?.origin === 'live' && typeof dataset.provenance?.expected === 'number'
+              ? dataset.provenance.expected
+              : undefined,
+        })
+      : [],
+  )
   let timelineBasis = $derived(dateFilter ? comparisonScope('date') : matched)
   let postedDay = $derived.by(() => {
     const date = filters.find((filter) => filter.category === 'date')
@@ -326,7 +361,7 @@
       .flatMap(
         (message) =>
           byId.get(message.representative) ??
-          topicBasis.find((record) => message.members.includes(record.id)) ??
+          byId.get(message.members.find((id) => topicBasisIds.has(id)) ?? '') ??
           [],
       ),
   )
@@ -494,6 +529,9 @@
   })
 
   function restoreLocation() {
+    exportDialog?.close()
+    filterDialog?.close()
+    shareDialog?.close()
     const url = new URL(location.href)
     const previous = observedUrl ? new URL(observedUrl) : undefined
     observedUrl = url.href
@@ -888,9 +926,47 @@
     void focusHeading('comments-heading')
   }
 
-  function viewMapComments(bounds: MapArea) {
-    apply(mapAreaFilter(bounds))
+  function openFinding({ evidence }: Finding) {
+    switch (evidence.kind) {
+      case 'groups':
+        selectView('Repeated messages')
+        return
+      case 'topics':
+        selectView('Topics')
+        return
+      case 'dates':
+        timeline = { ...timeline, field: 'posted', width: 1, share: false }
+        selectView('Timeline')
+        return
+      case 'group': {
+        const message = allGroups.find((entry) => entry.groupId === evidence.value)
+        if (!message) return
+        filterGroup(message)
+        break
+      }
+      case 'topic':
+        topic(evidence.value)
+        break
+      case 'day':
+        choose('date', `posted/${evidence.value}/${evidence.value}`, `Posted ${evidence.value}`)
+        break
+      case 'attachments':
+        choose('attachment', 'yes', 'Has attachments')
+        break
+    }
+    browseSelection()
+  }
+
+  function browseSelection() {
+    setQuery('')
     showComments()
+  }
+
+  function viewMapComments(bounds: MapArea) {
+    // The map compares all topics across the remaining filters.
+    if (topicFilter) clear('topic')
+    apply(mapAreaFilter(bounds))
+    browseSelection()
   }
 
   function apply(filter: Filter) {
@@ -969,7 +1045,6 @@
     request = undefined
     issue = ''
     reset()
-    mode = 'smart'
     dataset = adapter.example()
     stage = 'topics'
   }
@@ -1483,6 +1558,68 @@
     }
   }
 
+  let canExportSearch = $derived(
+    view === 'Comments' &&
+      !!query.trim() &&
+      query === queryDraft &&
+      !searchBusy &&
+      !searchIssue &&
+      !searchUnavailable &&
+      !unsupportedQuery &&
+      sorted.length > 0,
+  )
+  let exportCount = $derived(
+    exportScope === 'search'
+      ? canExportSearch
+        ? sorted.length
+        : 0
+      : exportScope === 'selection'
+        ? matched.length
+        : records.length,
+  )
+
+  let searchExportLabel = $derived(
+    canExportSearch
+      ? `${sorted.length.toLocaleString()} search matches`
+      : searchBusy || query !== queryDraft
+        ? 'Search in progress'
+        : searchIssue || searchUnavailable || unsupportedQuery
+          ? 'Search matches unavailable'
+          : 'No search matches',
+  )
+
+  function openFilters() {
+    filterOpen = true
+    filterDialog?.showModal()
+  }
+
+  function openExport() {
+    exportScope = view === 'Comments' && queryDraft.trim() ? 'search' : filters.length ? 'selection' : 'all'
+    exportDialog?.showModal()
+  }
+
+  function submitExport(event: SubmitEvent) {
+    event.preventDefault()
+    if (!exportCount) return
+    const data = exportScope === 'search' ? sorted : exportScope === 'selection' ? matched : records
+    void exportComments(data, exportFormat, exportScope)
+    exportDialog?.close()
+  }
+
+  function selectView(next: typeof view) {
+    if (next === view) return
+    view = next
+    void focusHeading(
+      {
+        Overview: 'overview-heading',
+        Timeline: 'activity-heading',
+        'Repeated messages': 'groups-heading',
+        Topics: 'topics-heading',
+        Comments: 'comments-heading',
+      }[next],
+    )
+  }
+
   async function exportComments(
     data: typeof records,
     format: 'csv' | 'json',
@@ -1718,9 +1855,9 @@
         </button>
       </form>
       <div class="hero-links">
-        <a href="https://www.regulations.gov/">Browse Regulations.gov</a>
+        <a href="https://www.regulations.gov/search">Find a docket</a>
         <button class="link" onclick={() => fileInput.click()}>Import data</button>
-        <button class="link" onclick={openExample}>Try a sample</button>
+        {#if !sample}<button class="link" onclick={openExample}>Try a sample</button>{/if}
       </div>
       {#if importLink}
         <p class="notice" role="status">Import the matching CSV or JSON file to open this shared view.</p>
@@ -1805,7 +1942,14 @@
           <p>{sample.records.length} fictional comments · No API key needed</p>
           <button class="primary" onclick={openExample}>Open example</button>
         </div>
-        <ActivityPreview records={sample.records} />
+        <ActivityPreview
+          records={sample.records}
+          openPeak={(day) => {
+            openExample()
+            choose('date', `posted/${day}/${day}`, `Posted ${day}`)
+            showComments()
+          }}
+        />
       </section>
     {/if}
     <Discovery
@@ -1898,9 +2042,9 @@
                 ? 'Published snapshot'
                 : 'Local import'}
           · {records.length.toLocaleString()} loaded comments{#if dataset.snapshot}
-            · <time datetime={dataset.snapshot}>{dataset.snapshot}</time>{/if}{dataset.partial
-            ? ' · Partial collection'
-            : ''}
+            <span>
+              &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
+            </span>{/if}{dataset.partial ? ' · Partial collection' : ''}
         </p>
         {#if dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
@@ -1946,24 +2090,30 @@
     <div class="view-switch" bind:offsetHeight={stickyHeight}>
       <div class="workspace-toolbar">
         <nav class="analysis-tabs" aria-label="Analysis views">
-          {#each views as name (name)}
-            <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
-              {name === 'Repeated messages' ? 'Repeated wording' : name}
+          {#each views as name, i (name)}
+            <button aria-current={view === name ? 'page' : undefined} onclick={() => selectView(name)}>
+              <span class="desktop-view-name">
+                {name === 'Repeated messages' ? 'Repeated wording' : name}
+              </span>
+              <span class="mobile-view-name">
+                <span class="view-symbol" aria-hidden="true">{viewSymbols[i]}</span>
+                {mobileViewNames[i]}
+              </span>
             </button>
           {/each}
         </nav>
         <div class="controls workspace-actions">
           <button class="share-button" disabled={busy || !!pendingAnalysis} onclick={openShare}>Share</button>
+          <button
+            class="mobile-search"
+            onclick={() => {
+              view = 'Comments'
+              void focusHeading('comment-query')
+            }}
+          >
+            Search
+          </button>
           {#if view !== 'Comments'}
-            <button
-              class="mobile-search"
-              onclick={() => {
-                view = 'Comments'
-                void focusHeading('comment-query')
-              }}
-            >
-              Search
-            </button>
             <form
               class="toolbar-search"
               onsubmit={(event) => {
@@ -1985,58 +2135,87 @@
           {/if}
           <button
             onclick={() => {
-              filterOpen = true
-              filterDialog?.showModal()
+              openFilters()
             }}
           >
-            Filters
+            Filters{filters.length ? ` · ${filters.length}` : ''}
           </button>
-          <details class="download">
-            <summary>Export</summary>
-            <div class="download-options">
-              <p>Current selection · {matched.length} {dataset.partial ? 'partial ' : ''}records</p>
-              <div class="controls">
-                <button onclick={() => void exportComments(matched, 'csv', 'selection')}>CSV</button>
-                <button onclick={() => void exportComments(matched, 'json', 'selection')}>JSON</button>
-              </div>
-              {#if filters.length}
-                <p>All loaded · {records.length} {dataset.partial ? 'partial ' : ''}records</p>
-                <div class="controls">
-                  <button onclick={() => void exportComments(records, 'csv', 'all')}>CSV</button>
-                  <button onclick={() => void exportComments(records, 'json', 'all')}>JSON</button>
-                </div>
-              {/if}
-            </div>
-          </details>
+          <button onclick={openExport}>Export</button>
         </div>
       </div>
-      <div class="filters" aria-label="Active filters">
+      <div
+        class={['filters', { 'many-filters': filters.length + Number(!!query && view === 'Comments') > 1 }]}
+        aria-label="Active filters"
+      >
         <strong aria-live="polite">
           {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded records
         </strong>
-        {#if query}
+        {#if query && view === 'Comments'}
           <button class="chip" onclick={() => setQuery('')} aria-label="Clear search">
             Comment search · {query} ×
           </button>
         {/if}
-        {#each filters as filter (filter.category)}
+        {#each filters as filter, i (filter.category)}
           {const label = $derived(
             filter.category === 'topic' && dataset?.topics.some((item) => item.id === filter.value)
               ? topicLabel(dataset, filter.value)
               : filter.label,
           )}
           <button
-            class="chip"
+            class={['chip', { 'latest-filter': i === filters.length - 1 }]}
             aria-label={`Remove ${filter.category} filter: ${label}`}
             onclick={() => clear(filter.category)}
           >
             {label} <span aria-hidden="true">×</span>
           </button>
         {/each}
-        {#if filters.length}<button class="link" onclick={() => clear()}>Clear all</button>{/if}
+        {#if filters.length}<button class="link" onclick={() => clear()}>Clear filters</button>{/if}
       </div>
     </div>
 
+    <dialog bind:this={exportDialog} aria-labelledby="export-title" class="sheet">
+      <div class="sheet-head">
+        <h2 id="export-title">Export comments</h2>
+        <form method="dialog"><button aria-label="Close export">×</button></form>
+      </div>
+      {#if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
+      {#if view !== 'Comments' && query.trim()}
+        <p class="small muted">To export search matches for “{query}”, open Comments.</p>
+      {/if}
+      <form class="export-form" onsubmit={submitExport}>
+        <fieldset>
+          <legend>Choose submissions</legend>
+          {#if view === 'Comments' && queryDraft.trim()}
+            <label class="check">
+              <input type="radio" bind:group={exportScope} value="search" disabled={!canExportSearch} />
+              {searchExportLabel} · “{queryDraft}”
+            </label>
+          {/if}
+          {#if filters.length}
+            <label class="check">
+              <input type="radio" bind:group={exportScope} value="selection" disabled={!matched.length} />
+              {matched.length.toLocaleString()} submissions matching filters
+            </label>
+            <p class="small muted">{filters.map((filter) => filter.label).join(' · ')}</p>
+          {/if}
+          <label class="check">
+            <input type="radio" bind:group={exportScope} value="all" disabled={!records.length} />
+            {records.length.toLocaleString()} loaded submissions
+          </label>
+        </fieldset>
+        <label>
+          Format
+          <select bind:value={exportFormat}>
+            <option value="csv">CSV</option>
+            <option value="json">JSON</option>
+          </select>
+        </label>
+        <button class="primary" disabled={!exportCount}>
+          Download {exportCount.toLocaleString()}
+          {exportCount === 1 ? 'submission' : 'submissions'}
+        </button>
+      </form>
+    </dialog>
     <dialog
       bind:this={filterDialog}
       aria-labelledby="filter-title"
@@ -2048,6 +2227,16 @@
         <form method="dialog"><button aria-label="Close filters">×</button></form>
       </div>
       {#if filterOpen}
+        {#if filters.length > 1 || (filters.length && query && view === 'Comments')}
+          <div class="controls active-filter-list" aria-label="Remove active filters">
+            {#if query && view === 'Comments'}
+              <button class="chip" onclick={() => setQuery('')}>Search · {query} ×</button>
+            {/if}
+            {#each filters as filter (filter.category)}
+              <button class="chip" onclick={() => clear(filter.category)}>{filter.label} ×</button>
+            {/each}
+          </div>
+        {/if}
         <p class="muted small">Filters intersect. Choosing another value in the same category replaces it.</p>
         <div class="controls">
           <label>
@@ -2137,9 +2326,35 @@
           </label>
         </div>
       {/if}
+      {#if view === 'Comments' && queryDraft.trim()}
+        <p class="small muted">
+          {matched.length.toLocaleString()}
+          {matched.length === 1 ? 'submission matches' : 'submissions match'} these filters before search.
+        </p>
+      {/if}
       <div class="sheet-actions">
         <button class="link" onclick={() => clear()}>Clear filters</button>
-        <form method="dialog"><button class="primary">Done</button></form>
+        {#if queryDraft && filters.length}
+          <button
+            class="link"
+            onclick={() => {
+              setQuery('')
+              clear()
+            }}
+          >
+            Reset search and filters
+          </button>
+        {/if}
+        <form method="dialog">
+          <button class="primary">
+            {#if view === 'Comments' && queryDraft.trim()}
+              View search results
+            {:else}
+              View {matched.length.toLocaleString()}
+              {matched.length === 1 ? 'submission' : 'submissions'}
+            {/if}
+          </button>
+        </form>
       </div>
     </dialog>
     <dialog bind:this={shareDialog} aria-labelledby="share-title" class="sheet">
@@ -2147,7 +2362,7 @@
         <h2 id="share-title">Share this view</h2>
         <form method="dialog"><button aria-label="Close share">×</button></form>
       </div>
-      <p>Share a link to this collection and analysis view.</p>
+
       <div class="share-context">
         <h3>{dataset.title}</h3>
         <p>
@@ -2157,6 +2372,20 @@
         </p>
         {#if filters.length}<p>{filters.map((filter) => filter.label).join(' · ')}</p>{/if}
         {#if query}<p>Search: {query}</p>{/if}
+        <p class="small muted">
+          {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded submissions{dataset.partial
+            ? ' · Partial collection'
+            : ''}
+          {#if view === 'Topics' || view === 'Overview'}
+            · {distinct ? 'Distinct messages' : 'Submissions with text'}{/if}
+        </p>
+        {#if view === 'Comments' && query.trim() && query === queryDraft && !searchBusy && !searchIssue && !searchUnavailable && !unsupportedQuery}
+          <p class="small muted">
+            {returned.length.toLocaleString()}
+            {smartMode ? 'ranked submissions' : 'search matches'}
+          </p>
+        {/if}
+        {#if dataset.source}<p class="small"><a href={dataset.source}>Official source</a></p>{/if}
       </div>
       <label>
         Selection link <input readonly value={shareLink} onfocus={(event) => event.currentTarget.select()} />
@@ -2193,26 +2422,38 @@
         ]}
       >
         {#if view === 'Overview'}
-          <aside class="metrics panel" aria-label="Collection metrics">
-            <div>
-              <strong>{matched.length.toLocaleString()}</strong><span>
-                {filters.length ? 'selected comments' : 'loaded comments'}
-              </span>
-            </div>
-            <div>
-              {#if grouped && inline}
-                <strong>{percent(repeats, inline)}%</strong><span>
-                  of comments with inline text in repeated-wording groups
-                </span>
-              {:else}
-                <span>
-                  {grouped
-                    ? 'No eligible inline text for wording analysis.'
-                    : 'Repeated wording analysis unavailable.'}
-                </span>
+          {#if findings[0]}
+            {const headline = $derived(findings[0])}
+            <section class="panel editorial-summary" aria-labelledby="overview-heading">
+              <p class="finding-context">
+                {filters.length
+                  ? `Filtered selection · ${matched.length.toLocaleString()} submissions`
+                  : dataset.partial
+                    ? 'Partial collection'
+                    : 'In this collection'}
+              </p>
+              <h2 id="overview-heading" tabindex="-1">{headline.text}</h2>
+              {#if headline.excerpt}<blockquote>“{headline.excerpt}”</blockquote>{/if}
+              {#if headline.family === 'wording'}
+                <p class="small muted">Similar wording alone cannot establish coordination or intent.</p>
               {/if}
-            </div>
-          </aside>
+              <button class="link finding-action" onclick={() => openFinding(headline)}>
+                {headline.action} →
+              </button>
+              <details>
+                <summary>How this was calculated</summary>
+                <p class="small muted">{headline.method}</p>
+              </details>
+            </section>
+          {:else}
+            <section class="overview-intro">
+              <h2 id="overview-heading" tabindex="-1">Collection summary</h2>
+              <p class="small muted">
+                {matched.length.toLocaleString()}
+                {filters.length ? 'selected' : 'loaded'} submissions.
+              </p>
+            </section>
+          {/if}
         {/if}
         <Timeline
           records={timelineBasis}
@@ -2223,61 +2464,34 @@
           analysis={ready && dataset.origin !== 'snapshot' ? analysis : undefined}
           bind:options={timeline}
           selectedDate={dateFilter}
-          {showComments}
+          undoDate={() => clear('date')}
+          selectedCount={matched.length}
+          showComments={browseSelection}
           compact={view === 'Overview'}
         />
         {#if view === 'Overview'}
+          {#if findings.length > 1}
+            <section class="panel supporting-findings" aria-labelledby="supporting-heading">
+              <h2 id="supporting-heading">Other findings</h2>
+              {#each findings.slice(1) as finding (finding.id)}
+                <article>
+                  <p>{finding.text}</p>
+                  <button class="link finding-action" onclick={() => openFinding(finding)}>
+                    {finding.action} →
+                  </button>
+                  <details>
+                    <summary>How this was calculated</summary>
+                    <p class="small muted">{finding.method}</p>
+                  </details>
+                </article>
+              {/each}
+            </section>
+          {/if}
           <div class="overview-stories">
             <section class="panel">
               <div class="module-head">
-                <h2>How similar is the wording?</h2>
-                <button class="link" onclick={() => (view = 'Repeated messages')}>View groups →</button>
-              </div>
-              {#if grouped && inline}
-                <p class="muted small">
-                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
-                  repeated-wording group.
-                </p>
-                {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
-                  <div class="distribution-row">
-                    <span>{row.label}</span>
-                    <div class="rank-track" aria-hidden="true">
-                      <i style:width={`${percent(row.count, inline)}%`}></i>
-                    </div>
-                    <strong>{percent(row.count, inline)}%</strong>
-                  </div>
-                {/each}
-                {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
-                {#if largestGroup}
-                  {const excerpt = $derived(byId.get(largestGroup.message.representative)?.text)}
-                  <div class="finding">
-                    <h3>Largest wording group</h3>
-                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
-                    <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
-                      View {largestGroup.count}
-                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
-                    </button>
-                  </div>
-                {/if}
-              {:else}
-                <p class="empty">
-                  {analysisBusy
-                    ? 'Wording analysis is in progress.'
-                    : grouped
-                      ? 'There is no eligible inline text in this selection.'
-                      : 'Repeated wording analysis is unavailable.'}
-                </p>
-              {/if}
-              <p class="muted small">
-                {matched.length - inline} without eligible inline text · {attachmentTotal}
-                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
-                this analysis.
-              </p>
-            </section>
-            <section class="panel">
-              <div class="module-head">
                 <h2>What themes appear?</h2>
-                <button class="link" onclick={() => (view = 'Topics')}>View topics →</button>
+                <button class="link" onclick={() => selectView('Topics')}>View topics →</button>
               </div>
               {#if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
                 <p class="muted small">
@@ -2286,18 +2500,7 @@
                 </p>
                 <div class="overview-topics">
                   {#if points.length}
-                    <TopicMap
-                      {dataset}
-                      {points}
-                      representatives={byId}
-                      selectedTopic={activeTopic}
-                      inspect={(message) => {
-                        view = 'Topics'
-                        inspect(message)
-                      }}
-                      selectTopics={inspectTopic}
-                      compact
-                    />
+                    <TopicMap {dataset} {points} representatives={byId} selectedTopic={activeTopic} compact />
                   {/if}
                   <ul class="topic-preview-list">
                     {#each rankedTopics.filter((item) => item.count).slice(0, 5) as item (item.id)}
@@ -2327,11 +2530,61 @@
                 <button class="link" onclick={showComments}>Browse comments →</button>
               {/if}
             </section>
+            <section class="panel">
+              <div class="module-head">
+                <h2>How similar is the wording?</h2>
+                <button class="link" onclick={() => selectView('Repeated messages')}>View groups →</button>
+              </div>
+              {#if grouped && inline}
+                <p class="muted small">
+                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
+                  repeated-wording group.
+                </p>
+                {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
+                  <div class="distribution-row">
+                    <span>{row.label}</span>
+                    <div class="rank-track" aria-hidden="true">
+                      <i style:width={`${percent(row.count, inline)}%`}></i>
+                    </div>
+                    <strong>{percent(row.count, inline)}%</strong>
+                  </div>
+                {/each}
+                {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
+                {#if largestGroup?.tied}
+                  <p class="small muted">
+                    Several wording groups tie at {largestGroup.count.toLocaleString()} submissions each.
+                  </p>
+                {:else if largestGroup}
+                  {const excerpt = $derived(largestGroupExample?.text)}
+                  <div class="finding">
+                    <h3>Largest wording group</h3>
+                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
+                    <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
+                      View {largestGroup.count}
+                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
+                    </button>
+                  </div>
+                {/if}
+              {:else}
+                <p class="empty">
+                  {analysisBusy
+                    ? 'Wording analysis is in progress.'
+                    : grouped
+                      ? 'There is no eligible inline text in this selection.'
+                      : 'Repeated wording analysis is unavailable.'}
+                </p>
+              {/if}
+              <p class="muted small">
+                {matched.length - inline} without eligible inline text · {attachmentTotal}
+                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
+                this analysis.
+              </p>
+            </section>
           </div>
           <section class="source-preview">
             <div class="module-head">
               <h2>Source comments</h2>
-              <button class="link" onclick={showComments}>
+              <button class="link" onclick={browseSelection}>
                 Browse {matched.length.toLocaleString()} comments →
               </button>
             </div>
@@ -2347,7 +2600,7 @@
       </section>
     {:else if view === 'Repeated messages'}
       <section class="view" aria-label="Repeated wording">
-        <h2>Repeated wording</h2>
+        <h2 id="groups-heading" tabindex="-1">Repeated wording</h2>
         <p class="muted">
           Shares use {groupDenominator} submissions with inline text across groups. Date and other filters still
           apply. Group membership describes similar wording and cannot establish coordination or intent.
@@ -2375,77 +2628,118 @@
                 <i style:width={`${percent(count, groupDenominator)}%`}></i>
               </span>
             </button>
+            {#if activeGroup?.message === message && activeGroup}
+              <div class="group-evidence panel">
+                <h3 id="group-evidence" tabindex="-1">
+                  {groupRepresentative &&
+                  !groupSubmissions.some((record) => record.id === groupRepresentative?.id)
+                    ? 'Example from the full group'
+                    : 'Representative comment'}
+                </h3>
+                {#if groupRepresentative}
+                  {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
+                      class="muted small"
+                    >
+                      This comment falls outside the matching submissions below.
+                    </p>{/if}
+                  <CommentCard record={groupRepresentative} expanded />
+                {:else}<p>Representative record is outside this collection.</p>{/if}
+                <div class="controls evidence-actions">
+                  <button
+                    disabled={groupFilter === activeGroup.message.groupId}
+                    onclick={() => filterGroup(activeGroup.message)}
+                  >
+                    Filter by this group
+                  </button>
+                  <button
+                    class="link"
+                    onclick={() => {
+                      filterGroup(activeGroup.message)
+                      showComments()
+                    }}
+                  >
+                    {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
+                  </button>
+                  <button
+                    class="link"
+                    onclick={() => {
+                      filterGroup(activeGroup.message)
+                      selectView('Timeline')
+                    }}
+                  >
+                    View group activity
+                  </button>
+                </div>
+                <h3>Matching submissions ({activeGroup.count})</h3>
+                {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
+                  <CommentCard {record} />
+                {/each}
+                {#if activeGroup.count > pageSize}
+                  <div class="controls pager">
+                    <button disabled={!groupPage} onclick={() => groupPage--}>Previous</button><span>
+                      Page {groupPage + 1}
+                    </span><button
+                      disabled={(groupPage + 1) * pageSize >= activeGroup.count}
+                      onclick={() => groupPage++}
+                    >
+                      Next
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
           {/each}
         </div>
-        {#if activeGroup}
-          <h3 id="group-evidence" tabindex="-1">
-            {groupRepresentative && !groupSubmissions.some((record) => record.id === groupRepresentative?.id)
-              ? 'Example from the full group'
-              : 'Representative comment'}
-          </h3>
-          {#if groupRepresentative}
-            {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
-                class="muted small"
-              >
-                This comment falls outside the matching submissions below.
-              </p>{/if}
-            <CommentCard record={groupRepresentative} expanded />
-          {:else}<p>Representative record is outside this collection.</p>{/if}
-          <div class="controls evidence-actions">
-            <button
-              disabled={groupFilter === activeGroup.message.groupId}
-              onclick={() => filterGroup(activeGroup.message)}
-            >
-              Filter by this group
-            </button>
-            <button
-              class="link"
-              onclick={() => {
-                filterGroup(activeGroup.message)
-                showComments()
-              }}
-            >
-              {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
-            </button>
-            <button
-              class="link"
-              onclick={() => {
-                filterGroup(activeGroup.message)
-                view = 'Timeline'
-                void focusHeading('activity-heading')
-              }}
-            >
-              View group activity
-            </button>
-          </div>
-          <h3>Matching submissions ({activeGroup.count})</h3>
-          {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
-            <CommentCard {record} />
-          {/each}
-          {#if activeGroup.count > pageSize}
-            <div class="controls pager">
-              <button disabled={!groupPage} onclick={() => groupPage--}>Previous</button><span>
-                Page {groupPage + 1}
-              </span><button
-                disabled={(groupPage + 1) * pageSize >= activeGroup.count}
-                onclick={() => groupPage++}
-              >
-                Next
-              </button>
-            </div>
-          {/if}
-        {/if}
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
+        <h2 id="topics-heading" tabindex="-1">Topics</h2>
         {#if stage !== 'topics'}
-          <h2>Topics</h2>
           <p class="empty">
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>
         {:else}
+          <div class="section-head topic-head">
+            <div>
+              <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
+              <p class="muted">
+                Ranked by share of {`${topicTotal.toLocaleString()} ${distinct ? 'distinct messages' : 'submissions with inline text'}`}.
+                Shares compare across topics. Each message has one primary topic and may discuss several
+                issues.
+                {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
+              </p>
+            </div>
+            <div class="count-switch" role="group" aria-label="Count by">
+              <button aria-pressed={distinct} onclick={() => (distinct = true)}>Distinct messages</button>
+              <button aria-pressed={!distinct} onclick={() => (distinct = false)}>
+                Submissions with text
+              </button>
+            </div>
+          </div>
+          <div class="ranked">
+            {#each rankedTopics as item (item.id)}
+              <button
+                class="rank-row"
+                aria-pressed={activeTopic === item.id}
+                disabled={!item.count}
+                onclick={() => inspectTopic(item.id)}
+              >
+                <span>
+                  <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
+                  <small class="topic-counts">
+                    {item.submissions.toLocaleString()}
+                    {item.submissions === 1 ? 'submission' : 'submissions'} · {item.messages.toLocaleString()}
+                    {item.messages === 1 ? 'distinct message' : 'distinct messages'}
+                  </small>
+                </span><strong>{percent(item.count, topicTotal)}%</strong>
+                <span class="rank-track" aria-hidden="true">
+                  <i style:width={`${percent(item.count, topicTotal)}%`} style:background={item.color}></i>
+                </span>
+              </button>
+            {/each}
+          </div>
           <div class="topic-layout">
-            <div class="panel topic-plot">
+            <div class="panel topic-plot" id="topic-plot" tabindex="-1" aria-label="Text similarity map">
               {#if points.length}
                 <TopicMap
                   {dataset}
@@ -2458,9 +2752,13 @@
                   viewComments={viewMapComments}
                 />
               {:else}
-                <h2>Text similarity</h2>
+                <h3>Text similarity</h3>
                 <p class="empty">No similarity coordinates are available in this selection.</p>
               {/if}
+              {#if topicFilter}<p class="small muted">
+                  The map compares all topics. Opening an area replaces the topic filter with the selected
+                  area.
+                </p>{/if}
               <div class="topic-legend" aria-label="Plotted topics">
                 {#each plottedTopics as item (item.id)}
                   <button
@@ -2474,15 +2772,16 @@
               </div>
             </div>
             <aside class="panel topic-inspector" aria-label="Topic inspector">
-              {#if previewTopic}
-                {#if !activeTopic}<p class="small muted">Largest topic in this comparison</p>{/if}
+              {#if previewTopic && !inspected}
                 <h2 id="topic-evidence" tabindex="-1">
                   <i class="swatch" style:background={previewTopic.color}></i>{previewTopic.keywords.join(
                     ' · ',
                   )}
                 </h2>
                 <p>
-                  {previewTopic.submissions.toLocaleString()} comments in this topic within the current comparison.
+                  {previewTopic.submissions.toLocaleString()}
+                  {previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within the current
+                  comparison.
                 </p>
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
                 {#if example?.text}
@@ -2501,6 +2800,38 @@
                 >
                   {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching comments{/if}
                 </button>
+              {:else if inspected && selection}
+                {const message = $derived(index.get(selection))}
+                <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
+                <button
+                  class="link"
+                  onclick={() => {
+                    selection = undefined
+                    void focusHeading('topic-plot')
+                  }}
+                >
+                  Back to map
+                </button>
+                {#if message && message.members.length > 1}
+                  <p class="muted">
+                    Representative comment for {message.members.length} submissions with repeated wording.
+                  </p>
+                  <button class="link" onclick={() => inspectGroup(message)}>
+                    View repeated message group
+                  </button>
+                {:else}
+                  <p class="muted">This point represents one submission.</p>
+                {/if}
+                {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
+                    Example from outside the current selection.
+                  </p>{/if}
+                <CommentCard record={inspected} expanded />
+                {#if activeTopic}<button
+                    disabled={topicFilter === activeTopic}
+                    onclick={() => topic(activeTopic)}
+                  >
+                    Filter by this topic
+                  </button>{/if}
               {:else}
                 <h2>Explore a topic</h2>
                 <p class="muted">
@@ -2512,66 +2843,12 @@
               {/if}
             </aside>
           </div>
-          {#if inspected && selection}
-            {const message = $derived(index.get(selection))}
-            <h3 id="message-evidence" tabindex="-1">Inspected message</h3>
-            {#if message && message.members.length > 1}
-              <p class="muted">
-                Representative comment for {message.members.length} submissions with repeated wording.
-              </p>
-              <button class="link" onclick={() => inspectGroup(message)}>View repeated message group</button>
-            {:else}
-              <p class="muted">This point represents one submission.</p>
-            {/if}
-            {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
-                Example from outside the current selection.
-              </p>{/if}
-            <CommentCard record={inspected} expanded />
-            {#if activeTopic}<button
-                disabled={topicFilter === activeTopic}
-                onclick={() => topic(activeTopic)}
-              >
-                Filter by this topic
-              </button>{/if}
-          {/if}
           {#if typeof dataset.provenance?.missingEmbeddings === 'number' && dataset.provenance.missingEmbeddings > 0}
             <p class="small muted">
               {dataset.provenance.missingEmbeddings} distinct messages lacked embeddings in this dataset.
             </p>
           {/if}
-          <div class="section-head topic-head">
-            <div>
-              <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
-              <p class="muted">
-                Ranked by share of {topicTotal}
-                {distinct ? 'distinct messages' : 'submissions with inline text'}. Shares compare across
-                topics. Each message has one primary topic and may discuss several issues.
-              </p>
-            </div>
-            <label>
-              Count by <select bind:value={distinct}>
-                <option value={true}>Distinct messages</option><option value={false}>All submissions</option>
-              </select>
-            </label>
-          </div>
-          <div class="ranked">
-            {#each rankedTopics as item (item.id)}
-              <button
-                class="rank-row"
-                aria-pressed={activeTopic === item.id}
-                disabled={!item.count}
-                onclick={() => inspectTopic(item.id)}
-              >
-                <span>
-                  <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
-                </span><strong>{item.count} · {percent(item.count, topicTotal)}%</strong>
-                <span class="rank-track" aria-hidden="true">
-                  <i style:width={`${percent(item.count, topicTotal)}%`} style:background={item.color}></i>
-                </span>
-              </button>
-            {/each}
-          </div>
-          {#if activeTopic && topicSummary?.submissions}
+          {#if activeTopic && topicSummary?.submissions && !selection}
             <h3>{topicLabel(dataset, activeTopic)}</h3>
             <div class="controls evidence-actions">
               {#if !selection}<button
@@ -2585,8 +2862,7 @@
                 class="link"
                 onclick={() => {
                   topic(activeTopic)
-                  view = 'Overview'
-                  void focusHeading('activity-heading')
+                  selectView('Timeline')
                 }}
               >
                 View topic activity
@@ -2656,27 +2932,30 @@
               Enable Smart search
             </button>
           {/if}
-          {#if dataset.origin === 'synthetic' && smartMode}
+          {#if dataset.origin === 'synthetic'}
             <p class="muted small">
-              Try a Smart search example:
+              Smart search in this example supports these preset queries:
               {#each Object.keys(dataset.smartQueries) as item (item)}<button
                   class="link example-query"
                   onclick={() => {
+                    mode = 'smart'
                     setQuery(item)
                   }}
                 >
                   {item}
                 </button>{/each}
             </p>
-            <button
-              class="link"
-              onclick={() => {
-                mode = 'exact'
-                commitQuery()
-              }}
-            >
-              Search all comment text
-            </button>
+            {#if smartMode}
+              <button
+                class="link"
+                onclick={() => {
+                  mode = 'exact'
+                  commitQuery()
+                }}
+              >
+                Search all comment text
+              </button>
+            {/if}
           {:else if smartMode}
             <p class="muted small">
               Smart search ranks up to 100 submissions using keyword and meaning matches.
@@ -2702,7 +2981,7 @@
                   ? 'ranked example submissions'
                   : 'ranked submissions'
                 : 'matching submissions'}{collapse && entryCount !== returned.length
-                ? ` shown in ${entryCount} results`
+                ? ` · ${entryCount} ${entryCount === 1 ? 'result' : 'results'} with similar wording grouped`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
           </p>
@@ -2725,23 +3004,15 @@
             </label>
           </div>
         </div>
-        {#if queryDraft === query && query.trim() && returned.length}
-          <details class="download result-download">
-            <summary>
-              Download {returned.length} search {returned.length === 1 ? 'result' : 'results'}{dataset.partial
-                ? ' · Partial collection'
-                : ''}
-            </summary>
-            <div class="download-options controls">
-              <button onclick={() => void exportComments(sorted, 'csv', 'search')}>CSV</button>
-              <button onclick={() => void exportComments(sorted, 'json', 'search')}>JSON</button>
-            </div>
-          </details>
+        {#if canExportSearch}
+          <button onclick={openExport}>Export {returned.length} search matches</button>
         {/if}
         {#if !entryCount && !unsupportedQuery && !searchUnavailable && !searchBusy && !searchIssue}<p
             class="empty"
           >
             No comments match this search and selection.
+            {#if query}<button class="link" onclick={() => setQuery('')}>Clear search</button>{/if}
+            {#if filters.length}<button class="link" onclick={() => clear()}>Remove filters</button>{/if}
           </p>{/if}
         {#each visibleEntries as members (members[0].id)}
           <CommentCard record={members[0]} query={query.trim()} evidence={hitEvidence.get(members[0].id)} />
@@ -2760,18 +3031,20 @@
                 {members.length - 1} more matching {members.length === 2 ? 'submission' : 'submissions'}
               </summary>
               {#if expandedResult === members[0].id}
-                {#each members.slice(1 + expandedResultPage * pageSize, 1 + (expandedResultPage + 1) * pageSize) as record (record.id)}
+                {const remainingPages = $derived(Math.ceil((members.length - 1) / pageSize))}
+                {const resultPage = $derived(Math.min(expandedResultPage, remainingPages - 1))}
+                {#each members.slice(1 + resultPage * pageSize, 1 + (resultPage + 1) * pageSize) as record (record.id)}
                   <CommentCard {record} query={query.trim()} evidence={hitEvidence.get(record.id)} />
                 {/each}
-                {#if members.length - 1 > pageSize}
+                {#if remainingPages > 1}
                   <div class="controls pager">
-                    <button disabled={!expandedResultPage} onclick={() => expandedResultPage--}>
+                    <button disabled={!resultPage} onclick={() => (expandedResultPage = resultPage - 1)}>
                       Previous
                     </button>
-                    <span>Page {expandedResultPage + 1} of {Math.ceil((members.length - 1) / pageSize)}</span>
+                    <span>Page {resultPage + 1} of {remainingPages}</span>
                     <button
-                      disabled={(expandedResultPage + 1) * pageSize >= members.length - 1}
-                      onclick={() => expandedResultPage++}
+                      disabled={resultPage + 1 >= remainingPages}
+                      onclick={() => (expandedResultPage = resultPage + 1)}
                     >
                       Next
                     </button>

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -29,14 +29,14 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.getByRole('button', { name: /View 16 submissions/ }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeFocused()
   await expect(page.getByText('SAMPLE-001', { exact: true }).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
   await page.getByRole('button', { name: /^2025-04-06: 5 total/ }).click()
   await expect(page.getByRole('button', { name: /^2025-04-06: 5 total/ })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
   await expect(page.getByRole('button', { name: /^2025-04-05: 4 total/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Repeated wording', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Repeated wording|Groups)$/ }).click()
   const group = page.getByRole('button', { name: /require a 60-day notice.*2 · 40%/ })
   await group.click()
   await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
@@ -48,7 +48,10 @@ test('desktop analytical views, synchronized filters, original records, and down
   await capture(page, info, 'form-letters')
   await page.getByRole('button', { name: /Remove date filter/ }).click()
   await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear all' }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(page.getByText('10 distinct messages · Illustrative projection')).toBeVisible()
   await capture(page, info, 'topics')
@@ -72,19 +75,25 @@ test('desktop analytical views, synchronized filters, original records, and down
   await expect(
     page.getByRole('button', { name: /Please require a 60-day notice/, exact: false }),
   ).toHaveAttribute('aria-pressed', 'true')
-  await page.getByLabel('Count by').selectOption({ label: 'All submissions' })
+  await page.getByRole('button', { name: 'Submissions with text', exact: true }).click()
   await expect(page.getByText('Ranked by share of 37 submissions')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear all' }).click()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.getByRole('button', { name: 'bill assistance', exact: true }).click()
-  await expect(page.getByText(/4 ranked example submissions shown in 3 results/)).toBeVisible()
+  await expect(
+    page.getByText(/4 ranked example submissions · 3 results with similar wording grouped/),
+  ).toBeVisible()
   await expect(page.getByText('SAMPLE-006', { exact: true })).toBeVisible()
   await page.getByText('1 more matching submission', { exact: true }).click()
   await expect(page.getByText('SAMPLE-001', { exact: true })).toBeVisible()
   await capture(page, info, 'comments')
-  await page.getByText('Download 4 search results', { exact: true }).click()
+  await page.getByText('Export 4 search matches', { exact: true }).click()
   let pending = page.waitForEvent('download')
-  await page.locator('.result-download').getByRole('button', { name: 'JSON' }).click()
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  await page.getByRole('button', { name: 'Download 4 submissions' }).click()
   let file = await pending
   expect(file.suggestedFilename()).toBe('public-comments-search.json')
   expect(
@@ -93,9 +102,10 @@ test('desktop analytical views, synchronized filters, original records, and down
     ),
   ).toEqual(['SAMPLE-006', 'SAMPLE-036', 'SAMPLE-031', 'SAMPLE-001'])
   await page.getByText('Export', { exact: true }).click()
-  await expect(page.getByText('Current selection · 40 records')).toBeVisible()
+  await page.getByRole('radio', { name: '40 loaded submissions' }).check()
   pending = page.waitForEvent('download')
-  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   file = await pending
   expect(JSON.parse(await readFile((await file.path())!, 'utf8'))).toHaveLength(40)
   await page.getByLabel('Search inline text').fill('budget worksheet')
@@ -242,7 +252,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await page.reload()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(
     page.getByLabel('Search mode').getByRole('option', { name: /Keyword expression/ }),
   ).toHaveCount(1, { timeout: 30_000 })
@@ -270,11 +280,11 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
   await expect(
     page.getByText('2 of 2 comments with inline text belong to a repeated-wording group.'),
   ).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -283,7 +293,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
     if (request.url().endsWith('model_quantized.onnx')) modelTransfers.push(request.url())
   })
   await page.reload()
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -302,12 +312,12 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   const corpus = await readFile('../examples/analytics/synthetic.json')
   const input = page.locator('input[type=file]')
   await input.setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: corpus })
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   const mode = page.getByLabel('Search mode')
   await expect(mode.getByRole('option', { name: /Keyword expression/ })).toHaveCount(1, { timeout: 30_000 })
   await mode.selectOption('fts')
   await page.getByLabel('Search inline text').fill('wetland OR bus')
-  await expect(page.getByText(/matching submissions shown in/)).toBeVisible()
+  await expect(page.getByText(/matching submissions · .* results with similar wording grouped/)).toBeVisible()
   await expect(page.getByText('SYN-00', { exact: true }).first()).toBeVisible()
   expect(resources.some((url) => url.endsWith('regulations_public_comments-2.0.0-py3-none-any.whl'))).toBe(
     true,
@@ -322,7 +332,8 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await expect(page.getByRole('link', { name: 'Jump to topic list' })).toBeVisible()
   await page.getByText('Export', { exact: true }).click()
   const download = page.waitForEvent('download')
-  await page.locator('.workspace-actions').getByRole('button', { name: 'CSV' }).click()
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('csv')
+  await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const exportFile = await download
   const csv = await readFile((await exportFile.path())!, 'utf8')
   expect(csv).toContain('groupId')
@@ -346,18 +357,21 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   })
   await expect(page.getByText(/Metadata only/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/1\s*comments? with attachments/)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: /^Filters(?: · \d+)?$/ }).click()
   await page.getByRole('combobox', { name: 'Attachments', exact: true }).selectOption('yes')
-  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
   await expect(page.getByText('1 of 2 loaded records')).toBeVisible()
   await expect(page.getByText('2 attachments', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Official comment' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: /^Filters(?: · \d+)?$/ }).click()
   await page.getByLabel('Parent document').selectOption('DOC-2')
-  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
   await expect(page.getByText('0 of 2 loaded records')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear all' }).click()
+  await page
+    .getByLabel('Active filters', { exact: true })
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
   await input.setInputFiles({ name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from('[]') })
   await expect(page.getByText('0 of 0 loaded records')).toBeVisible()
@@ -400,7 +414,7 @@ test('a stalled or cancelled model leaves keyword browsing usable', async ({ pag
       buffer: Buffer.from(JSON.stringify([{ id: 'local-1', text: 'Glacial sediment monitoring.' }])),
     })
     await expect(page.getByText('Loading the local language model')).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Comments', exact: true }).click()
+    await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
     await page.getByLabel('Search mode').selectOption('fts')
     await page.getByLabel('Search inline text').fill('sediment AND monitoring')
     await expect(page.getByText('local-1', { exact: true })).toBeVisible()
@@ -454,7 +468,7 @@ test('resume backfills records after a transient checkpoint write failure', asyn
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
 })
 
-test('opt-in large import and export with the runtime unavailable', async ({ page }) => {
+test('opt-in large import and export with the runtime unavailable', async ({ page }, info) => {
   test.skip(process.env.EXPLORER_TEST_LARGE !== '1', 'Set EXPLORER_TEST_LARGE=1 to run the export workload.')
   test.setTimeout(90_000)
   const count = 10_000
@@ -465,17 +479,17 @@ test('opt-in large import and export with the runtime unavailable', async ({ pag
   }))
   await page.route('**/runtime/**', (route) => route.abort())
   await page.goto('./')
+  await mkdir(info.outputDir, { recursive: true })
+  const filename = info.outputPath('synthetic-large.json')
+  await writeFile(filename, JSON.stringify(rows))
   const started = performance.now()
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'synthetic-large.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(rows)),
-  })
+  await page.locator('input[type=file]').setInputFiles(filename, { timeout: 25_000 })
   await expect(page.getByText(/10,?000 of 10,?000 loaded records/)).toBeVisible({ timeout: 25_000 })
   const imported = performance.now()
   await page.getByText('Export', { exact: true }).click()
-  const pending = page.waitForEvent('download')
-  await page.locator('.workspace-actions').getByRole('button', { name: 'JSON' }).click()
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  const pending = page.waitForEvent('download', { timeout: 25_000 })
+  await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
   const file = await pending
   const payload = await readFile((await file.path())!)
   const exported = performance.now()
@@ -583,7 +597,7 @@ test('local imports survive skip navigation and history traversal', async ({ pag
     location.hash = 'main'
   })
   await expect(page).toHaveURL(/#main$/)
-  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
   await page.goBack()
   await expect(title).toBeVisible()
   await page.goForward()
@@ -824,4 +838,86 @@ test('portable links omit unrelated URL parameters and reject changed analysis s
   await expect(page.getByText(/analysis differs from the shared version/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Remove group filter/ })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+})
+
+test('portrait findings open the exact supporting records', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'View 5 submissions posted on Apr 6' }).click()
+  await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
+  await page.goto('./?data=example&view=comments&q=libraries&mode=exact')
+  await page.getByRole('button', { name: 'Summary', exact: true }).click()
+  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeFocused()
+  await page.getByRole('button', { name: /Read 16 submissions in the largest group/ }).click()
+  await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
+  await expect(page.getByLabel('Search inline text')).toHaveValue('')
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Summary', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeInViewport()
+  for (const name of ['Summary', 'Dates', 'Groups', 'Topics', 'Records']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('portrait export distinguishes search, filters, and loaded records', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=comments&q=libraries&mode=exact')
+  await expect(page.getByText('9 matching submissions', { exact: false }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Export comments' })
+  await expect(dialog.getByRole('radio', { name: /9 search matches/ })).toBeChecked()
+  await dialog.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
+  const pending = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download 9 submissions' }).click()
+  const file = await pending
+  expect(JSON.parse(await readFile((await file.path())!, 'utf8'))).toHaveLength(9)
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const group = page.getByRole('combobox', { name: 'Repeated-text group' })
+  await expect(group).toBeVisible()
+  expect((await group.boundingBox())!.x + (await group.boundingBox())!.width).toBeLessThan(390)
+  await group.selectOption('sample-group-1')
+  await page.getByRole('button', { name: 'View search results' }).click()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await expect(dialog.getByRole('radio', { name: /16 submissions matching filters/ })).toBeVisible()
+  await dialog.getByRole('radio', { name: '40 loaded submissions' }).check()
+  const pendingAll = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download 40 submissions' }).click()
+  const all = await pendingAll
+  expect(all.suggestedFilename()).toBe('public-comments-all.json')
+  expect(JSON.parse(await readFile((await all.path())!, 'utf8'))).toHaveLength(40)
+})
+
+test('portrait topics put the counting basis before the map', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=topics')
+  const list = page.getByRole('heading', { name: 'Topics in this selection' })
+  const map = page.getByRole('heading', { name: 'Text similarity' })
+  expect((await list.boundingBox())!.y).toBeLessThan((await map.boundingBox())!.y)
+  await expect(page.getByText(/Ranked by share of 10 distinct messages/)).toBeVisible()
+  await page.getByRole('button', { name: 'Submissions with text', exact: true }).click()
+  await expect(page.getByText(/Ranked by share of 37 submissions/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /rate increases.*18 submissions.*3 distinct messages.*48.6%/ }),
+  ).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test.describe('portrait touch input', () => {
+  test.use({ viewport: { width: 360, height: 756 }, isMobile: true, hasTouch: true })
+
+  test('a bar tap brings its evidence and clear action into view', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox does not support mobile viewport emulation.')
+    await page.goto('./?data=example&view=timeline')
+    const bar = page.getByRole('button', { name: /^2025-04-06: 5 total/ })
+    await bar.tap()
+    await expect(bar).toHaveAttribute('aria-pressed', 'true')
+    const selection = page.getByRole('group', { name: 'Selected date' })
+    await expect(selection.getByRole('button', { name: 'View 5', exact: true })).toBeInViewport()
+    await selection.getByRole('button', { name: 'Clear date', exact: true }).tap()
+    await expect(bar).toHaveAttribute('aria-pressed', 'false')
+  })
 })
