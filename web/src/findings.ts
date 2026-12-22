@@ -1,0 +1,234 @@
+import type { CommentRecord, Message, Topic } from './contracts'
+import { commentExcerpt, percent, unassigned } from './selectors'
+
+type Evidence =
+  | { kind: 'records' | 'groups' | 'topics' | 'attachments' | 'dates' }
+  | { kind: 'group' | 'topic' | 'day'; value: string }
+
+export type Finding = {
+  id: string
+  family: 'wording' | 'activity' | 'topics' | 'coverage'
+  score: number
+  text: string
+  method: string
+  evidence: Evidence
+  action: string
+  excerpt?: string
+}
+
+type Inputs = {
+  records: CommentRecord[]
+  index: Map<string, Message>
+  topics?: Topic[]
+  grouped: boolean
+  postedEvidence: boolean
+}
+
+const number = new Intl.NumberFormat('en-US')
+const date = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+const plural = (count: number, noun: string) => `${number.format(count)} ${noun}${count === 1 ? '' : 's'}`
+
+function increment(counts: Map<string, number>, key: string) {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+function leaders(counts: Map<string, number>) {
+  let max = 0
+  let keys: string[] = []
+  for (const [key, count] of counts) {
+    if (count > max) {
+      max = count
+      keys = [key]
+    } else if (count === max) keys.push(key)
+  }
+  return { max, keys }
+}
+
+/** Summarize the exact analytical selection. Order and prose depend only on the input. */
+export function summarizeFindings({ records, index, topics, grouped, postedEvidence }: Inputs): Finding[] {
+  const candidates: Finding[] = []
+  const days = new Map<string, number>()
+  const groups = new Map<string, number>()
+  const examples = new Map<string, CommentRecord>()
+  const submissionsByTopic = new Map<string, number>()
+  const messagesByTopic = new Map<string, number>()
+  const seen = new Set<string>()
+  let dated = 0
+  let inline = 0
+  let repeated = 0
+  let attachments = 0
+  let organizations = 0
+  for (const record of records) {
+    if (record.posted) {
+      dated++
+      increment(days, record.posted)
+    }
+    if ((record.attachmentCount ?? 0) > 0) attachments++
+    if (record.organization?.trim()) organizations++
+    if (!record.text) continue
+    inline++
+    const message = index.get(record.id)
+    const group = grouped ? message?.groupId : undefined
+    if (group) {
+      repeated++
+      increment(groups, group)
+      const prior = examples.get(group)
+      if (
+        !prior ||
+        record.id === message?.representative ||
+        (prior.id !== message?.representative && record.id < prior.id)
+      )
+        examples.set(group, record)
+    }
+    if (topics?.length) {
+      const topic = message?.topic ?? unassigned
+      const messageId = message?.representative ?? record.id
+      increment(submissionsByTopic, topic)
+      if (!seen.has(messageId)) {
+        seen.add(messageId)
+        increment(messagesByTopic, topic)
+      }
+    }
+  }
+
+  if (inline >= 10 && repeated / inline >= 0.5) {
+    const largest = leaders(groups)
+    const group = largest.keys.length === 1 ? largest.keys[0] : undefined
+    candidates.push({
+      id: 'repetition',
+      family: 'wording',
+      score: 80 + repeated / inline,
+      text: `${number.format(repeated)} of ${number.format(inline)} submissions with inline text belong to repeated-wording groups.`,
+      method:
+        'Counts each selected submission with inline text once. Similar wording alone cannot establish coordination or intent.',
+      evidence: group ? { kind: 'group', value: group } : { kind: 'groups' },
+      action: group
+        ? `Read ${plural(largest.max, 'submission')} in the largest group`
+        : 'Browse wording groups',
+      excerpt: group ? commentExcerpt(examples.get(group)!.text!, 160) : undefined,
+    })
+  }
+
+  if (grouped && inline >= 10 && repeated >= 2 && repeated / inline < 0.5) {
+    candidates.push({
+      id: 'distinct-messages', family: 'wording', score: 49,
+      text: `${number.format(inline)} selected submissions with inline text represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
+      method: 'Counts each wording group once and each ungrouped submission with inline text once.',
+      evidence: { kind: 'groups' }, action: 'Browse wording groups',
+    })
+  }
+
+  const peak = leaders(days)
+  if (postedEvidence && dated >= 5 && peak.max >= 2) {
+    const day = peak.keys.length === 1 ? peak.keys[0] : undefined
+    const label = day ? date.format(new Date(day + 'T00:00:00Z')) : undefined
+    candidates.push({
+      id: 'posted-peak',
+      family: 'activity',
+      score: 45 + (30 * peak.max) / dated,
+      text: label
+        ? `${label} was the busiest posted date, with ${number.format(peak.max)} of ${number.format(dated)} dated submissions.`
+        : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, 'submission')} each.`,
+      method: `Uses posted dates in the current selection. ${plural(records.length - dated, 'submission')} without a posted date excluded.`,
+      evidence: day ? { kind: 'day', value: day } : { kind: 'dates' },
+      action: day ? `View ${plural(peak.max, 'submission')} posted that day` : 'View daily activity',
+    })
+  }
+
+  if (postedEvidence && dated >= 10 && days.size > 3) {
+    let best = 0
+    for (const [day, count] of days) {
+      const start = Date.parse(day)
+      const next = (offset: number) => new Date(start + offset * 86_400_000).toISOString().slice(0, 10)
+      best = Math.max(best, count + (days.get(next(1)) ?? 0) + (days.get(next(2)) ?? 0))
+    }
+    if (best / dated >= 0.65) candidates.push({
+      id: 'date-concentration', family: 'activity', score: 65,
+      text: `${number.format(best)} of ${number.format(dated)} dated submissions were posted within three consecutive days.`,
+      method: 'Compares three-day calendar windows using the posted dates in this selection.',
+      evidence: { kind: 'dates' }, action: 'View posted activity',
+    })
+  }
+
+  if (topics?.length && seen.size >= 5 && inline >= 10) {
+    const byVolume = leaders(submissionsByTopic)
+    const byMessage = leaders(messagesByTopic)
+    const leading =
+      byVolume.keys.length === 1 ? topics.find((topic) => topic.id === byVolume.keys[0]) : undefined
+    if (leading && (byMessage.keys.length !== 1 || byMessage.keys[0] !== leading.id)) {
+      const distinctLeader = topics.find(
+        (topic) => byMessage.keys.length === 1 && topic.id === byMessage.keys[0],
+      )
+      const distinctCount = `${byMessage.max} of ${seen.size}`
+      const distinctFinding =
+        byMessage.keys.length > 1
+          ? ` ${byMessage.keys.length} categories tie for first when counting distinct messages (${distinctCount} each).`
+          : distinctLeader
+            ? ` “${distinctLeader.keywords.join(' · ')}” leads by distinct messages (${distinctCount}).`
+            : ` The largest share of distinct messages has no clear topic (${distinctCount}).`
+      candidates.push({
+        id: 'topic-ranking',
+        family: 'topics',
+        score: 74,
+        text:
+          `“${leading.keywords.join(' · ')}” leads by volume (${byVolume.max} of ${inline} submissions with text).` +
+          distinctFinding,
+        method:
+          'Uses existing topic assignments, with one primary topic per message. Both totals include text with no clear topic.',
+        evidence: { kind: 'topics' },
+        action: 'Compare topic counts',
+      })
+    } else if (leading && byVolume.max / inline >= 0.35) {
+      candidates.push({
+        id: 'leading-topic',
+        family: 'topics',
+        score: 54,
+        text: `${percent(byVolume.max, inline)}% of submissions with inline text have “${leading.keywords.join(' · ')}” as their primary topic (${byVolume.max} of ${inline}).`,
+        method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
+        evidence: { kind: 'topic', value: leading.id },
+        action: `View ${plural(byVolume.max, 'submission')} on this topic`,
+      })
+    }
+  }
+
+  const missing = records.length - inline
+  if (missing && (missing >= 3 || !inline)) {
+    candidates.push({
+      id: 'missing-text',
+      family: 'coverage',
+      score: !inline ? 100 : 30,
+      text: `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
+      method: 'Wording and topic analysis use inline text. Attachment contents are outside this analysis.',
+      evidence: { kind: 'records' },
+      action: 'Browse source submissions',
+    })
+  }
+  if (attachments) {
+    candidates.push({
+      id: 'attachments',
+      family: 'coverage',
+      score: 25,
+      text: `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
+      method:
+        'Counts submissions with a positive attachment count. Attachment contents are outside this analysis.',
+      evidence: { kind: 'attachments' },
+      action: `View ${plural(attachments, 'submission')} with attachments`,
+    })
+  }
+
+  if (organizations >= 3) candidates.push({
+    id: 'organization-metadata', family: 'coverage', score: 20,
+    text: `${number.format(organizations)} of ${number.format(records.length)} selected submissions include an organization name.`,
+    method: 'Counts submissions with a populated organization field. Several submissions may list the same name.',
+    evidence: { kind: 'records' }, action: 'Browse source submissions',
+  })
+  candidates.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : Number(a.id > b.id)))
+  return candidates
+    .filter((finding, i) => candidates.findIndex((other) => other.family === finding.family) === i)
+    .slice(0, 3)
+}
