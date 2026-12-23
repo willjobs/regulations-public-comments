@@ -50,6 +50,53 @@ with CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"]) as downloader:
 
 The comment text is in the `comment` column of the CSV. The API can expose fewer public records than the number of submissions an agency received. [Regulations.gov data limitations](https://open.gsa.gov/api/regulationsgov/#data-limitations)
 
+## How do I download comment attachments?
+
+The comment detail export saves attachment URLs in `attachmentLinks` and format metadata in
+`attachments`. To save files, use the public Mirrulations mirror. Mirror requests require
+neither a Regulations.gov API key nor AWS credentials.
+
+### Download one file
+
+Use the exported `agencyId`, `docketId`, and `commentId` and the filename at the end of the
+attachment URL. For example, the PDF variant for comment `EPA-HQ-OAR-2004-0082-0050` is
+`attachment_1.pdf`.
+
+```sh
+agency=EPA
+docket=EPA-HQ-OAR-2004-0082
+comment=EPA-HQ-OAR-2004-0082-0050
+filename=attachment_1.pdf
+mirror=https://mirrulations.s3.amazonaws.com
+
+curl --fail --silent --show-error \
+  --output "$comment-$filename" \
+  "$mirror/raw-data/$agency/$docket/binary-$docket/comments_attachments/${comment}_$filename"
+```
+
+For the Word variant of this attachment, change `filename` to `attachment_1.docx`.
+Mirrulations may lag Regulations.gov. An advertised file can be missing from the mirror.
+[Mirror file layout](https://github.com/mirrulations/mirrulations/blob/main/docs/structure.md)
+
+### Download a docket with files
+
+Use the separate [Mirrulations Fetch tool](https://github.com/mirrulations/mirrulations-fetch)
+to download a docket's mirrored text data and attachment files. With Git and uv installed:
+
+```sh
+uvx --from git+https://github.com/mirrulations/mirrulations-fetch.git \
+  mirrulations-fetch EPA-HQ-OAR-2004-0082 --include-binary --output-folder mirrored-docket
+```
+
+The tool puts the binary files under `raw-data/binary-<docket-id>/comments_attachments/`
+inside the downloaded docket folder. This command downloads the entire mirrored docket.
+
+Mirrulations is maintained by Moravian University Computer Science. The archive requests this citation:
+
+> mirrulations was accessed on December 23, 2026 from https://registry.opendata.aws/mirrulations.
+
+[Mirrulations citation guidance](https://registry.opendata.aws/mirrulations/)
+
 ## What if I have several dockets or documents?
 
 Here I'm writing one CSV per docket and putting everything into the same SQLite database. The CSV directory is created as needed.

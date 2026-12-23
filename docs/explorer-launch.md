@@ -130,6 +130,8 @@ older copies may remain cached after replacement or removal.
 
 The scheduled refresh downloads advertised public comment attachment files from the
 [Mirrulations archive](https://registry.opendata.aws/mirrulations/) without an API key.
+See the [attachment download examples and Mirrulations citation](examples.md#how-do-i-download-comment-attachments)
+for the mirror's file layout, a command to save one file, and a docket-level download.
 It revisits earlier comments as well as new ones. Each comment's analysis input is its
 submitted text followed by the extracted body of each available attachment. Where one
 attachment has several formats, the first variant with usable text contributes its body
