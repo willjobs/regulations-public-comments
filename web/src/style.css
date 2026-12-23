@@ -595,19 +595,14 @@ button.brand:hover:enabled {
 
 .hero {
   text-align: center;
-  padding-block: clamp(2.5rem, 5vw, 4.25rem) 1.9rem;
+  padding-block: clamp(1.8rem, 4vw, 3rem) 1.6rem;
 }
 .hero h1 {
-  font-size: clamp(2.5rem, 6vw, 5rem);
-  letter-spacing: -0.065em;
-}
-.hero h1 span {
-  color: var(--rust);
-}
-.hero > p {
-  margin-inline: auto;
-  color: var(--muted);
-  font-size: clamp(1rem, 1.7vw, 1.16rem);
+  max-width: 34ch;
+  margin: 0 auto;
+  font-size: clamp(1.7rem, 3.5vw, 2.8rem);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 .open-form {
   display: grid;
@@ -649,9 +644,9 @@ button.brand:hover:enabled {
 
 .featured-analysis {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: clamp(1rem, 4vw, 3rem);
-  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem clamp(1rem, 4vw, 3rem);
+  align-items: start;
   padding: clamp(1.1rem, 3vw, 2rem);
   background: #f0e8dc;
   border-radius: 8px;
@@ -662,8 +657,16 @@ button.brand:hover:enabled {
   letter-spacing: 0.1em;
   font-size: 0.73rem;
 }
-.featured-analysis h2 {
-  font-size: clamp(1.8rem, 3.5vw, 2.9rem);
+.featured-heading {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.featured-heading h2 {
+  margin: 0.35rem 0 0;
+  font-size: clamp(1.5rem, 2.7vw, 2.35rem);
+}
+.featured-details > p:first-child {
+  margin-top: 0;
 }
 .featured-analysis button,
 .module-head button {
@@ -678,7 +681,7 @@ button.brand:hover:enabled {
   font-weight: 700;
 }
 .activity-graphic {
-  height: 145px;
+  height: 108px;
 }
 .activity-labels {
   display: flex;
@@ -1176,12 +1179,8 @@ button.discussion-title {
     padding-block: 1.8rem 1.15rem;
   }
   .hero h1 {
-    max-width: 11ch;
-    font-size: clamp(2.5rem, 11vw, 3.75rem);
-  }
-  .hero > p {
     margin-inline: 0;
-    max-width: 35ch;
+    text-wrap: wrap;
   }
   .open-form,
   .featured-analysis,
@@ -1197,9 +1196,6 @@ button.discussion-title {
   }
   .featured-analysis {
     gap: 0.5rem;
-  }
-  .activity-graphic {
-    height: 110px;
   }
   .discussion-list li {
     grid-template-columns: minmax(0, 1fr) auto;

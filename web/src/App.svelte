@@ -1815,8 +1815,7 @@
   {/if}
   {#if !dataset}
     <section class="hero" id="find-regulation">
-      <h1>Explore the public record<span>.</span></h1>
-      <p>Search, explore, and understand public comments on federal rules and policies.</p>
+      <h1>Search and analyze public comments on federal rules</h1>
       {#if pendingLink}
         <p role="status">
           {#if checkingCollectionCache}<LoadingIndicator />{/if}
@@ -1936,9 +1935,11 @@
     </section>
     {#if sample}
       <section class="featured-analysis" aria-label="Sample analysis">
-        <div>
+        <div class="featured-heading">
           <span class="tag">Synthetic example</span>
           <h2>{sample.title}</h2>
+        </div>
+        <div class="featured-details">
           <p>{sample.records.length} fictional comments · No API key needed</p>
           <button class="primary" onclick={openExample}>Open example</button>
         </div>

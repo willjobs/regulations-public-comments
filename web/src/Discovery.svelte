@@ -94,9 +94,11 @@
 
 {#if featuredLead || lead}
   <section class="featured-analysis" aria-label="Featured analysis">
-    <div>
+    <div class="featured-heading">
       <span class="tag">Featured analysis</span>
       <h2>{featuredLead?.title ?? lead?.title}</h2>
+    </div>
+    <div class="featured-details">
       <p class="small">
         {(featuredLead?.records ?? lead?.records.length)?.toLocaleString()} loaded comments · Published snapshot
         · {featuredLead?.date ?? lead?.snapshot}
