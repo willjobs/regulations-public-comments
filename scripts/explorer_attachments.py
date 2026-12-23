@@ -11,6 +11,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from heapq import merge
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -22,6 +23,13 @@ _EMAIL_LOCAL_RUN = re.compile(r"[\w.+-]+")
 _EMAIL_DOMAIN = re.compile(r"[\w.-]+\.\w+\b")
 _WORD_CHAR = re.compile(r"\w")
 _PHONE = re.compile(r"\b\d{3}[ .-]\d{3}[ .-]\d{4}\b")
+_ATTACHMENT_PHONE = re.compile(
+    r"(?<!\w)(?:\+1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])"
+    r"\d{3}[ .-]\d{4}\b(?: {0,3}(?:ext\.?|x) {0,3}\d{1,8}\b)?",
+    re.IGNORECASE,
+)
+CONTACT_MASK = "[redacted]"
+CONTACT_CACHE_VERSION = 1
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_WORD_XML_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 40_000
@@ -35,19 +43,47 @@ HIDDEN_PROPERTIES = {f"{WORD_NS}{tag}" for tag in ("vanish", "webHidden", "specV
 HIDDEN_CONTAINERS = {f"{WORD_NS}{tag}" for tag in ("del", "moveFrom", "rPr", "pPr")}
 
 
-def contains_contact(text):
-    if _PHONE.search(text):
-        return True
+def _email_spans(text):
     if "@" not in text:
-        return False
-    # Scan each maximal local-part run once. The former \b at the start can
-    # match at the run's first word character, even if punctuation precedes it.
-    return any(
-        text.startswith("@", run.end())
-        and _WORD_CHAR.search(text, run.start(), run.end())
-        and _EMAIL_DOMAIN.match(text, run.end() + 1)
-        for run in _EMAIL_LOCAL_RUN.finditer(text)
-    )
+        return
+    # Scan each maximal local-part run once. Its first word character marks the
+    # original word boundary, even when punctuation precedes it.
+    for run in _EMAIL_LOCAL_RUN.finditer(text):
+        if text.startswith("@", run.end()):
+            first_word = _WORD_CHAR.search(text, run.start(), run.end())
+            domain = _EMAIL_DOMAIN.match(text, run.end() + 1)
+            if first_word and domain:
+                yield first_word.start(), domain.end()
+
+
+def contains_contact(text):
+    """Apply the established contact screen to submitted inline text."""
+    return bool(_PHONE.search(text) or next(_email_spans(text), None))
+
+
+def contains_attachment_contact(text):
+    return bool(_ATTACHMENT_PHONE.search(text) or next(_email_spans(text), None))
+
+
+def mask_attachment_contacts(text):
+    """Replace email and phone spans while preserving the surrounding body."""
+    phones = (match.span() for match in _ATTACHMENT_PHONE.finditer(text))
+    spans = merge(_email_spans(text), phones)
+    first = next(spans, None)
+    if first is None:
+        return text
+    pieces = []
+    copied = 0
+    start, end = first
+    for next_start, next_end in spans:
+        if next_start < end:
+            end = max(end, next_end)
+            continue
+        pieces.extend((text[copied:start], CONTACT_MASK))
+        copied = end
+        start, end = next_start, next_end
+    pieces.extend((text[copied:start], CONTACT_MASK, text[end:]))
+    return "".join(pieces)
 
 
 def setup_attachment_cache(db):
@@ -70,6 +106,21 @@ def setup_attachment_cache(db):
             scope TEXT NOT NULL, comment_id TEXT NOT NULL, slot INTEGER NOT NULL
         )
     """)
+
+    if db.execute("PRAGMA user_version").fetchone()[0] < CONTACT_CACHE_VERSION:
+        with db:
+            # Previously screened bodies were never stored. Make them eligible for
+            # download again and rescreen cached bodies for additional phone formats.
+            db.execute("DELETE FROM attachment_bodies WHERE status = 'screened'")
+            for rowid, body in db.execute(
+                "SELECT rowid, body FROM attachment_bodies WHERE body != ''"
+            ):
+                masked = mask_attachment_contacts(body)
+                if masked != body:
+                    db.execute(
+                        "UPDATE attachment_bodies SET body = ? WHERE rowid = ?", (masked, rowid)
+                    )
+            db.execute(f"PRAGMA user_version = {CONTACT_CACHE_VERSION}")
 
 
 def _public_row(row):
@@ -186,7 +237,7 @@ def _extract_text(path, deadline):
         if command is None:
             return ""
         text = _bounded_output(command, deadline).decode("utf-8", errors="replace")
-    return re.sub(r"[^\S\n]+", " ", text.replace("\x00", "")).strip()[:MAX_TEXT_CHARS]
+    return re.sub(r"[^\S\n]+", " ", text.replace("\x00", "")).strip()
 
 
 def _mirror_is_stale(modified, last_modified):
@@ -257,9 +308,7 @@ def _collect_slot(session, row, variants, deadline, previous):
         if status == "not_modified":
             return "saved", source, previous[2], new_etag
         if status == "saved":
-            if contains_contact(text):
-                return "screened", source, "", None
-            return "saved", source, text, new_etag
+            return "saved", source, mask_attachment_contacts(text)[:MAX_TEXT_CHARS], new_etag
         if status in {"http_429", "http_503"}:
             return status, source, "", None
         # A transient error on any variant takes precedence over a definitive empty result.
@@ -341,7 +390,7 @@ def refresh_attachment_text(db, scopes, deadline):
             if used - prior_size + len(body.encode()) > MAX_CACHE_BYTES:
                 status, body, etag = "cache_full", "", None
             counts[status] += 1
-            transient = status not in {"saved", "no_text", "screened", "too_large"}
+            transient = status not in {"saved", "no_text", "too_large"}
             retry = (now + (RETRY_AFTER if transient else REVALIDATE_AFTER)).isoformat()
             if status in RETAIN_ON_RETRY and previous and previous[1] == "saved":
                 source, status, body, etag = previous[:4]
@@ -370,7 +419,7 @@ def rows_with_attachment_text(db, scope):
             "WHERE scope = ? AND status = 'saved' ORDER BY slot",
             (scope,),
         ):
-            if not contains_contact(text):
+            if not contains_attachment_contact(text):
                 saved.setdefault((key, revision), []).append(text)
     for key, revision, raw in db.execute(
         "SELECT id, revision, row FROM records WHERE scope = ? ORDER BY id", (scope,)

@@ -149,10 +149,13 @@ a time-limited refresh resumes farther through the selected comments before wrap
 When source and mirror modification times are available, it
 waits for the mirror to catch up before caching the attachment.
 
-The raw files are temporary. The cache retains up to 24 MiB of screened attachment
-text. It excludes attachment bodies and associated comments that match the existing
-email or phone checks. Before uploading a checkpoint, the workflow checks those
-filters again and verifies the restore size limits. The site stages the aggregate
+The raw files are temporary. Before saving up to 24 MiB of extracted text in the
+checkpoint, the workflow replaces detected email addresses and phone numbers in
+attachment bodies with `[redacted]`. The remaining attachment text is available for
+analysis. The existing contact filter still applies to submitted inline text.
+Previously screened attachments become eligible again on subsequent refreshes.
+Before uploading a checkpoint, the workflow checks the redacted text and verifies
+the restore size limits. The site stages the aggregate
 feed and eligible featured snapshots.
 
 Featured preparation uses the checkpoint and makes no extra API requests. It reuses

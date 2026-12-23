@@ -550,14 +550,15 @@ def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, 
         if etag:
             return "not_modified", "", etag
         text = (
-            "Sensitive contact: example@example.invalid"
+            "River restoration. Contact example@example.invalid or +1 (202) 555-0100."
             if comment["commentId"] == "screen"
             else "body"
         )
         return "saved", text, "tag"
 
     monkeypatch.setattr(mirror, "_fetch_variant", fetch)
-    monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", 7)
+    redacted = "River restoration. Contact [redacted] or [redacted]."
+    monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", len(redacted) + 5)
     database = tmp_path / "discovery.sqlite3"
     (tmp_path / "manifest.json").write_text("{}")
     feed = tmp_path / "discovery.json"
@@ -580,7 +581,7 @@ def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, 
             "SELECT comment_id, status, body FROM attachment_bodies ORDER BY comment_id"
         ).fetchall() == [
             ("a", "saved", "body"),
-            ("screen", "screened", ""),
+            ("screen", "saved", redacted),
             ("z", "cache_full", ""),
         ]
         with db:
@@ -588,9 +589,12 @@ def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, 
         mirror.refresh_attachment_text(db, ["scope"], deadline)
         assert ("a", "a/one.pdf", "tag") in calls
         verify_upload(tmp_path, feed, package)
+        rows = {key: row for key, _, row in mirror.rows_with_attachment_text(db, "scope")}
+        assert rows["screen"]["comment"] == f"See attached.\n\n{redacted}"
+        assert rows["screen"]["attachmentTextsIncluded"] == 1
         with db:
             db.execute(
-                "UPDATE attachment_bodies SET body = 'example@example.invalid' WHERE comment_id = 'a'"
+                "UPDATE attachment_bodies SET body = '(202) 555-0100' WHERE comment_id = 'a'"
             )
         with pytest.raises(ValueError, match="unscreened"):
             verify_upload(tmp_path, feed, package)
@@ -709,12 +713,90 @@ def test_contact_screening_completes_for_long_negative_inputs():
     scripts = Path(__file__).resolve().parents[1] / "scripts"
     code = (
         f"import sys; sys.path.insert(0, {str(scripts)!r}); "
-        "from explorer_attachments import contains_contact; "
+        "from explorer_attachments import contains_contact, mask_attachment_contacts; "
         "text = 'a-' * 50_000; "
         "assert not contains_contact(text); "
         "assert not contains_contact(text + '@no-tld'); "
         "assert not contains_contact('a@' + '-.' * 50_000); "
         "assert contains_contact(text + '@valid.example'); "
+        "assert mask_attachment_contacts(text + '@no-tld') == text + '@no-tld'; "
+        "assert mask_attachment_contacts(text + '@valid.example') == '[redacted]'; "
         "print('ok')"
     )
     assert _bounded_output([sys.executable, "-c", code], time.monotonic() + 5).strip() == b"ok"
+
+
+def test_mask_attachment_contacts_keeps_the_rest_of_the_body():
+    from explorer_attachments import contains_attachment_contact, mask_attachment_contacts
+
+    text = (
+        "Review the water quality data. Email Élodie+report@example.invalid or call "
+        "+1 (202) 555-0100 ext. 99. Backup: 415.555.0101. "
+        "The docket reference USCBP-2026-1058-0001 stays visible.\n"
+        "A phone-like email: 123-456-7890@example.invalid."
+    )
+    masked = mask_attachment_contacts(text)
+    assert masked == (
+        "Review the water quality data. Email [redacted] or call [redacted]. Backup: [redacted]. "
+        "The docket reference USCBP-2026-1058-0001 stays visible.\n"
+        "A phone-like email: [redacted]."
+    )
+    assert not contains_attachment_contact(masked)
+    assert mask_attachment_contacts(masked) == masked
+
+
+def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    import explorer_attachments as mirror
+    from discovery_assets import verify_upload
+    from refresh_discovery import analyze, schema
+
+    source = "https://downloads.regulations.gov/SYN-2026-0001-0002/attachment_1.pdf"
+    row = {
+        "commentId": "SYN-2026-0001-0002",
+        "comment": "See attached.",
+        "attachments": [{"attributes": {"fileFormats": [{"fileUrl": source}]}}],
+    }
+    with closing(sqlite3.connect(tmp_path / "discovery.sqlite3")) as db:
+        schema(db)
+        with db:
+            db.execute("PRAGMA user_version = 0")
+            db.execute(
+                "INSERT INTO records VALUES ('scope', ?, 'rev', ?)",
+                (row["commentId"], json.dumps(row)),
+            )
+            db.execute(
+                "INSERT INTO attachment_bodies VALUES ('scope', ?, 'rev', 0, ?, 'screened', '', NULL, '2099')",
+                (row["commentId"], source),
+            )
+            db.execute(
+                "INSERT INTO attachment_bodies VALUES ('other', 'other', 'rev', 0, ?, 'saved', ?, NULL, '2099')",
+                (source, "Call (202) 555-0100."),
+            )
+        schema(db)
+        assert db.execute("SELECT scope, body FROM attachment_bodies").fetchall() == [
+            ("other", "Call [redacted].")
+        ]
+        monkeypatch.setattr(
+            mirror,
+            "_fetch_variant",
+            lambda *_: ("saved", "Please preserve native plants. Call (202) 555-0100.", "tag"),
+        )
+        deadline = time.monotonic() + 10
+        mirror.refresh_attachment_text(db, ["scope"], deadline)
+        assert db.execute(
+            "SELECT status, body FROM attachment_bodies WHERE scope = 'scope'"
+        ).fetchall() == [("saved", "Please preserve native plants. Call [redacted].")]
+        assert analyze(db, "scope", None, deadline)["withAttachmentText"] == 1
+        output = next(mirror.rows_with_attachment_text(db, "scope"))[2]
+        assert (
+            output["comment"] == "See attached.\n\nPlease preserve native plants. Call [redacted]."
+        )
+        (tmp_path / "manifest.json").write_text("{}")
+        feed = tmp_path / "discovery.json"
+        feed.write_text("{}")
+        verify_upload(tmp_path, feed, tmp_path / "featured.zip")
