@@ -6,9 +6,11 @@ import { readSnapshot } from '../src/snapshot'
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1280, height: 900 })
   const fixture = JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
   fixture.dataset.records[0].text = 'A resident&#39;s view &sect; 110.<br/><br/>It&rsquo;s important.'
+  fixture.dataset.title =
+    'Additional Reconsideration Standards of Performance for New, Reconstructed, and Modified Sources and Emissions Guidelines for Existing Sources: Oil and Natural Gas Sector Climate Review'
   const bytes = Buffer.from(JSON.stringify(fixture))
   const snapshot = readSnapshot(JSON.parse(bytes.toString()))
   const checksum = createHash('sha256').update(bytes).digest('hex')
@@ -55,6 +57,18 @@ test('discovery opens a verified featured analysis and keeps it available when p
     if (/api\.regulations\.gov|\/runtime\//.test(request.url())) apiRequests.push(request.url())
   })
   await page.goto('./')
+  const featured = page.getByRole('region', { name: 'Featured analysis' })
+  const title = featured.getByRole('heading', { name: snapshot.title, exact: true })
+  const chart = featured.locator('.activity-preview')
+  await expect(title).toBeVisible()
+  await expect(chart).toBeVisible()
+  const titleBounds = (await title.boundingBox())!
+  const chartBounds = (await chart.boundingBox())!
+  const cardBounds = (await featured.boundingBox())!
+  expect(titleBounds.width).toBeGreaterThan(cardBounds.width * 0.85)
+  expect(chartBounds.y).toBeGreaterThan(titleBounds.y + titleBounds.height)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(chart).toBeVisible()
   await expect(page.getByText(/3 comments posted/)).toBeVisible()
   await expect(page.getByText(/Feed may be out of date/)).toBeVisible()
   await page.getByRole('button', { name: 'Emerging activity', exact: true }).click()
