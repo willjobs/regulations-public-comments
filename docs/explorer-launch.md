@@ -151,7 +151,7 @@ waits for the mirror to catch up before caching the attachment.
 
 The raw files are temporary. Before saving up to 24 MiB of extracted text in the
 checkpoint, the workflow replaces detected email addresses and phone numbers in
-attachment bodies with `[redacted]`. The remaining attachment text is available for
+attachment bodies with `[email]` or `[phone number]`. The remaining text is available for
 analysis. The existing contact filter still applies to submitted inline text.
 Previously screened attachments become eligible again on subsequent refreshes.
 Before uploading a checkpoint, the workflow checks the redacted text and verifies

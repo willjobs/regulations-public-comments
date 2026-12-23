@@ -557,7 +557,7 @@ def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, 
         return "saved", text, "tag"
 
     monkeypatch.setattr(mirror, "_fetch_variant", fetch)
-    redacted = "River restoration. Contact [redacted] or [redacted]."
+    redacted = "River restoration. Contact [email] or [phone number]."
     monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", len(redacted) + 5)
     database = tmp_path / "discovery.sqlite3"
     (tmp_path / "manifest.json").write_text("{}")
@@ -720,7 +720,7 @@ def test_contact_screening_completes_for_long_negative_inputs():
         "assert not contains_contact('a@' + '-.' * 50_000); "
         "assert contains_contact(text + '@valid.example'); "
         "assert mask_attachment_contacts(text + '@no-tld') == text + '@no-tld'; "
-        "assert mask_attachment_contacts(text + '@valid.example') == '[redacted]'; "
+        "assert mask_attachment_contacts(text + '@valid.example') == '[email]'; "
         "print('ok')"
     )
     assert _bounded_output([sys.executable, "-c", code], time.monotonic() + 5).strip() == b"ok"
@@ -737,9 +737,9 @@ def test_mask_attachment_contacts_keeps_the_rest_of_the_body():
     )
     masked = mask_attachment_contacts(text)
     assert masked == (
-        "Review the water quality data. Email [redacted] or call [redacted]. Backup: [redacted]. "
+        "Review the water quality data. Email [email] or call [phone number]. Backup: [phone number]. "
         "The docket reference USCBP-2026-1058-0001 stays visible.\n"
-        "A phone-like email: [redacted]."
+        "A phone-like email: [email]."
     )
     assert not contains_attachment_contact(masked)
     assert mask_attachment_contacts(masked) == masked
@@ -779,7 +779,7 @@ def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypat
             )
         schema(db)
         assert db.execute("SELECT scope, body FROM attachment_bodies").fetchall() == [
-            ("other", "Call [redacted].")
+            ("other", "Call [phone number].")
         ]
         monkeypatch.setattr(
             mirror,
@@ -790,11 +790,12 @@ def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypat
         mirror.refresh_attachment_text(db, ["scope"], deadline)
         assert db.execute(
             "SELECT status, body FROM attachment_bodies WHERE scope = 'scope'"
-        ).fetchall() == [("saved", "Please preserve native plants. Call [redacted].")]
+        ).fetchall() == [("saved", "Please preserve native plants. Call [phone number].")]
         assert analyze(db, "scope", None, deadline)["withAttachmentText"] == 1
         output = next(mirror.rows_with_attachment_text(db, "scope"))[2]
         assert (
-            output["comment"] == "See attached.\n\nPlease preserve native plants. Call [redacted]."
+            output["comment"]
+            == "See attached.\n\nPlease preserve native plants. Call [phone number]."
         )
         (tmp_path / "manifest.json").write_text("{}")
         feed = tmp_path / "discovery.json"

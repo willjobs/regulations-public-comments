@@ -28,7 +28,8 @@ _ATTACHMENT_PHONE = re.compile(
     r"\d{3}[ .-]\d{4}\b(?: {0,3}(?:ext\.?|x) {0,3}\d{1,8}\b)?",
     re.IGNORECASE,
 )
-CONTACT_MASK = "[redacted]"
+EMAIL_MASK = "[email]"
+PHONE_MASK = "[phone number]"
 CONTACT_CACHE_VERSION = 1
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_WORD_XML_BYTES = 8 * 1024 * 1024
@@ -67,22 +68,26 @@ def contains_attachment_contact(text):
 
 def mask_attachment_contacts(text):
     """Replace email and phone spans while preserving the surrounding body."""
-    phones = (match.span() for match in _ATTACHMENT_PHONE.finditer(text))
-    spans = merge(_email_spans(text), phones)
+    phones = ((*match.span(), PHONE_MASK) for match in _ATTACHMENT_PHONE.finditer(text))
+    emails = ((*span, EMAIL_MASK) for span in _email_spans(text))
+    spans = merge(emails, phones)
     first = next(spans, None)
     if first is None:
         return text
     pieces = []
     copied = 0
-    start, end = first
-    for next_start, next_end in spans:
+    start, end, label = first
+    for next_start, next_end, next_label in spans:
         if next_start < end:
             end = max(end, next_end)
+            # A phone-like sequence inside an email should have one email label.
+            if next_label == EMAIL_MASK:
+                label = EMAIL_MASK
             continue
-        pieces.extend((text[copied:start], CONTACT_MASK))
+        pieces.extend((text[copied:start], label))
         copied = end
-        start, end = next_start, next_end
-    pieces.extend((text[copied:start], CONTACT_MASK, text[end:]))
+        start, end, label = next_start, next_end, next_label
+    pieces.extend((text[copied:start], label, text[end:]))
     return "".join(pieces)
 
 
@@ -115,7 +120,7 @@ def setup_attachment_cache(db):
             for rowid, body in db.execute(
                 "SELECT rowid, body FROM attachment_bodies WHERE body != ''"
             ):
-                masked = mask_attachment_contacts(body)
+                masked = mask_attachment_contacts(body)[:MAX_TEXT_CHARS]
                 if masked != body:
                     db.execute(
                         "UPDATE attachment_bodies SET body = ? WHERE rowid = ?", (masked, rowid)
