@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
   import type { AnalysisClient, DailyCounts } from './analysis'
@@ -77,6 +78,7 @@
       .slice(0, 3)
       .map(([id]) => id)
   })
+  let textLabel = $derived(includesAttachmentText(dataset) ? 'usable text' : 'inline text')
   let legend = $derived([
     ...(breakdown === 'topic' && dataset.topics.length
       ? [
@@ -94,13 +96,19 @@
               label: `Group represented by ${id}`,
               color: ['#286753', '#9b5229', '#475f92'][i],
             })),
-            { id: 'other', label: 'Other inline text', color: gray },
+            { id: 'other', label: `Other ${textLabel}`, color: gray },
           ]
         : [
             ...(grouped ? [{ id: 'repeat', label: 'Repeated-text group', color: '#286753' }] : []),
-            { id: 'other', label: grouped ? 'Outside repeated-text groups' : 'Inline text', color: gray },
+            {
+              id: 'other',
+              label: grouped
+                ? 'Outside repeated-text groups'
+                : textLabel[0].toUpperCase() + textLabel.slice(1),
+              color: gray,
+            },
           ]),
-    { id: 'missing', label: 'No inline text', color: '#c59b55' },
+    { id: 'missing', label: `No ${textLabel}`, color: '#c59b55' },
   ])
   let bins = $derived.by(() => {
     if (!dated.length) return []

@@ -154,3 +154,37 @@ test('a topic map area restores from its link and intersects other filters', () 
   params.set('area', '0,NaN,1,1')
   expect(readSelection(params, dataset).filters.map((filter) => filter.category)).toEqual(['date'])
 })
+
+test('CSV and JSON round-trips retain attachment text provenance for the exported records', () => {
+  const records = [
+    {
+      id: 'attachment',
+      text: 'See attached.\n\nExtracted wording.',
+      attachmentTextIncluded: true,
+      attachmentLinks: [],
+    },
+    { id: 'inline', text: 'Inline only.', attachmentTextIncluded: false, attachmentLinks: [] },
+  ]
+  const context = {
+    index: new Map(),
+    scope: 'selection',
+    partial: true,
+    provenance: { attachmentTextRecords: 1 },
+  } as const
+  for (const format of ['csv', 'json'] as const) {
+    const combined = parseImport(`combined.${format}`, encodeExport(records, format, context))
+    expect(combined.records).toMatchObject(records)
+    expect(combined.provenance?.attachmentTextRecords).toBe(1)
+    expect(combined.description).toContain('attachment-derived text')
+
+    const inline = parseImport(`subset.${format}`, encodeExport([records[1]], format, context))
+    expect(inline.provenance?.attachmentTextRecords).toBeUndefined()
+    expect(inline.provenance?.attachmentTextPossible).toBeUndefined()
+
+    const legacy = parseImport(
+      `earlier.${format}`,
+      encodeExport([{ id: 'legacy', text: 'Text', attachmentLinks: [] }], format, context),
+    )
+    expect(legacy.provenance?.attachmentTextPossible).toBe(true)
+  }
+})

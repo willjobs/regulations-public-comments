@@ -23,6 +23,7 @@ export type Discussion = {
   repeatShare: number | null
   repeated?: number
   analyzable?: number
+  withAttachmentText?: number
   distinct?: number
   assigned?: number
   topicCount?: number
@@ -164,7 +165,7 @@ export function discussionMetric(category: Category, row: Discussion): string {
         row.prior ? ` (${Math.round((row.growth ?? 0) * 100)}%)` : ' · New activity'
       }`
     case 'repeated':
-      return `${Math.round((row.repeatShare ?? 0) * 100)}% repeated wording · ${row.repeated?.toLocaleString()} of ${row.analyzable?.toLocaleString()} inline-text records`
+      return `${Math.round((row.repeatShare ?? 0) * 100)}% repeated wording · ${row.repeated?.toLocaleString()} of ${row.analyzable?.toLocaleString()} ${row.withAttachmentText ? 'records with usable text' : 'inline-text records'}`
     case 'diverse':
       return `${row.distinct?.toLocaleString()} distinct messages · ${row.assigned?.toLocaleString()} assigned across ${row.topicCount} themes`
   }

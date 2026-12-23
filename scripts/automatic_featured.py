@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
+from explorer_attachments import rows_with_attachment_text
 from prepare_explorer_snapshot import ROOT, prepare_rows
 from refresh_discovery import DOCUMENT_ID, file_digest
 
@@ -94,6 +95,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
     inputs_version = (
         file_digest(Path(__file__))
         + file_digest(ROOT / "scripts/prepare_explorer_snapshot.py")
+        + file_digest(ROOT / "scripts/explorer_attachments.py")
         + file_digest(ROOT / "uv.lock")
     )
     with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
@@ -104,9 +106,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                 break
             if len(key) > 64 or not DOCUMENT_ID.fullmatch(document):
                 continue
-            stored = db.execute(
-                "SELECT id, revision, row FROM records WHERE scope = ? ORDER BY id", (document,)
-            ).fetchall()
+            stored = list(rows_with_attachment_text(db, document))
             if len(stored) != candidate["total"] or not all(
                 revision and re.fullmatch(r"[A-Z0-9-]+", identifier)
                 for identifier, revision, _ in stored
@@ -134,7 +134,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                     document,
                     candidate["title"],
                     len(stored),
-                    [json.loads(raw) for _, _, raw in stored],
+                    [row for _, _, row in stored],
                     provider,
                     reconciled=True,
                     cache=vectors,

@@ -14,9 +14,9 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
 
-from refresh_discovery import DOCUMENT_ID
+from explorer_attachments import contains_contact
+from refresh_discovery import DOCUMENT_ID, MAX_CHECKPOINT, MAX_CHECKPOINT_DB
 
-MAX_CHECKPOINT = 300_000_000
 MAX_FEED = 500_000
 MAX_SNAPSHOT = 5_000_000
 MAX_FEATURED_PACKAGE = 26_000_000
@@ -123,6 +123,40 @@ def restore(directory, feed_path):
     if unusable:
         raise ValueError("No valid checkpoint remains among the retained discovery artifacts")
     print("No retained valid checkpoint was found.")
+
+
+def verify_upload(directory, feed, featured_package):
+    """Verify artifact size and attachment screening before upload."""
+    database = directory / "discovery.sqlite3"
+    manifest = directory / "manifest.json"
+    files = (
+        (database, MAX_CHECKPOINT_DB),
+        (manifest, 4096),
+        (feed, MAX_FEED),
+    )
+    if featured_package.is_file():
+        files += ((featured_package, MAX_FEATURED_PACKAGE),)
+    if any(path.stat().st_size > limit for path, limit in files):
+        raise ValueError("Discovery artifact exceeds its restore size limits")
+    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'attachment_text'").fetchone():
+            raise ValueError("Legacy unscreened attachment cache cannot be uploaded")
+        for body, comment_id, withdrawn, inline in db.execute("""
+            SELECT attachment_bodies.body, records.id,
+                   json_extract(records.row, '$.withdrawn'), json_extract(records.row, '$.comment')
+            FROM attachment_bodies
+            LEFT JOIN records ON records.scope = attachment_bodies.scope
+                AND records.id = attachment_bodies.comment_id
+                AND records.revision = attachment_bodies.revision
+            WHERE attachment_bodies.body != ''
+        """):
+            if (
+                comment_id is None
+                or withdrawn not in (None, False, 0, "false", "0")
+                or contains_contact(body)
+                or contains_contact(str(inline or ""))
+            ):
+                raise ValueError("Discovery artifact contains unscreened attachment text")
 
 
 def previous_feed(destination, url):
@@ -242,6 +276,10 @@ def main():
     checkpoint = subcommands.add_parser("restore")
     checkpoint.add_argument("directory", type=Path)
     checkpoint.add_argument("feed", type=Path)
+    upload = subcommands.add_parser("verify-upload")
+    upload.add_argument("directory", type=Path)
+    upload.add_argument("feed", type=Path)
+    upload.add_argument("featured_package", type=Path)
     previous = subcommands.add_parser("previous-feed")
     previous.add_argument("destination", type=Path)
     previous.add_argument("url")
@@ -250,6 +288,8 @@ def main():
     args = parser.parse_args()
     if args.command == "restore":
         restore(args.directory.resolve(), args.feed)
+    elif args.command == "verify-upload":
+        verify_upload(args.directory, args.feed, args.featured_package)
     elif args.command == "previous-feed":
         previous_feed(args.destination, args.url)
     else:

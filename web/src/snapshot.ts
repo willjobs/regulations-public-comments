@@ -37,6 +37,7 @@ function provenance(value: unknown, records: number): boolean {
       'passageCount',
       'projectionSeed',
       'topicSeed',
+      'attachmentTextRecords',
     ]) &&
     value.scope === 'document' &&
     integer(value.recordLimit, records, 500) &&
@@ -49,7 +50,8 @@ function provenance(value: unknown, records: number): boolean {
     /^[a-f0-9]{40}$/.test(value.embeddingRevision) &&
     integer(value.passageCount, 1, Number.MAX_SAFE_INTEGER) &&
     integer(value.projectionSeed, 0, 2 ** 32 - 1) &&
-    integer(value.topicSeed, 0, 2 ** 32 - 1)
+    integer(value.topicSeed, 0, 2 ** 32 - 1) &&
+    (value.attachmentTextRecords === undefined || integer(value.attachmentTextRecords, 1, records))
   )
 }
 
@@ -102,6 +104,8 @@ export function readSnapshot(value: unknown): Dataset {
   const parent = dataset.source.split('/').at(-1)!
   const recordIds = new Set<string>()
   const eligible = new Set<string>()
+  let attachmentFlags = 0
+  let attachmentRecords = 0
   for (const record of dataset.records) {
     if (
       !object(record) ||
@@ -113,6 +117,7 @@ export function readSnapshot(value: unknown): Dataset {
         'parent',
         'docket',
         'attachmentCount',
+        'attachmentTextIncluded',
         'attachmentLinks',
         'source',
       ]) ||
@@ -128,13 +133,23 @@ export function readSnapshot(value: unknown): Dataset {
         (typeof record.attachmentCount !== 'number' ||
           !Number.isSafeInteger(record.attachmentCount) ||
           record.attachmentCount < 0)) ||
+      (record.attachmentTextIncluded !== undefined &&
+        (typeof record.attachmentTextIncluded !== 'boolean' ||
+          (record.attachmentTextIncluded && !text(record.text)))) ||
       !Array.isArray(record.attachmentLinks) ||
       record.attachmentLinks.length
     )
       return invalid()
     recordIds.add(record.id)
     if (record.text) eligible.add(record.id)
+    if (record.attachmentTextIncluded !== undefined) attachmentFlags++
+    if (record.attachmentTextIncluded) attachmentRecords++
   }
+  if (
+    attachmentFlags &&
+    (!object(dataset.provenance) || attachmentRecords !== (dataset.provenance.attachmentTextRecords ?? 0))
+  )
+    return invalid()
 
   const topics = new Set<string>()
   for (const topic of dataset.topics) {

@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 
+from explorer_attachments import contains_contact
+
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments.analytics import (
     Dataset,
@@ -24,7 +26,6 @@ from regulations_public_comments.analytics.schema import calendar_date
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
-CONTACT_PATTERN = re.compile(r"\b[\w.+-]+@[\w.-]+\.\w+\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b")
 MARKUP_TERMS = ("br", "nbsp", "rsquo", "lsquo", "ldquo", "rdquo", "quot", "amp", "lt", "gt", "href")
 COLORS = ("#286753", "#9b5229", "#475f92", "#795090", "#997019", "#337085")
 
@@ -63,7 +64,9 @@ def prepare_rows(
     docket = document_id.rsplit("-", 1)[0]
     # Keep only the fields needed by Explorer. Inline text can still contain personal information.
     public = [row for row in rows[:limit] if row.get("withdrawn") in (None, False, 0, "false", "0")]
-    included = [row for row in public if not CONTACT_PATTERN.search(str(row.get("comment") or ""))]
+    included = [row for row in public if not contains_contact(str(row.get("comment") or ""))]
+    attachment_ids = {row["commentId"] for row in included if row.get("attachmentTextsIncluded")}
+    attachment_text_records = len(attachment_ids)
     comments = tuple(
         replace(comment, source_fields={}, author=None, organization=None, attachment_urls=())
         for comment in comments_from_rows(included)
@@ -94,6 +97,7 @@ def prepare_rows(
             "docket": docket,
             "parent": document_id,
             "attachmentCount": comment.attachment_count,
+            "attachmentTextIncluded": comment.id in attachment_ids if attachment_ids else None,
             "attachmentLinks": [],
             "source": comment.source_url,
         }
@@ -156,8 +160,14 @@ def prepare_rows(
                     else f"Collection visited up to the first {limit} detail records in API traversal order. "
                 )
                 + "This snapshot excludes records flagged as withdrawn or with apparent email addresses or phone numbers. "
-                "It covers only this document within the docket. MiniLM analyzes inline text "
-                "for the map and any topics that qualify. Attachment contents are excluded."
+                "It covers only this document within the docket. "
+                + (
+                    f"The analysis combines submitted text and extracted attachment text for "
+                    f"{attachment_text_records} submissions. "
+                    "Some attachments may be absent or have no extractable text."
+                    if attachment_text_records
+                    else "The analysis uses inline comment text."
+                )
             ),
             "snapshot": date,
             "source": f"https://www.regulations.gov/document/{document_id}",
@@ -178,6 +188,11 @@ def prepare_rows(
                 "passageCount": len(embeddings.passages),
                 "projectionSeed": result.projection.settings.seed,
                 "topicSeed": result.topics.settings.seed,
+                **(
+                    {"attachmentTextRecords": attachment_text_records}
+                    if attachment_text_records
+                    else {}
+                ),
             },
         },
     }

@@ -6,7 +6,7 @@ Use `db_filename` for SQLite, `csv_filename` for CSV, or both. There are six SQL
 
 A docket download lists documents by `filter[docketId]`, then finds comments using each document's internal `objectId` in `filter[commentOnId]`. The public document ID is stored as `commentOnDocumentId` when known. Look in `comments_detail` for the text and `documents_header` for the document listing.
 
-Comment and document detail rows have two attachment fields. `attachmentLinks` contains URLs separated by pipes. `attachments` is JSON with attachment IDs and format metadata. The exporter saves links to the files. The `rawAttributes` JSON column preserves extra API fields and distinguishes missing fields from explicit nulls. It can include parent relationships filled in during traversal.
+Comment and document detail rows have two attachment fields. `attachmentLinks` contains URLs separated by pipes. `attachments` is JSON with attachment IDs and format metadata. To retrieve the file bytes, use the [Mirrulations download examples](examples.md#how-do-i-download-comment-attachments). The `rawAttributes` JSON column preserves extra API fields and distinguishes missing fields from explicit nulls. It can include parent relationships filled in during traversal.
 
 ## What happens if I use the same filename again?
 

@@ -262,6 +262,7 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     def prepare_rows(document, title, limit, rows, provider, **kwargs):
         calls.append((document, title, limit, kwargs["reconciled"]))
         assert len(rows) == limit
+        assert rows[0]["comment"] == "See attached.\n\nSynthetic attachment body."
         return snapshot
 
     monkeypatch.setattr(automatic_featured, "MiniLMProvider", lambda _: object())
@@ -291,6 +292,20 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
                 (scope, f"SYN-{index}", "2025-05-01", json.dumps({"commentId": f"SYN-{index}"}))
                 for index in range(30)
             ],
+        )
+        url = "https://downloads.regulations.gov/SYN-0/attachment_1.txt"
+        original = {
+            "commentId": "SYN-0",
+            "comment": "See attached.",
+            "attachments": [{"attributes": {"fileFormats": [{"fileUrl": url}]}}],
+        }
+        db.execute(
+            "UPDATE records SET row = ? WHERE scope = ? AND id = 'SYN-0'",
+            (json.dumps(original), scope),
+        )
+        db.execute(
+            "INSERT INTO attachment_bodies VALUES (?, ?, ?, 0, ?, 'saved', ?, NULL, ?)",
+            (scope, "SYN-0", "2025-05-01", url, "Synthetic attachment body.", "2030-01-01"),
         )
         db.commit()
 
@@ -346,3 +361,360 @@ def test_automatic_snapshot_accepts_a_document_without_repeat_groups_or_topics()
             "point": (0.5, 0.5),
         }
     ]
+
+
+def test_mirror_text_backfills_existing_comments_and_invalidates_analysis(monkeypatch):
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    import explorer_attachments
+    from refresh_discovery import analyze, schema
+
+    first, second = "EPA-HQ-OAR-2024-0001-0003", "EPA-HQ-OAR-2024-0001-0004"
+
+    def variants(key, source_index):
+        return [
+            {"fileUrl": f"https://downloads.regulations.gov/{key}/attachment_{source_index}.{ext}"}
+            for ext in ("pdf", "docx")
+        ]
+
+    def comment(key, inline, *, withdrawn=False):
+        return {
+            "commentId": key,
+            "comment": inline,
+            "withdrawn": withdrawn,
+            "attachments": [
+                {"attributes": {"fileFormats": variants(key, 1)}},
+                {"attributes": {"fileFormats": variants(key, 2), "restrictReasonType": "private"}},
+            ],
+        }
+
+    calls = []
+
+    def fetch(session, row, variant, modified, deadline, etag):
+        calls.append(variant["fileUrl"])
+        return (
+            ("saved", "Attachment discusses river restoration.", None)
+            if variant["fileUrl"].endswith("docx")
+            else ("no_text", "", None)
+        )
+
+    monkeypatch.setattr(explorer_attachments, "_fetch_variant", fetch)
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema(db)
+        rows = [
+            comment(first, ""),
+            comment(second, "See attached."),
+            comment("EPA-HQ-OAR-2024-0001-0005", "", withdrawn=True),
+        ]
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [("scope", row["commentId"], "old", json.dumps(row)) for row in rows],
+        )
+        deadline = time.monotonic() + 20
+        assert analyze(db, "scope", None, deadline)["analyzable"] == 1
+        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
+        texts = {
+            key: row["comment"]
+            for key, _, row in explorer_attachments.rows_with_attachment_text(db, "scope")
+        }
+        assert texts[first] == "Attachment discusses river restoration."
+        assert texts[second] == "See attached.\n\nAttachment discusses river restoration."
+        updated = analyze(db, "scope", None, deadline)
+        assert updated["analyzable"] == updated["withAttachmentText"] == 2
+        assert updated["missingInlineText"] == 1
+        assert (
+            json.loads(db.execute("SELECT row FROM records WHERE id = ?", (first,)).fetchone()[0])[
+                "comment"
+            ]
+            == ""
+        )
+        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
+        assert len(calls) == 4
+
+
+def test_mirror_path_and_docx_extraction(tmp_path):
+    import time
+    import zipfile
+
+    from explorer_attachments import _extract_text, _mirror_url
+
+    key = "EPA-HQ-OAR-2004-0082-0050"
+    source = f"https://downloads.regulations.gov/{key}/attachment_1.docx"
+    mirror, filename = _mirror_url({"commentId": key}, source)
+    assert mirror.endswith(
+        f"/EPA/EPA-HQ-OAR-2004-0082/binary-EPA-HQ-OAR-2004-0082/comments_attachments/{key}_{filename}"
+    )
+    file = tmp_path / filename
+    with zipfile.ZipFile(file, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r>"
+            "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden address 123 Example Street</w:t></w:r>"
+            "<w:del><w:r><w:t>Old text</w:t></w:r></w:del></w:p>"
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table text.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            "</w:body></w:document>",
+        )
+    assert _extract_text(file, time.monotonic() + 10) == "First paragraph.\nTable text."
+
+
+def test_extractor_limits_output_and_time():
+    import time
+
+    import pytest
+    from explorer_attachments import MAX_EXTRACT_BYTES, _bounded_output
+
+    output = _bounded_output(
+        [sys.executable, "-c", f"print('x' * {MAX_EXTRACT_BYTES * 4})"],
+        time.monotonic() + 5,
+    )
+    assert output == b"x" * MAX_EXTRACT_BYTES
+    with pytest.raises(TimeoutError):
+        _bounded_output(
+            [sys.executable, "-c", "import time; time.sleep(3)"], time.monotonic() + 0.25
+        )
+
+
+def test_malformed_docx_and_stale_mirror_are_isolated(monkeypatch):
+    import io
+    import time
+    import zipfile
+
+    import requests
+    import responses
+    from explorer_attachments import _fetch_variant
+
+    source = "https://downloads.regulations.gov/EPA-2026-0001-0001/attachment_1.docx"
+    mirror = "https://mirrulations.s3.amazonaws.com/test.docx"
+    monkeypatch.setattr("explorer_attachments._mirror_url", lambda *_: (mirror, "test.docx"))
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("word/document.xml", '<?xml version="1.0" encoding="bogus"?><root/>')
+    variant = {"fileUrl": source, "size": len(archive.getvalue())}
+    modified = "2026-12-22T12:00:00Z"
+    deadline = time.monotonic() + 10
+    with responses.RequestsMock() as mock, requests.Session() as session:
+        mock.get(
+            mirror,
+            body=archive.getvalue(),
+            headers={"Last-Modified": "Mon, 21 Dec 2026 12:00:00 GMT"},
+        )
+        assert _fetch_variant(session, {}, variant, modified, deadline)[0] == "mirror_stale"
+    with responses.RequestsMock() as mock, requests.Session() as session:
+        mock.get(
+            mirror,
+            body=archive.getvalue(),
+            headers={"Last-Modified": "Wed, 23 Dec 2026 12:00:00 GMT"},
+        )
+        assert _fetch_variant(session, {}, variant, modified, deadline) == (
+            "extract_failed",
+            "",
+            None,
+        )
+
+
+def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    import explorer_attachments as mirror
+    import pytest
+    from discovery_assets import verify_upload
+    from refresh_discovery import schema
+
+    def row(key, inline="See attached."):
+        return {
+            "commentId": key,
+            "comment": inline,
+            "attachments": [
+                {
+                    "attributes": {
+                        "fileFormats": [
+                            {"fileUrl": f"{key}/one.pdf"},
+                            {"fileUrl": f"{key}/one.docx"},
+                        ]
+                    }
+                }
+            ],
+        }
+
+    calls = []
+
+    def fetch(session, comment, variant, modified, deadline, etag):
+        calls.append((comment["commentId"], variant["fileUrl"], etag))
+        if etag:
+            return "not_modified", "", etag
+        text = (
+            "Sensitive contact: example@example.invalid"
+            if comment["commentId"] == "screen"
+            else "body"
+        )
+        return "saved", text, "tag"
+
+    monkeypatch.setattr(mirror, "_fetch_variant", fetch)
+    monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", 7)
+    database = tmp_path / "discovery.sqlite3"
+    (tmp_path / "manifest.json").write_text("{}")
+    feed = tmp_path / "discovery.json"
+    feed.write_text("{}")
+    package = tmp_path / "featured.zip"
+    with closing(sqlite3.connect(database)) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES ('scope', ?, 'rev', ?)",
+            [(key, json.dumps(row(key))) for key in ("a", "screen", "z")],
+        )
+        deadline = time.monotonic() + 10
+        mirror.refresh_attachment_text(db, ["scope"], deadline)
+        assert calls == [
+            ("a", "a/one.pdf", None),
+            ("screen", "screen/one.pdf", None),
+            ("z", "z/one.pdf", None),
+        ]
+        assert db.execute(
+            "SELECT comment_id, status, body FROM attachment_bodies ORDER BY comment_id"
+        ).fetchall() == [
+            ("a", "saved", "body"),
+            ("screen", "screened", ""),
+            ("z", "cache_full", ""),
+        ]
+        with db:
+            db.execute("UPDATE attachment_bodies SET retry_at = '2000' WHERE comment_id = 'a'")
+        mirror.refresh_attachment_text(db, ["scope"], deadline)
+        assert ("a", "a/one.pdf", "tag") in calls
+        verify_upload(tmp_path, feed, package)
+        with db:
+            db.execute(
+                "UPDATE attachment_bodies SET body = 'example@example.invalid' WHERE comment_id = 'a'"
+            )
+        with pytest.raises(ValueError, match="unscreened"):
+            verify_upload(tmp_path, feed, package)
+
+
+def test_checkpoint_drops_legacy_unfiltered_cache_and_stays_within_restore_limit(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from refresh_discovery import compact_checkpoint, schema
+
+    database = tmp_path / "discovery.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        with db:
+            db.execute("CREATE TABLE attachment_text (body TEXT)")
+            db.execute("INSERT INTO attachment_text VALUES ('previously unscreened body')")
+        schema(db)
+        with db:
+            db.execute("INSERT INTO records VALUES ('old', 'id', 'rev', ?)", ("a" * 100_000,))
+            db.execute("INSERT INTO scope_progress VALUES ('old', 1)")
+        compact_checkpoint(db, max_bytes=100_000)
+        assert db.execute("SELECT * FROM records").fetchall() == []
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'attachment_text'"
+        ).fetchone()
+    assert database.stat().st_size <= 100_000
+    assert b"previously unscreened body" not in database.read_bytes()
+
+
+def test_attachment_cursor_makes_progress_across_runs_and_multiple_slots(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from collections import Counter
+    from contextlib import closing
+    from datetime import UTC, datetime, timedelta
+
+    import explorer_attachments as mirror
+    from refresh_discovery import schema
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    day = 0
+    elapsed = 0
+
+    class Calendar(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (start + timedelta(days=day)).astimezone(tz)
+
+    def comment(key, slots):
+        return {
+            "commentId": key,
+            "attachments": [
+                {"attributes": {"fileFormats": [{"fileUrl": f"{key}/attachment_{slot}.pdf"}]}}
+                for slot in range(slots)
+            ],
+        }
+
+    monkeypatch.setattr(mirror, "datetime", Calendar)
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: elapsed)
+    rows = [("a", comment("A", 2)), *[("b", comment(str(i), 1)) for i in range(6)]]
+    for outcome in ("saved", "http_404"):
+        visits = Counter()
+
+        def fetch(_session, _row, variant, _modified, _deadline, etag):
+            nonlocal elapsed
+            elapsed += 6  # A seven-second budget allows one transfer per run.
+            visits[variant["fileUrl"]] += 1
+            if outcome == "saved":
+                return ("not_modified", "", etag) if etag else ("saved", "body", "etag")
+            return outcome, "", None
+
+        monkeypatch.setattr(mirror, "_fetch_variant", fetch)
+        checkpoint = tmp_path / f"{outcome}.sqlite3"
+        with closing(sqlite3.connect(checkpoint)) as db, db:
+            schema(db)
+            db.executemany(
+                "INSERT INTO records VALUES (?, ?, 'rev', ?)",
+                [(scope, row["commentId"], json.dumps(row)) for scope, row in rows],
+            )
+        for day in range(16):
+            elapsed = 0
+            scopes = ["a", "b"] if day % 2 == 0 else ["b", "a"]
+            with closing(sqlite3.connect(checkpoint)) as db:
+                mirror.refresh_attachment_text(db, scopes, 7)
+        assert len(visits) == 8
+        assert set(visits.values()) == {2}
+
+
+def test_contact_screening_preserves_email_and_phone_matching():
+    from explorer_attachments import contains_contact
+
+    contacts = (
+        "Write to someone@example.invalid",
+        "Élodie+tag@sous-domaine.example",
+        "…+local.part@some.example",
+        "Contact 123-456.7890",
+        "token@aa.b-remaining",
+    )
+    not_contacts = (
+        "word@localhost",
+        "unknown@.com",
+        ".-+@example.invalid",
+        "part@domain.",
+        "1-234-567",
+        "word @ domain.example",
+    )
+    assert all(contains_contact(text) for text in contacts)
+    assert not any(contains_contact(text) for text in not_contacts)
+
+
+def test_contact_screening_completes_for_long_negative_inputs():
+    import time
+
+    from explorer_attachments import _bounded_output
+
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    code = (
+        f"import sys; sys.path.insert(0, {str(scripts)!r}); "
+        "from explorer_attachments import contains_contact; "
+        "text = 'a-' * 50_000; "
+        "assert not contains_contact(text); "
+        "assert not contains_contact(text + '@no-tld'); "
+        "assert not contains_contact('a@' + '-.' * 50_000); "
+        "assert contains_contact(text + '@valid.example'); "
+        "print('ok')"
+    )
+    assert _bounded_output([sys.executable, "-c", code], time.monotonic() + 5).strip() == b"ok"

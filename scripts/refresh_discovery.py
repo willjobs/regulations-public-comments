@@ -14,6 +14,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
+from explorer_attachments import (
+    refresh_attachment_text,
+    rows_with_attachment_text,
+    setup_attachment_cache,
+)
 
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._config import API_BASE
@@ -33,6 +38,9 @@ CATEGORIES = ("active", "emerging", "repeated", "diverse")
 PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
+MAX_CHECKPOINT = 300_000_000
+# Reserve space under the artifact limit for the featured package, feed and ZIP overhead.
+MAX_CHECKPOINT_DB = 270_000_000
 
 
 class BudgetExceeded(Exception):
@@ -44,10 +52,11 @@ class BudgetSession(requests.Session):
         super().__init__()
         self.limit = limit
         self.deadline = time.monotonic() + seconds
+        self.collection_deadline = self.deadline - min(150, seconds / 4)
         self.used = 0
 
     def get(self, url, **kwargs):
-        remaining = self.deadline - time.monotonic()
+        remaining = self.collection_deadline - time.monotonic()
         if self.used >= self.limit or remaining < 2:
             raise BudgetExceeded
         self.used += 1
@@ -182,6 +191,7 @@ def write_json(path, obj):
 
 
 def schema(db):
+    setup_attachment_cache(db)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS scopes (
             id TEXT PRIMARY KEY, candidate TEXT NOT NULL, observed TEXT NOT NULL
@@ -234,11 +244,9 @@ def activity_counts(rows, today):
 
 
 def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
-    rows = db.execute(
-        "SELECT id, row FROM records WHERE scope = ? ORDER BY id", (scope,)
-    ).fetchall()
+    rows = list(rows_with_attachment_text(db, scope))
     fingerprint = hashlib.sha256(
-        json.dumps(["discovery-2", bool(provider), rows]).encode()
+        json.dumps(["discovery-4", bool(provider), rows]).encode()
     ).hexdigest()
     saved = db.execute(
         "SELECT metrics FROM analyses WHERE scope = ? AND revision = ?", (scope, fingerprint)
@@ -249,11 +257,8 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
             return metrics
     if time.monotonic() >= deadline:
         raise AnalysisCancelled("Out of time for text analysis")
-    comments = comments_from_rows(
-        row
-        for _, raw in rows
-        if (row := json.loads(raw)).get("withdrawn") in (None, False, 0, "false", "0")
-    )
+    public = [row for _, _, row in rows if row.get("withdrawn") in (None, False, 0, "false", "0")]
+    comments = comments_from_rows(public)
     analyzable_comments = tuple(comment for comment in comments if has_text(comment))
     groups = group_similar_comments(analyzable_comments)
     repeated = sum(len(group.record_ids) for group in groups.groups)
@@ -263,7 +268,9 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
         "analyzable": analyzable,
         "repeated": repeated,
         "distinct": distinct,
-        "missingInlineText": len(comments) - analyzable,
+        "missingText": len(comments) - analyzable,
+        "missingInlineText": sum(not row.get("hasInlineText") for row in public),
+        "withAttachmentText": sum(bool(row.get("attachmentTextsIncluded")) for row in public),
         "withdrawn": len(rows) - len(comments),
         "withAttachments": sum(bool(comment.attachment_count) for comment in comments),
         "groupCount": len(groups.groups),
@@ -271,7 +278,7 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
         "topicCount": None,
         "assigned": None,
         "effectiveTopics": None,
-        "analysisVersion": "discovery-2",
+        "analysisVersion": "discovery-4",
         "analyzedAt": datetime.now(UTC).isoformat(),
     }
     topic_inputs = {}
@@ -608,6 +615,15 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
                         "scope_progress",
                     ):
                         db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+    attachment_deadline = min(api.budget.deadline - 60, time.monotonic() + 90)
+    refresh_attachment_text(
+        db,
+        [
+            entry["id"]
+            for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
+        ],
+        attachment_deadline,
+    )
     if featured_scopes is not None:
         featured_scopes.extend(
             {key: entry[key] for key in ("id", "title", "agency", "total")}
@@ -657,6 +673,48 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     }
 
 
+def compact_checkpoint(db, max_bytes=MAX_CHECKPOINT_DB):
+    """Keep the checkpoint restorable, shedding older corpora if reclaiming pages is insufficient."""
+
+    def stats():
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        free = db.execute("PRAGMA freelist_count").fetchone()[0]
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        return pages * page_size, free * page_size
+
+    size, free = stats()
+    evicted = 0
+    if size - free > max_bytes:
+        scopes = db.execute("""
+            SELECT DISTINCT records.scope
+            FROM records
+            LEFT JOIN scope_progress ON scope_progress.scope = records.scope
+            LEFT JOIN attempts ON attempts.scope = records.scope
+            ORDER BY COALESCE(scope_progress.complete, 0) DESC, attempts.attempted, records.scope
+        """).fetchall()
+        for (scope,) in scopes:
+            with db:
+                for table in (
+                    "records",
+                    "analyses",
+                    "embeddings",
+                    "topic_runs",
+                    "scope_progress",
+                    "attachment_bodies",
+                ):
+                    db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+            evicted += 1
+            size, free = stats()
+            if size - free <= max_bytes:
+                break
+    if size > max_bytes or free * 4 > size:
+        db.execute("VACUUM")
+    if stats()[0] > max_bytes:
+        raise ValueError("Cannot fit the discovery database within the restore limit")
+    if evicted:
+        print(f"Evicted {evicted} stored corpora to keep the discovery checkpoint restorable.")
+
+
 def file_digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -702,11 +760,7 @@ def main():
             topic_change=args.topic_change,
             featured_scopes=featured_scopes,
         )
-        if (
-            db.execute("PRAGMA freelist_count").fetchone()[0] * 4
-            > db.execute("PRAGMA page_count").fetchone()[0]
-        ):
-            db.execute("VACUUM")
+        compact_checkpoint(db)
         if feed is None or (feed["incompleteRefresh"] and args.feed.is_file()):
             if not args.feed.is_file():
                 raise ValueError("No complete discovery refresh or prior feed is available")

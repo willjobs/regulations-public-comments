@@ -117,6 +117,6 @@ from regulations_public_comments.analytics import comments_from_csv
 comments = comments_from_csv("comments.csv")
 ```
 
-For a downloader CSV, the script prints the Regulations.gov link under each match. Repeated wording can point to a form-letter campaign. Read a representative comment and check its source before drawing conclusions. Records with missing inline text still count as submissions. Keyword and topic analysis use the inline text, and attachments can be counted when their metadata is available.
+For a downloader CSV, the script prints the Regulations.gov link under each match. Repeated wording can point to a form-letter campaign. Read a representative comment and check its source before drawing conclusions. Records with missing inline text still count as submissions. Keyword and topic analysis of these exports use the inline text, and attachments can be counted when their metadata is available. The [scheduled Explorer workflow](explorer-launch.md#automatic-featured-analyses) also analyzes extracted attachment text.
 
 [Regulations.gov downloader instructions](../README.md) · [Advanced reference and local model example](analytics-reference.md) · [Validation results](analytics-validation.md)

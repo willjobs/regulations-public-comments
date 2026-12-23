@@ -12,6 +12,7 @@ export interface CommentRecord {
   organization?: string
   submitter?: string
   attachmentCount?: number
+  attachmentTextIncluded?: boolean
   attachmentLinks: string[]
   source?: string
 }
@@ -45,6 +46,10 @@ export interface Dataset {
   partial?: boolean
   provenance?: Record<string, unknown>
   checkpointId?: string
+}
+
+export function includesAttachmentText(dataset?: Dataset | null): boolean {
+  return Boolean(dataset?.provenance?.attachmentTextRecords || dataset?.provenance?.attachmentTextPossible)
 }
 
 export interface Source {

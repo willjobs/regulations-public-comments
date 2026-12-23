@@ -11,11 +11,13 @@ Explore public comments in the browser, or use the command-line and Python tools
 - What topics appear in the comments, and which submissions illustrate them?
 - Which comments match a search phrase, topic, or organization?
 
+The scheduled refresh fetches public comment attachments from [Mirrulations](https://registry.opendata.aws/mirrulations/) and includes extractable attachment text in discovery rankings and featured analyses. You can also [download mirrored attachment files yourself](docs/examples.md#how-do-i-download-comment-attachments).
+
 [Local setup and usage](web/README.md) · [Launch and deployment](docs/explorer-launch.md)
 
 ## Command-line and Python tools
 
-Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python.
+Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python. The CLI can also save public comment attachments from Mirrulations during a comment download or from an existing export. [Download examples](docs/examples.md#how-do-i-download-comment-attachments)
 
 ### Guides and reference
 
