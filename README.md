@@ -17,7 +17,7 @@ The scheduled refresh fetches public comment attachments from [Mirrulations](htt
 
 ## Command-line and Python tools
 
-Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python.
+Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python. The CLI can also save public comment attachments from Mirrulations during a comment download or from an existing export. [Download examples](docs/examples.md#how-do-i-download-comment-attachments)
 
 ### Guides and reference
 

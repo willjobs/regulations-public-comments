@@ -53,8 +53,23 @@ The comment text is in the `comment` column of the CSV. The API can expose fewer
 ## How do I download comment attachments?
 
 The comment detail export saves attachment URLs in `attachmentLinks` and format metadata in
-`attachments`. To save files, use the public Mirrulations mirror. Mirror requests require
-neither a Regulations.gov API key nor AWS credentials.
+`attachments`. The CLI uses those fields to download public comment files from the
+Mirrulations mirror. Run these commands from the current source checkout with uv installed:
+
+```sh
+uv run regulations-public-comments --document EPA-HQ-OAR-2004-0082-0001 --attachments-dir files
+uv run regulations-public-comments --from-csv comments.csv --attachments-dir files
+uv run regulations-public-comments --from-sqlite comments.db --attachments-dir files
+```
+
+The first command also works with `--docket`. It needs a Regulations.gov API key to
+retrieve comment metadata. Downloads from saved CSV or SQLite comment detail exports
+require neither a Regulations.gov API key nor AWS credentials, and older exports with
+just `attachmentLinks` work too. The CLI downloads all advertised public formats and
+puts the files in comment-ID folders. The destination's `manifest.sqlite` database
+records each file's URL, path, and result. Rerun with the same destination to skip
+completed files and retry failed transfers. If an advertised file is missing from
+the mirror, the command keeps the files it saved and exits with status 1.
 
 ### Download one file
 

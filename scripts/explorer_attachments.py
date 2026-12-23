@@ -12,15 +12,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 import requests
 
-MIRROR = "https://mirrulations.s3.amazonaws.com"
-PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*")
-ATTACHMENT_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+")
-CONTACT_PATTERN = re.compile(r"\b[\w.+-]+@[\w.-]+\.\w+\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b")
+from regulations_public_comments._mirrulations import mirror_file
+
+_EMAIL_LOCAL_RUN = re.compile(r"[\w.+-]+")
+_EMAIL_DOMAIN = re.compile(r"[\w.-]+\.\w+\b")
+_WORD_CHAR = re.compile(r"\w")
+_PHONE = re.compile(r"\b\d{3}[ .-]\d{3}[ .-]\d{4}\b")
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_WORD_XML_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 40_000
@@ -32,6 +33,21 @@ RETAIN_ON_RETRY = {"transfer_failed", "http_429", "http_500", "http_502", "http_
 WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 HIDDEN_PROPERTIES = {f"{WORD_NS}{tag}" for tag in ("vanish", "webHidden", "specVanish")}
 HIDDEN_CONTAINERS = {f"{WORD_NS}{tag}" for tag in ("del", "moveFrom", "rPr", "pPr")}
+
+
+def contains_contact(text):
+    if _PHONE.search(text):
+        return True
+    if "@" not in text:
+        return False
+    # Scan each maximal local-part run once. The former \b at the start can
+    # match at the run's first word character, even if punctuation precedes it.
+    return any(
+        text.startswith("@", run.end())
+        and _WORD_CHAR.search(text, run.start(), run.end())
+        and _EMAIL_DOMAIN.match(text, run.end() + 1)
+        for run in _EMAIL_LOCAL_RUN.finditer(text)
+    )
 
 
 def setup_attachment_cache(db):
@@ -46,6 +62,12 @@ def setup_attachment_cache(db):
             slot INTEGER NOT NULL, source TEXT, status TEXT NOT NULL,
             body TEXT NOT NULL, etag TEXT, retry_at TEXT NOT NULL,
             PRIMARY KEY (scope, comment_id, revision, slot)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS attachment_cursor (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            scope TEXT NOT NULL, comment_id TEXT NOT NULL, slot INTEGER NOT NULL
         )
     """)
 
@@ -70,21 +92,8 @@ def _attachment_groups(row):
 
 
 def _mirror_url(row, source):
-    comment = row["commentId"]
-    docket = row.get("docketId") or comment.rpartition("-")[0]
-    agency = row.get("agencyId") or docket.partition("-")[0]
-    parsed = urlsplit(source)
-    name = parsed.path.rsplit("/", 1)[-1]
-    if (
-        parsed.scheme != "https"
-        or parsed.netloc != "downloads.regulations.gov"
-        or not all(PUBLIC_ID.fullmatch(value) for value in (comment, docket, agency))
-        or not ATTACHMENT_NAME.fullmatch(name)
-    ):
-        raise ValueError("Unsupported attachment location")
-    return (
-        f"{MIRROR}/raw-data/{agency}/{docket}/binary-{docket}/comments_attachments/{comment}_{name}",
-        name,
+    return mirror_file(
+        row["commentId"], source, docket=row.get("docketId") or "", agency=row.get("agencyId") or ""
     )
 
 
@@ -248,9 +257,7 @@ def _collect_slot(session, row, variants, deadline, previous):
         if status == "not_modified":
             return "saved", source, previous[2], new_etag
         if status == "saved":
-            if CONTACT_PATTERN.search(text) or CONTACT_PATTERN.search(
-                str(row.get("comment") or "")
-            ):
+            if contains_contact(text):
                 return "screened", source, "", None
             return "saved", source, text, new_etag
         if status in {"http_429", "http_503"}:
@@ -259,6 +266,48 @@ def _collect_slot(session, row, variants, deadline, previous):
         if outcome[0] in {"no_text", "too_large"}:
             outcome = status, source, "", None
     return outcome
+
+
+def _attachment_jobs(db, scopes, now, deadline):
+    if not scopes:
+        return
+    cursor = db.execute("SELECT scope, comment_id, slot FROM attachment_cursor").fetchone()
+    if cursor is None:
+        cursor = (scopes[0], "", -1)
+    placeholders = ",".join("?" for _ in scopes)
+
+    # Walk forward from the last attempt, then wrap once. Splitting at the
+    # comment ID keeps each range ordered by the records primary key.
+    for wrapped in (False, True):
+        operator = "<=" if wrapped else ">="
+        rows = db.execute(
+            f"SELECT scope, id, revision, row FROM records WHERE scope IN ({placeholders}) "
+            f"AND (scope, id) {operator} (?, ?) ORDER BY scope, id",
+            (*scopes, *cursor[:2]),
+        )
+        for scope, key, revision, raw in rows:
+            if time.monotonic() + 2 >= deadline:
+                return
+            row = json.loads(raw)
+            if not _public_row(row) or contains_contact(str(row.get("comment") or "")):
+                continue
+            groups = list(_attachment_groups(row))
+            if not groups:
+                continue
+            cache = {
+                slot: (source, status, body, etag, retry_at)
+                for slot, source, status, body, etag, retry_at in db.execute(
+                    "SELECT slot, source, status, body, etag, retry_at FROM attachment_bodies "
+                    "WHERE scope = ? AND comment_id = ? AND revision = ?",
+                    (scope, key, revision),
+                )
+            }
+            for slot, variants in enumerate(groups):
+                if (scope, key) == cursor[:2] and (slot <= cursor[2]) != wrapped:
+                    continue
+                previous = cache.get(slot)
+                if not previous or previous[4] <= now:
+                    yield scope, key, revision, slot, row, variants, previous
 
 
 def refresh_attachment_text(db, scopes, deadline):
@@ -281,51 +330,33 @@ def refresh_attachment_text(db, scopes, deadline):
     now = datetime.now(UTC)
     with requests.Session() as session:
         session.headers["User-Agent"] = "regulations-public-comments Explorer/2.0"
-        for scope in scopes:
+        jobs = _attachment_jobs(db, scopes, now.isoformat(), deadline)
+        for scope, key, revision, slot, row, variants, previous in jobs:
             if time.monotonic() + 2 >= deadline:
                 break
-            cache = {
-                (key, revision, slot): (source, status, body, etag, retry_at)
-                for key, revision, slot, source, status, body, etag, retry_at in db.execute(
-                    "SELECT comment_id, revision, slot, source, status, body, etag, retry_at "
-                    "FROM attachment_bodies WHERE scope = ?",
-                    (scope,),
+            prior_size = len(previous[2].encode()) if previous else 0
+            if used - prior_size >= MAX_CACHE_BYTES:
+                continue
+            status, source, body, etag = _collect_slot(session, row, variants, deadline, previous)
+            if used - prior_size + len(body.encode()) > MAX_CACHE_BYTES:
+                status, body, etag = "cache_full", "", None
+            counts[status] += 1
+            transient = status not in {"saved", "no_text", "screened", "too_large"}
+            retry = (now + (RETRY_AFTER if transient else REVALIDATE_AFTER)).isoformat()
+            if status in RETAIN_ON_RETRY and previous and previous[1] == "saved":
+                source, status, body, etag = previous[:4]
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO attachment_bodies VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (scope, key, revision, slot, source, status, body, etag, retry),
                 )
-            }
-            for key, revision, raw in db.execute(
-                "SELECT id, revision, row FROM records WHERE scope = ? ORDER BY id", (scope,)
-            ):
-                if time.monotonic() + 2 >= deadline:
-                    break
-                row = json.loads(raw)
-                if not _public_row(row) or CONTACT_PATTERN.search(str(row.get("comment") or "")):
-                    continue
-                for slot, variants in enumerate(_attachment_groups(row)):
-                    previous = cache.get((key, revision, slot))
-                    if previous and previous[4] > now.isoformat():
-                        continue
-                    prior_size = len(previous[2].encode()) if previous else 0
-                    if used - prior_size >= MAX_CACHE_BYTES or time.monotonic() + 2 >= deadline:
-                        break
-                    status, source, body, etag = _collect_slot(
-                        session, row, variants, deadline, previous
-                    )
-                    if used - prior_size + len(body.encode()) > MAX_CACHE_BYTES:
-                        status, body, etag = "cache_full", "", None
-                    counts[status] += 1
-                    transient = status not in {"saved", "no_text", "screened", "too_large"}
-                    retry = (now + (RETRY_AFTER if transient else REVALIDATE_AFTER)).isoformat()
-                    if status in RETAIN_ON_RETRY and previous and previous[1] == "saved":
-                        source, status, body, etag = previous[:4]
-                    with db:
-                        db.execute(
-                            "INSERT OR REPLACE INTO attachment_bodies VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (scope, key, revision, slot, source, status, body, etag, retry),
-                        )
-                    used += len(body.encode()) - prior_size
-                    if counts["http_429"] or counts["http_503"]:
-                        print(f"Mirror attachment outcomes: {dict(counts)}")
-                        return
+                db.execute(
+                    "INSERT OR REPLACE INTO attachment_cursor VALUES (1, ?, ?, ?)",
+                    (scope, key, slot),
+                )
+            used += len(body.encode()) - prior_size
+            if counts["http_429"] or counts["http_503"]:
+                break
     if counts:
         print(f"Mirror attachment outcomes: {dict(counts)}")
 
@@ -339,7 +370,7 @@ def rows_with_attachment_text(db, scope):
             "WHERE scope = ? AND status = 'saved' ORDER BY slot",
             (scope,),
         ):
-            if not CONTACT_PATTERN.search(text):
+            if not contains_contact(text):
                 saved.setdefault((key, revision), []).append(text)
     for key, revision, raw in db.execute(
         "SELECT id, revision, row FROM records WHERE scope = ? ORDER BY id", (scope,)
@@ -348,7 +379,7 @@ def rows_with_attachment_text(db, scope):
         inline = str(row.get("comment") or "").strip()
         row["hasInlineText"] = bool(inline)
         bodies = saved.get((key, revision))
-        if bodies and _public_row(row) and not CONTACT_PATTERN.search(inline):
+        if bodies and _public_row(row) and not contains_contact(inline):
             row["comment"] = "\n\n".join([inline, *bodies] if inline else bodies)
             row["attachmentTextsIncluded"] = len(bodies)
         yield key, revision, row

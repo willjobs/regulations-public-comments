@@ -144,7 +144,9 @@ refresh time budget and a 25 MiB per-file limit, and extraction keeps up to 40,0
 characters per file. Word extraction omits directly hidden runs and skips files with
 hidden styles or paragraph-level hiding. It handles malformed files individually.
 The refresh retries missing, stale, or interrupted transfers and revalidates successful
-mirror objects weekly. When source and mirror modification times are available, it
+mirror objects weekly. The checkpoint remembers the last attempted attachment, so
+a time-limited refresh resumes farther through the selected comments before wrapping.
+When source and mirror modification times are available, it
 waits for the mirror to catch up before caching the attachment.
 
 The raw files are temporary. The cache retains up to 24 MiB of screened attachment

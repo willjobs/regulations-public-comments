@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 
-from explorer_attachments import CONTACT_PATTERN
+from explorer_attachments import contains_contact
 
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments.analytics import (
@@ -64,7 +64,7 @@ def prepare_rows(
     docket = document_id.rsplit("-", 1)[0]
     # Keep only the fields needed by Explorer. Inline text can still contain personal information.
     public = [row for row in rows[:limit] if row.get("withdrawn") in (None, False, 0, "false", "0")]
-    included = [row for row in public if not CONTACT_PATTERN.search(str(row.get("comment") or ""))]
+    included = [row for row in public if not contains_contact(str(row.get("comment") or ""))]
     attachment_ids = {row["commentId"] for row in included if row.get("attachmentTextsIncluded")}
     attachment_text_records = len(attachment_ids)
     comments = tuple(

@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
 
-from explorer_attachments import CONTACT_PATTERN
+from explorer_attachments import contains_contact
 from refresh_discovery import DOCUMENT_ID, MAX_CHECKPOINT, MAX_CHECKPOINT_DB
 
 MAX_FEED = 500_000
@@ -153,8 +153,8 @@ def verify_upload(directory, feed, featured_package):
             if (
                 comment_id is None
                 or withdrawn not in (None, False, 0, "false", "0")
-                or CONTACT_PATTERN.search(body)
-                or CONTACT_PATTERN.search(str(inline or ""))
+                or contains_contact(body)
+                or contains_contact(str(inline or ""))
             ):
                 raise ValueError("Discovery artifact contains unscreened attachment text")
 

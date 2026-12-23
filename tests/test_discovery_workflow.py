@@ -618,3 +618,103 @@ def test_checkpoint_drops_legacy_unfiltered_cache_and_stays_within_restore_limit
         ).fetchone()
     assert database.stat().st_size <= 100_000
     assert b"previously unscreened body" not in database.read_bytes()
+
+
+def test_attachment_cursor_makes_progress_across_runs_and_multiple_slots(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from collections import Counter
+    from contextlib import closing
+    from datetime import UTC, datetime, timedelta
+
+    import explorer_attachments as mirror
+    from refresh_discovery import schema
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    day = 0
+    elapsed = 0
+
+    class Calendar(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (start + timedelta(days=day)).astimezone(tz)
+
+    def comment(key, slots):
+        return {
+            "commentId": key,
+            "attachments": [
+                {"attributes": {"fileFormats": [{"fileUrl": f"{key}/attachment_{slot}.pdf"}]}}
+                for slot in range(slots)
+            ],
+        }
+
+    monkeypatch.setattr(mirror, "datetime", Calendar)
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: elapsed)
+    rows = [("a", comment("A", 2)), *[("b", comment(str(i), 1)) for i in range(6)]]
+    for outcome in ("saved", "http_404"):
+        visits = Counter()
+
+        def fetch(_session, _row, variant, _modified, _deadline, etag):
+            nonlocal elapsed
+            elapsed += 6  # A seven-second budget allows one transfer per run.
+            visits[variant["fileUrl"]] += 1
+            if outcome == "saved":
+                return ("not_modified", "", etag) if etag else ("saved", "body", "etag")
+            return outcome, "", None
+
+        monkeypatch.setattr(mirror, "_fetch_variant", fetch)
+        checkpoint = tmp_path / f"{outcome}.sqlite3"
+        with closing(sqlite3.connect(checkpoint)) as db, db:
+            schema(db)
+            db.executemany(
+                "INSERT INTO records VALUES (?, ?, 'rev', ?)",
+                [(scope, row["commentId"], json.dumps(row)) for scope, row in rows],
+            )
+        for day in range(16):
+            elapsed = 0
+            scopes = ["a", "b"] if day % 2 == 0 else ["b", "a"]
+            with closing(sqlite3.connect(checkpoint)) as db:
+                mirror.refresh_attachment_text(db, scopes, 7)
+        assert len(visits) == 8
+        assert set(visits.values()) == {2}
+
+
+def test_contact_screening_preserves_email_and_phone_matching():
+    from explorer_attachments import contains_contact
+
+    contacts = (
+        "Write to someone@example.invalid",
+        "Élodie+tag@sous-domaine.example",
+        "…+local.part@some.example",
+        "Contact 123-456.7890",
+        "token@aa.b-remaining",
+    )
+    not_contacts = (
+        "word@localhost",
+        "unknown@.com",
+        ".-+@example.invalid",
+        "part@domain.",
+        "1-234-567",
+        "word @ domain.example",
+    )
+    assert all(contains_contact(text) for text in contacts)
+    assert not any(contains_contact(text) for text in not_contacts)
+
+
+def test_contact_screening_completes_for_long_negative_inputs():
+    import time
+
+    from explorer_attachments import _bounded_output
+
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    code = (
+        f"import sys; sys.path.insert(0, {str(scripts)!r}); "
+        "from explorer_attachments import contains_contact; "
+        "text = 'a-' * 50_000; "
+        "assert not contains_contact(text); "
+        "assert not contains_contact(text + '@no-tld'); "
+        "assert not contains_contact('a@' + '-.' * 50_000); "
+        "assert contains_contact(text + '@valid.example'); "
+        "print('ok')"
+    )
+    assert _bounded_output([sys.executable, "-c", code], time.monotonic() + 5).strip() == b"ok"
