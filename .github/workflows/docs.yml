@@ -84,6 +84,11 @@ jobs:
           uv run --no-sync python scripts/automatic_featured.py prepare \
             "$discovery/state/discovery.sqlite3" "$discovery/featured-scopes.json" \
             "$discovery/previous-featured.zip" "$discovery/featured.zip" "${model_args[@]}"
+      - name: Verify discovery checkpoint before upload
+        run: |
+          discovery="$RUNNER_TEMP/discovery"
+          uv run --no-sync python scripts/discovery_assets.py verify-upload \
+            "$discovery/state" "$discovery/discovery.json" "$discovery/featured.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: explorer-discovery-v1

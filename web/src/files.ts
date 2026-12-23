@@ -126,11 +126,19 @@ function parseRow(entry: Row, includedAttachments: Map<string, Row>): CommentRec
   ) {
     throw new Error('Attachment count must be a nonnegative integer.')
   }
+  const text = field(row, 'comment', 'commenttext', 'text')
+  const attachmentText = row.attachmenttextincluded
+  const attachmentTextIncluded =
+    typeof attachmentText === 'boolean' ||
+    (typeof attachmentText === 'string' && /^(?:true|false)$/i.test(attachmentText.trim()))
+      ? Boolean(text && isTrue(attachmentText))
+      : undefined
   return {
     id,
     metadata: originalMetadata(entry),
     title: field(row, 'title'),
-    text: field(row, 'comment', 'commenttext', 'text'),
+    text,
+    attachmentTextIncluded,
     withdrawn: isTrue(row.withdrawn) ? true : undefined,
     posted: date(field(row, 'posteddate', 'postedat', 'posted')),
     received: date(field(row, 'receiveddate', 'received', 'receivedate', 'receivedat')),
@@ -161,6 +169,22 @@ export function normalizeRow(row: Row): CommentRecord {
   }
   normalizedRows.set(row, normalized)
   return normalized
+}
+
+function importedAttachmentHint(row: Row): boolean {
+  if (!['all', 'selection', 'search'].includes(String(row.exportScope ?? row.exportscope))) return false
+  try {
+    const value: unknown = typeof row.provenance === 'string' ? JSON.parse(row.provenance) : row.provenance
+    return (
+      isRow(value) &&
+      (value.attachmentTextPossible === true ||
+        (typeof value.attachmentTextRecords === 'number' &&
+          Number.isSafeInteger(value.attachmentTextRecords) &&
+          value.attachmentTextRecords > 0))
+    )
+  } catch {
+    return false
+  }
 }
 
 export function parseImport(name: string, data: string) {
@@ -198,6 +222,7 @@ export function parseImport(name: string, data: string) {
   const records = new Map<string, CommentRecord>()
   let missing = 0
   let duplicates = 0
+  let attachmentTextPossible = false
   for (const entry of rows) {
     if (!isRow(entry)) throw new Error('Each comment must be an object.')
     if (entry.type !== undefined && entry.type !== 'comments') throw new Error('Expected comment resources.')
@@ -207,6 +232,9 @@ export function parseImport(name: string, data: string) {
       missing++
       continue
     }
+    attachmentTextPossible ||= Boolean(
+      record.text && record.attachmentTextIncluded === undefined && importedAttachmentHint(entry),
+    )
     const { id, attachmentLinks } = record
     const previous = records.get(id)
     if (previous) {
@@ -216,18 +244,32 @@ export function parseImport(name: string, data: string) {
         ...previous,
         ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)),
         attachmentLinks: [...new Set([...previous.attachmentLinks, ...attachmentLinks])],
+        attachmentTextIncluded: record.text ? record.attachmentTextIncluded : previous.attachmentTextIncluded,
       })
     } else records.set(id, record)
   }
   if (rows.length && !records.size) throw new Error(`No usable comment IDs in ${missing} rows.`)
   const result = [...records.values()]
+  const attachmentTextRecords = result.filter((record) => record.attachmentTextIncluded).length
+  const textDescription =
+    attachmentTextRecords || attachmentTextPossible
+      ? 'Includes attachment-derived text'
+      : result.some((record) => record.text)
+        ? 'Inline text available'
+        : 'Metadata only'
   const dataset: Dataset = {
     title: name,
-    description: `Local import · ${result.some((record) => record.text) ? 'Inline text available' : 'Metadata only'} · ${missing} missing IDs skipped · ${duplicates} duplicate rows merged`,
+    description: `Local import · ${textDescription} · ${missing} missing IDs skipped · ${duplicates} duplicate rows merged`,
     records: result,
     partial,
     origin: 'import',
-    provenance: { import: name, missingIds: missing, duplicatesMerged: duplicates },
+    provenance: {
+      import: name,
+      missingIds: missing,
+      duplicatesMerged: duplicates,
+      ...(attachmentTextRecords ? { attachmentTextRecords } : {}),
+      ...(attachmentTextPossible ? { attachmentTextPossible } : {}),
+    },
     topics: [],
     messages: [],
     smartQueries: {},
@@ -243,6 +285,7 @@ export interface ExportContext {
 }
 
 export function exportRows(records: CommentRecord[], context?: ExportContext) {
+  const includeAttachmentText = records.some((record) => record.attachmentTextIncluded !== undefined)
   const fields = [
     'commentId',
     'title',
@@ -256,6 +299,7 @@ export function exportRows(records: CommentRecord[], context?: ExportContext) {
     'submitter',
     'attachmentCount',
     'attachmentLinks',
+    ...(includeAttachmentText ? ['attachmentTextIncluded'] : []),
     'withdrawn',
     ...(context
       ? ['sourceUrl', 'groupId', 'topicId', 'exportScope', 'partial', 'provenance', 'metadata']
@@ -274,6 +318,7 @@ export function exportRows(records: CommentRecord[], context?: ExportContext) {
     record.submitter,
     record.attachmentCount,
     record.attachmentLinks.join('|'),
+    ...(includeAttachmentText ? [record.attachmentTextIncluded] : []),
     record.withdrawn,
     ...(context
       ? [

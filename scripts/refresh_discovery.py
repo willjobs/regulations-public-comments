@@ -38,6 +38,9 @@ CATEGORIES = ("active", "emerging", "repeated", "diverse")
 PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
+MAX_CHECKPOINT = 300_000_000
+# Reserve space under the artifact limit for the featured package, feed and ZIP overhead.
+MAX_CHECKPOINT_DB = 270_000_000
 
 
 class BudgetExceeded(Exception):
@@ -243,7 +246,7 @@ def activity_counts(rows, today):
 def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
     rows = list(rows_with_attachment_text(db, scope))
     fingerprint = hashlib.sha256(
-        json.dumps(["discovery-3", bool(provider), rows]).encode()
+        json.dumps(["discovery-4", bool(provider), rows]).encode()
     ).hexdigest()
     saved = db.execute(
         "SELECT metrics FROM analyses WHERE scope = ? AND revision = ?", (scope, fingerprint)
@@ -275,7 +278,7 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
         "topicCount": None,
         "assigned": None,
         "effectiveTopics": None,
-        "analysisVersion": "discovery-3",
+        "analysisVersion": "discovery-4",
         "analyzedAt": datetime.now(UTC).isoformat(),
     }
     topic_inputs = {}
@@ -670,6 +673,48 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     }
 
 
+def compact_checkpoint(db, max_bytes=MAX_CHECKPOINT_DB):
+    """Keep the checkpoint restorable, shedding older corpora if reclaiming pages is insufficient."""
+
+    def stats():
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        free = db.execute("PRAGMA freelist_count").fetchone()[0]
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        return pages * page_size, free * page_size
+
+    size, free = stats()
+    evicted = 0
+    if size - free > max_bytes:
+        scopes = db.execute("""
+            SELECT DISTINCT records.scope
+            FROM records
+            LEFT JOIN scope_progress ON scope_progress.scope = records.scope
+            LEFT JOIN attempts ON attempts.scope = records.scope
+            ORDER BY COALESCE(scope_progress.complete, 0) DESC, attempts.attempted, records.scope
+        """).fetchall()
+        for (scope,) in scopes:
+            with db:
+                for table in (
+                    "records",
+                    "analyses",
+                    "embeddings",
+                    "topic_runs",
+                    "scope_progress",
+                    "attachment_bodies",
+                ):
+                    db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+            evicted += 1
+            size, free = stats()
+            if size - free <= max_bytes:
+                break
+    if size > max_bytes or free * 4 > size:
+        db.execute("VACUUM")
+    if stats()[0] > max_bytes:
+        raise ValueError("Cannot fit the discovery database within the restore limit")
+    if evicted:
+        print(f"Evicted {evicted} stored corpora to keep the discovery checkpoint restorable.")
+
+
 def file_digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -715,11 +760,7 @@ def main():
             topic_change=args.topic_change,
             featured_scopes=featured_scopes,
         )
-        if (
-            db.execute("PRAGMA freelist_count").fetchone()[0] * 4
-            > db.execute("PRAGMA page_count").fetchone()[0]
-        ):
-            db.execute("VACUUM")
+        compact_checkpoint(db)
         if feed is None or (feed["incompleteRefresh"] and args.feed.is_file()):
             if not args.feed.is_file():
                 raise ValueError("No complete discovery refresh or prior feed is available")

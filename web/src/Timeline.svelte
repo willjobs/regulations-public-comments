@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
   import type { AnalysisClient, DailyCounts } from './analysis'
@@ -77,7 +78,7 @@
       .slice(0, 3)
       .map(([id]) => id)
   })
-  let textLabel = $derived(dataset.provenance?.attachmentTextRecords ? 'usable text' : 'inline text')
+  let textLabel = $derived(includesAttachmentText(dataset) ? 'usable text' : 'inline text')
   let legend = $derived([
     ...(breakdown === 'topic' && dataset.topics.length
       ? [

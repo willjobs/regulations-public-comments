@@ -104,6 +104,8 @@ export function readSnapshot(value: unknown): Dataset {
   const parent = dataset.source.split('/').at(-1)!
   const recordIds = new Set<string>()
   const eligible = new Set<string>()
+  let attachmentFlags = 0
+  let attachmentRecords = 0
   for (const record of dataset.records) {
     if (
       !object(record) ||
@@ -115,6 +117,7 @@ export function readSnapshot(value: unknown): Dataset {
         'parent',
         'docket',
         'attachmentCount',
+        'attachmentTextIncluded',
         'attachmentLinks',
         'source',
       ]) ||
@@ -130,13 +133,23 @@ export function readSnapshot(value: unknown): Dataset {
         (typeof record.attachmentCount !== 'number' ||
           !Number.isSafeInteger(record.attachmentCount) ||
           record.attachmentCount < 0)) ||
+      (record.attachmentTextIncluded !== undefined &&
+        (typeof record.attachmentTextIncluded !== 'boolean' ||
+          (record.attachmentTextIncluded && !text(record.text)))) ||
       !Array.isArray(record.attachmentLinks) ||
       record.attachmentLinks.length
     )
       return invalid()
     recordIds.add(record.id)
     if (record.text) eligible.add(record.id)
+    if (record.attachmentTextIncluded !== undefined) attachmentFlags++
+    if (record.attachmentTextIncluded) attachmentRecords++
   }
+  if (
+    attachmentFlags &&
+    (!object(dataset.provenance) || attachmentRecords !== (dataset.provenance.attachmentTextRecords ?? 0))
+  )
+    return invalid()
 
   const topics = new Set<string>()
   for (const topic of dataset.topics) {

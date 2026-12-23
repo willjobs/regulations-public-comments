@@ -16,6 +16,7 @@ describe('public snapshot contract', () => {
   test('accepts attachment text coverage in a featured snapshot', () => {
     const candidate = fixture()
     const record = candidate.dataset.records.find((row) => row.text)!
+    Object.assign(record, { attachmentTextIncluded: true })
     record.text = 'See attached.\n\nThe attached comment discusses river restoration.'
     Object.assign(candidate.dataset.provenance, { attachmentTextRecords: 1 })
     const snapshot = readSnapshot(candidate)

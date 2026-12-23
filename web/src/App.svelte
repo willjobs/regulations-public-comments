@@ -9,6 +9,7 @@
   import Discovery from './Discovery.svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
   import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
   import {
@@ -332,7 +333,7 @@
           topicBasis.find((record) => index.get(record.id)?.representative === selection))
       : undefined,
   )
-  let includesAttachmentText = $derived(Boolean(dataset?.provenance?.attachmentTextRecords))
+  let includesAttachmentText = $derived(datasetIncludesAttachmentText(dataset))
   let textLabel = $derived(includesAttachmentText ? 'usable text' : 'inline text')
   let findings = $derived.by(() =>
     view === 'Overview'

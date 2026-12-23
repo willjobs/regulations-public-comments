@@ -134,16 +134,24 @@ See the [attachment download examples and Mirrulations citation](examples.md#how
 for the mirror's file layout, a command to save one file, and a docket-level download.
 It revisits earlier comments as well as new ones. Each comment's analysis input is its
 submitted text followed by the extracted body of each available attachment. Where one
-attachment has several formats, the first variant with usable text contributes its body
-once. The original submitted text stays in the checkpoint. Both discovery rankings and
+attachment has several formats, extraction stops at the first variant with usable text.
+The original submitted text stays in the checkpoint. Both discovery rankings and
 featured snapshots use the combined input.
 
 The workflow extracts selectable text from PDF, DOCX, DOC, RTF and plain-text files.
 Scans and unsupported formats do not contribute text. Downloads are bounded by the
 refresh time budget and a 25 MiB per-file limit, and extraction keeps up to 40,000
-characters per file. Missing or interrupted downloads can be retried in later refreshes.
-The raw files are temporary. Only extracted text is checkpointed, and the site publishes
-text only through eligible featured snapshots that pass the existing filters.
+characters per file. Word extraction omits directly hidden runs and skips files with
+hidden styles or paragraph-level hiding. It handles malformed files individually.
+The refresh retries missing, stale, or interrupted transfers and revalidates successful
+mirror objects weekly. When source and mirror modification times are available, it
+waits for the mirror to catch up before caching the attachment.
+
+The raw files are temporary. The cache retains up to 24 MiB of screened attachment
+text. It excludes attachment bodies and associated comments that match the existing
+email or phone checks. Before uploading a checkpoint, the workflow checks those
+filters again and verifies the restore size limits. The site stages the aggregate
+feed and eligible featured snapshots.
 
 Featured preparation uses the checkpoint and makes no extra API requests. It reuses
 unchanged snapshots and any matching passage vectors. When a document changes, its old

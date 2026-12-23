@@ -304,8 +304,8 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
             (json.dumps(original), scope),
         )
         db.execute(
-            "INSERT INTO attachment_text VALUES (?, ?, ?, ?, 'saved', ?, NULL)",
-            (scope, "SYN-0", "2025-05-01", url, "Synthetic attachment body."),
+            "INSERT INTO attachment_bodies VALUES (?, ?, ?, 0, ?, 'saved', ?, NULL, ?)",
+            (scope, "SYN-0", "2025-05-01", url, "Synthetic attachment body.", "2030-01-01"),
         )
         db.commit()
 
@@ -393,12 +393,12 @@ def test_mirror_text_backfills_existing_comments_and_invalidates_analysis(monkey
 
     calls = []
 
-    def fetch(session, row, variant, deadline):
+    def fetch(session, row, variant, modified, deadline, etag):
         calls.append(variant["fileUrl"])
         return (
-            ("saved", "Attachment discusses river restoration.")
+            ("saved", "Attachment discusses river restoration.", None)
             if variant["fileUrl"].endswith("docx")
-            else ("no_text", "")
+            else ("no_text", "", None)
         )
 
     monkeypatch.setattr(explorer_attachments, "_fetch_variant", fetch)
@@ -436,6 +436,7 @@ def test_mirror_text_backfills_existing_comments_and_invalidates_analysis(monkey
 
 
 def test_mirror_path_and_docx_extraction(tmp_path):
+    import time
     import zipfile
 
     from explorer_attachments import _extract_text, _mirror_url
@@ -451,8 +452,169 @@ def test_mirror_path_and_docx_extraction(tmp_path):
         archive.writestr(
             "word/document.xml",
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            "<w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r></w:p>"
+            "<w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r>"
+            "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden address 123 Example Street</w:t></w:r>"
+            "<w:del><w:r><w:t>Old text</w:t></w:r></w:del></w:p>"
             "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table text.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
             "</w:body></w:document>",
         )
-    assert _extract_text(file, 0) == "First paragraph.\nTable text."
+    assert _extract_text(file, time.monotonic() + 10) == "First paragraph.\nTable text."
+
+
+def test_extractor_limits_output_and_time():
+    import time
+
+    import pytest
+    from explorer_attachments import MAX_EXTRACT_BYTES, _bounded_output
+
+    output = _bounded_output(
+        [sys.executable, "-c", f"print('x' * {MAX_EXTRACT_BYTES * 4})"],
+        time.monotonic() + 5,
+    )
+    assert output == b"x" * MAX_EXTRACT_BYTES
+    with pytest.raises(TimeoutError):
+        _bounded_output(
+            [sys.executable, "-c", "import time; time.sleep(3)"], time.monotonic() + 0.25
+        )
+
+
+def test_malformed_docx_and_stale_mirror_are_isolated(monkeypatch):
+    import io
+    import time
+    import zipfile
+
+    import requests
+    import responses
+    from explorer_attachments import _fetch_variant
+
+    source = "https://downloads.regulations.gov/EPA-2026-0001-0001/attachment_1.docx"
+    mirror = "https://mirrulations.s3.amazonaws.com/test.docx"
+    monkeypatch.setattr("explorer_attachments._mirror_url", lambda *_: (mirror, "test.docx"))
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("word/document.xml", '<?xml version="1.0" encoding="bogus"?><root/>')
+    variant = {"fileUrl": source, "size": len(archive.getvalue())}
+    modified = "2026-12-22T12:00:00Z"
+    deadline = time.monotonic() + 10
+    with responses.RequestsMock() as mock, requests.Session() as session:
+        mock.get(
+            mirror,
+            body=archive.getvalue(),
+            headers={"Last-Modified": "Mon, 21 Dec 2026 12:00:00 GMT"},
+        )
+        assert _fetch_variant(session, {}, variant, modified, deadline)[0] == "mirror_stale"
+    with responses.RequestsMock() as mock, requests.Session() as session:
+        mock.get(
+            mirror,
+            body=archive.getvalue(),
+            headers={"Last-Modified": "Wed, 23 Dec 2026 12:00:00 GMT"},
+        )
+        assert _fetch_variant(session, {}, variant, modified, deadline) == (
+            "extract_failed",
+            "",
+            None,
+        )
+
+
+def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    import explorer_attachments as mirror
+    import pytest
+    from discovery_assets import verify_upload
+    from refresh_discovery import schema
+
+    def row(key, inline="See attached."):
+        return {
+            "commentId": key,
+            "comment": inline,
+            "attachments": [
+                {
+                    "attributes": {
+                        "fileFormats": [
+                            {"fileUrl": f"{key}/one.pdf"},
+                            {"fileUrl": f"{key}/one.docx"},
+                        ]
+                    }
+                }
+            ],
+        }
+
+    calls = []
+
+    def fetch(session, comment, variant, modified, deadline, etag):
+        calls.append((comment["commentId"], variant["fileUrl"], etag))
+        if etag:
+            return "not_modified", "", etag
+        text = (
+            "Sensitive contact: example@example.invalid"
+            if comment["commentId"] == "screen"
+            else "body"
+        )
+        return "saved", text, "tag"
+
+    monkeypatch.setattr(mirror, "_fetch_variant", fetch)
+    monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", 7)
+    database = tmp_path / "discovery.sqlite3"
+    (tmp_path / "manifest.json").write_text("{}")
+    feed = tmp_path / "discovery.json"
+    feed.write_text("{}")
+    package = tmp_path / "featured.zip"
+    with closing(sqlite3.connect(database)) as db:
+        schema(db)
+        db.executemany(
+            "INSERT INTO records VALUES ('scope', ?, 'rev', ?)",
+            [(key, json.dumps(row(key))) for key in ("a", "screen", "z")],
+        )
+        deadline = time.monotonic() + 10
+        mirror.refresh_attachment_text(db, ["scope"], deadline)
+        assert calls == [
+            ("a", "a/one.pdf", None),
+            ("screen", "screen/one.pdf", None),
+            ("z", "z/one.pdf", None),
+        ]
+        assert db.execute(
+            "SELECT comment_id, status, body FROM attachment_bodies ORDER BY comment_id"
+        ).fetchall() == [
+            ("a", "saved", "body"),
+            ("screen", "screened", ""),
+            ("z", "cache_full", ""),
+        ]
+        with db:
+            db.execute("UPDATE attachment_bodies SET retry_at = '2000' WHERE comment_id = 'a'")
+        mirror.refresh_attachment_text(db, ["scope"], deadline)
+        assert ("a", "a/one.pdf", "tag") in calls
+        verify_upload(tmp_path, feed, package)
+        with db:
+            db.execute(
+                "UPDATE attachment_bodies SET body = 'example@example.invalid' WHERE comment_id = 'a'"
+            )
+        with pytest.raises(ValueError, match="unscreened"):
+            verify_upload(tmp_path, feed, package)
+
+
+def test_checkpoint_drops_legacy_unfiltered_cache_and_stays_within_restore_limit(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from refresh_discovery import compact_checkpoint, schema
+
+    database = tmp_path / "discovery.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        with db:
+            db.execute("CREATE TABLE attachment_text (body TEXT)")
+            db.execute("INSERT INTO attachment_text VALUES ('previously unscreened body')")
+        schema(db)
+        with db:
+            db.execute("INSERT INTO records VALUES ('old', 'id', 'rev', ?)", ("a" * 100_000,))
+            db.execute("INSERT INTO scope_progress VALUES ('old', 1)")
+        compact_checkpoint(db, max_bytes=100_000)
+        assert db.execute("SELECT * FROM records").fetchall() == []
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'attachment_text'"
+        ).fetchone()
+    assert database.stat().st_size <= 100_000
+    assert b"previously unscreened body" not in database.read_bytes()
