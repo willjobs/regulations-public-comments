@@ -14,6 +14,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
+from explorer_attachments import (
+    refresh_attachment_text,
+    rows_with_attachment_text,
+    setup_attachment_cache,
+)
 
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._config import API_BASE
@@ -44,10 +49,11 @@ class BudgetSession(requests.Session):
         super().__init__()
         self.limit = limit
         self.deadline = time.monotonic() + seconds
+        self.collection_deadline = self.deadline - min(150, seconds / 4)
         self.used = 0
 
     def get(self, url, **kwargs):
-        remaining = self.deadline - time.monotonic()
+        remaining = self.collection_deadline - time.monotonic()
         if self.used >= self.limit or remaining < 2:
             raise BudgetExceeded
         self.used += 1
@@ -182,6 +188,7 @@ def write_json(path, obj):
 
 
 def schema(db):
+    setup_attachment_cache(db)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS scopes (
             id TEXT PRIMARY KEY, candidate TEXT NOT NULL, observed TEXT NOT NULL
@@ -234,11 +241,9 @@ def activity_counts(rows, today):
 
 
 def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
-    rows = db.execute(
-        "SELECT id, row FROM records WHERE scope = ? ORDER BY id", (scope,)
-    ).fetchall()
+    rows = list(rows_with_attachment_text(db, scope))
     fingerprint = hashlib.sha256(
-        json.dumps(["discovery-2", bool(provider), rows]).encode()
+        json.dumps(["discovery-3", bool(provider), rows]).encode()
     ).hexdigest()
     saved = db.execute(
         "SELECT metrics FROM analyses WHERE scope = ? AND revision = ?", (scope, fingerprint)
@@ -249,11 +254,8 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
             return metrics
     if time.monotonic() >= deadline:
         raise AnalysisCancelled("Out of time for text analysis")
-    comments = comments_from_rows(
-        row
-        for _, raw in rows
-        if (row := json.loads(raw)).get("withdrawn") in (None, False, 0, "false", "0")
-    )
+    public = [row for _, _, row in rows if row.get("withdrawn") in (None, False, 0, "false", "0")]
+    comments = comments_from_rows(public)
     analyzable_comments = tuple(comment for comment in comments if has_text(comment))
     groups = group_similar_comments(analyzable_comments)
     repeated = sum(len(group.record_ids) for group in groups.groups)
@@ -263,7 +265,9 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
         "analyzable": analyzable,
         "repeated": repeated,
         "distinct": distinct,
-        "missingInlineText": len(comments) - analyzable,
+        "missingText": len(comments) - analyzable,
+        "missingInlineText": sum(not row.get("hasInlineText") for row in public),
+        "withAttachmentText": sum(bool(row.get("attachmentTextsIncluded")) for row in public),
         "withdrawn": len(rows) - len(comments),
         "withAttachments": sum(bool(comment.attachment_count) for comment in comments),
         "groupCount": len(groups.groups),
@@ -271,7 +275,7 @@ def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
         "topicCount": None,
         "assigned": None,
         "effectiveTopics": None,
-        "analysisVersion": "discovery-2",
+        "analysisVersion": "discovery-3",
         "analyzedAt": datetime.now(UTC).isoformat(),
     }
     topic_inputs = {}
@@ -608,6 +612,15 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
                         "scope_progress",
                     ):
                         db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+    attachment_deadline = min(api.budget.deadline - 60, time.monotonic() + 90)
+    refresh_attachment_text(
+        db,
+        [
+            entry["id"]
+            for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
+        ],
+        attachment_deadline,
+    )
     if featured_scopes is not None:
         featured_scopes.extend(
             {key: entry[key] for key in ("id", "title", "agency", "total")}

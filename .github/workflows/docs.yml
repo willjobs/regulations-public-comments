@@ -45,6 +45,10 @@ jobs:
         id: model
         continue-on-error: true
         run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
+      - name: Install attachment text extractors
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils antiword unrtf
       - name: Refresh discovery
         env:
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}

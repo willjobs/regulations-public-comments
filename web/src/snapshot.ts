@@ -37,6 +37,7 @@ function provenance(value: unknown, records: number): boolean {
       'passageCount',
       'projectionSeed',
       'topicSeed',
+      'attachmentTextRecords',
     ]) &&
     value.scope === 'document' &&
     integer(value.recordLimit, records, 500) &&
@@ -49,7 +50,8 @@ function provenance(value: unknown, records: number): boolean {
     /^[a-f0-9]{40}$/.test(value.embeddingRevision) &&
     integer(value.passageCount, 1, Number.MAX_SAFE_INTEGER) &&
     integer(value.projectionSeed, 0, 2 ** 32 - 1) &&
-    integer(value.topicSeed, 0, 2 ** 32 - 1)
+    integer(value.topicSeed, 0, 2 ** 32 - 1) &&
+    (value.attachmentTextRecords === undefined || integer(value.attachmentTextRecords, 1, records))
   )
 }
 

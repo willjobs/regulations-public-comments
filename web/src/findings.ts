@@ -23,6 +23,7 @@ type Inputs = {
   grouped: boolean
   postedEvidence: boolean
   reportedTotal?: number
+  includesAttachmentText?: boolean
 }
 
 const number = new Intl.NumberFormat('en-US')
@@ -58,8 +59,13 @@ export function summarizeFindings({
   grouped,
   postedEvidence,
   reportedTotal,
+  includesAttachmentText = false,
 }: Inputs): Finding[] {
   const candidates: Finding[] = []
+  const textLabel = includesAttachmentText ? 'usable text' : 'inline text'
+  const textSource = includesAttachmentText
+    ? 'Text includes the submission and any attachment text the workflow could extract.'
+    : 'Attachment contents are outside this analysis.'
   const days = new Map<string, number>()
   const groups = new Map<string, number>()
   const examples = new Map<string, CommentRecord>()
@@ -111,9 +117,8 @@ export function summarizeFindings({
       id: 'repetition',
       family: 'wording',
       score: 80 + repeated / inline,
-      text: `${number.format(repeated)} of ${number.format(inline)} submissions with inline text belong to repeated-wording groups.`,
-      method:
-        'Counts each selected submission with inline text once. Similar wording alone cannot establish coordination or intent.',
+      text: `${number.format(repeated)} of ${number.format(inline)} submissions with ${textLabel} belong to repeated-wording groups.`,
+      method: `Counts each selected submission with ${textLabel} once. Similar wording alone cannot establish coordination or intent.`,
       evidence: group ? { kind: 'group', value: group } : { kind: 'groups' },
       action: group
         ? `Read ${plural(largest.max, 'submission')} in the largest group`
@@ -127,8 +132,8 @@ export function summarizeFindings({
       id: 'distinct-messages',
       family: 'wording',
       score: 49,
-      text: `${number.format(inline)} selected submissions with inline text represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
-      method: 'Counts each wording group once and each ungrouped submission with inline text once.',
+      text: `${number.format(inline)} selected submissions with ${textLabel} represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
+      method: `Counts each wording group once and each ungrouped submission with ${textLabel} once.`,
       evidence: { kind: 'groups' },
       action: 'Browse wording groups',
     })
@@ -203,7 +208,7 @@ export function summarizeFindings({
         id: 'leading-topic',
         family: 'topics',
         score: 54,
-        text: `${percent(byVolume.max, inline)}% of submissions with inline text have “${leading.keywords.join(' · ')}” as their primary topic (${byVolume.max} of ${inline}).`,
+        text: `${percent(byVolume.max, inline)}% of submissions with ${textLabel} have “${leading.keywords.join(' · ')}” as their primary topic (${byVolume.max} of ${inline}).`,
         method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
         evidence: { kind: 'topic', value: leading.id },
         action: `View ${plural(byVolume.max, 'submission')} on this topic`,
@@ -219,9 +224,9 @@ export function summarizeFindings({
       score: !inline ? 100 : 30,
       text:
         records.length === 1
-          ? 'The selected submission has no inline text.'
-          : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no inline text.`,
-      method: 'Wording and topic analysis use inline text. Attachment contents are outside this analysis.',
+          ? `The selected submission has no ${textLabel}.`
+          : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no ${textLabel}.`,
+      method: `Wording and topic analysis use ${textLabel}. ${textSource}`,
       evidence: { kind: 'records' },
       action: 'Browse source submissions',
     })
@@ -235,8 +240,7 @@ export function summarizeFindings({
         records.length === 1
           ? 'The selected submission lists attachments.'
           : `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
-      method:
-        'Counts submissions with a positive attachment count. Attachment contents are outside this analysis.',
+      method: `Counts submissions with a positive attachment count. ${textSource}`,
       evidence: { kind: 'attachments' },
       action: `View ${plural(attachments, 'submission')} with attachments`,
     })

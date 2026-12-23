@@ -99,7 +99,7 @@ does not confirm a withdrawal. A successful reconciled inventory removes records
 listed, and a detail explicitly marked withdrawn is excluded from text analysis.
 
 Repeated messages divides the number of records in verified repeat groups, including
-representatives, by all analyzable inline-text records. The minimum is 100 analyzable
+representatives, by all records with analyzable comment or attachment text. The minimum is 100 analyzable
 records. Diverse discussions uses the effective number of assigned themes on distinct
 representatives, with a minimum of 50 distinct messages, two assigned themes, and at least
 half of distinct messages assigned. These are measures of textual participation. Each feed
@@ -123,10 +123,25 @@ analyses using the existing `REGULATIONS_GOV_API_KEY` repository secret. It sele
 documents with 1–500 public records whose complete inventory was reconciled on that run,
 preferring a spread of agencies. The preparation step applies the existing withdrawal
 and email/phone pattern filters, omits submitter fields and attachment URLs, and
-publishes snapshots with analyzable inline text and a usable PCA map. Repeat groups and
-topics appear when the records support them.
-The filters are partial. Published inline text can contain personal information, and
+publishes snapshots with analyzable text and a usable PCA map. Repeat groups and
+topics appear when the records support them. The contact checks apply to the combined text.
+The filters are partial. Published comment and attachment text can contain personal information, and
 older copies may remain cached after replacement or removal.
+
+The scheduled refresh downloads advertised public comment attachment files from the
+[Mirrulations archive](https://registry.opendata.aws/mirrulations/) without an API key.
+It revisits earlier comments as well as new ones. Each comment's analysis input is its
+submitted text followed by the extracted body of each available attachment. Where one
+attachment has several formats, the first variant with usable text contributes its body
+once. The original submitted text stays in the checkpoint. Both discovery rankings and
+featured snapshots use the combined input.
+
+The workflow extracts selectable text from PDF, DOCX, DOC, RTF and plain-text files.
+Scans and unsupported formats do not contribute text. Downloads are bounded by the
+refresh time budget and a 25 MiB per-file limit, and extraction keeps up to 40,000
+characters per file. Missing or interrupted downloads can be retried in later refreshes.
+The raw files are temporary. Only extracted text is checkpointed, and the site publishes
+text only through eligible featured snapshots that pass the existing filters.
 
 Featured preparation uses the checkpoint and makes no extra API requests. It reuses
 unchanged snapshots and any matching passage vectors. When a document changes, its old

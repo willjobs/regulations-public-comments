@@ -64,6 +64,7 @@ def prepare_rows(
     # Keep only the fields needed by Explorer. Inline text can still contain personal information.
     public = [row for row in rows[:limit] if row.get("withdrawn") in (None, False, 0, "false", "0")]
     included = [row for row in public if not CONTACT_PATTERN.search(str(row.get("comment") or ""))]
+    attachment_text_records = sum(bool(row.get("attachmentTextsIncluded")) for row in included)
     comments = tuple(
         replace(comment, source_fields={}, author=None, organization=None, attachment_urls=())
         for comment in comments_from_rows(included)
@@ -156,8 +157,14 @@ def prepare_rows(
                     else f"Collection visited up to the first {limit} detail records in API traversal order. "
                 )
                 + "This snapshot excludes records flagged as withdrawn or with apparent email addresses or phone numbers. "
-                "It covers only this document within the docket. MiniLM analyzes inline text "
-                "for the map and any topics that qualify. Attachment contents are excluded."
+                "It covers only this document within the docket. "
+                + (
+                    f"The analysis combines submitted text and extracted attachment text for "
+                    f"{attachment_text_records} submissions. "
+                    "Some attachments may be absent or have no extractable text."
+                    if attachment_text_records
+                    else "The analysis uses inline comment text."
+                )
             ),
             "snapshot": date,
             "source": f"https://www.regulations.gov/document/{document_id}",
@@ -178,6 +185,11 @@ def prepare_rows(
                 "passageCount": len(embeddings.passages),
                 "projectionSeed": result.projection.settings.seed,
                 "topicSeed": result.topics.settings.seed,
+                **(
+                    {"attachmentTextRecords": attachment_text_records}
+                    if attachment_text_records
+                    else {}
+                ),
             },
         },
     }

@@ -262,6 +262,7 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     def prepare_rows(document, title, limit, rows, provider, **kwargs):
         calls.append((document, title, limit, kwargs["reconciled"]))
         assert len(rows) == limit
+        assert rows[0]["comment"] == "See attached.\n\nSynthetic attachment body."
         return snapshot
 
     monkeypatch.setattr(automatic_featured, "MiniLMProvider", lambda _: object())
@@ -291,6 +292,20 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
                 (scope, f"SYN-{index}", "2025-05-01", json.dumps({"commentId": f"SYN-{index}"}))
                 for index in range(30)
             ],
+        )
+        url = "https://downloads.regulations.gov/SYN-0/attachment_1.txt"
+        original = {
+            "commentId": "SYN-0",
+            "comment": "See attached.",
+            "attachments": [{"attributes": {"fileFormats": [{"fileUrl": url}]}}],
+        }
+        db.execute(
+            "UPDATE records SET row = ? WHERE scope = ? AND id = 'SYN-0'",
+            (json.dumps(original), scope),
+        )
+        db.execute(
+            "INSERT INTO attachment_text VALUES (?, ?, ?, ?, 'saved', ?, NULL)",
+            (scope, "SYN-0", "2025-05-01", url, "Synthetic attachment body."),
         )
         db.commit()
 
@@ -346,3 +361,98 @@ def test_automatic_snapshot_accepts_a_document_without_repeat_groups_or_topics()
             "point": (0.5, 0.5),
         }
     ]
+
+
+def test_mirror_text_backfills_existing_comments_and_invalidates_analysis(monkeypatch):
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    import explorer_attachments
+    from refresh_discovery import analyze, schema
+
+    first, second = "EPA-HQ-OAR-2024-0001-0003", "EPA-HQ-OAR-2024-0001-0004"
+
+    def variants(key, source_index):
+        return [
+            {"fileUrl": f"https://downloads.regulations.gov/{key}/attachment_{source_index}.{ext}"}
+            for ext in ("pdf", "docx")
+        ]
+
+    def comment(key, inline, *, withdrawn=False):
+        return {
+            "commentId": key,
+            "comment": inline,
+            "withdrawn": withdrawn,
+            "attachments": [
+                {"attributes": {"fileFormats": variants(key, 1)}},
+                {"attributes": {"fileFormats": variants(key, 2), "restrictReasonType": "private"}},
+            ],
+        }
+
+    calls = []
+
+    def fetch(session, row, variant, deadline):
+        calls.append(variant["fileUrl"])
+        return (
+            ("saved", "Attachment discusses river restoration.")
+            if variant["fileUrl"].endswith("docx")
+            else ("no_text", "")
+        )
+
+    monkeypatch.setattr(explorer_attachments, "_fetch_variant", fetch)
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema(db)
+        rows = [
+            comment(first, ""),
+            comment(second, "See attached."),
+            comment("EPA-HQ-OAR-2024-0001-0005", "", withdrawn=True),
+        ]
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, ?, ?)",
+            [("scope", row["commentId"], "old", json.dumps(row)) for row in rows],
+        )
+        deadline = time.monotonic() + 20
+        assert analyze(db, "scope", None, deadline)["analyzable"] == 1
+        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
+        texts = {
+            key: row["comment"]
+            for key, _, row in explorer_attachments.rows_with_attachment_text(db, "scope")
+        }
+        assert texts[first] == "Attachment discusses river restoration."
+        assert texts[second] == "See attached.\n\nAttachment discusses river restoration."
+        updated = analyze(db, "scope", None, deadline)
+        assert updated["analyzable"] == updated["withAttachmentText"] == 2
+        assert updated["missingInlineText"] == 1
+        assert (
+            json.loads(db.execute("SELECT row FROM records WHERE id = ?", (first,)).fetchone()[0])[
+                "comment"
+            ]
+            == ""
+        )
+        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
+        assert len(calls) == 4
+
+
+def test_mirror_path_and_docx_extraction(tmp_path):
+    import zipfile
+
+    from explorer_attachments import _extract_text, _mirror_url
+
+    key = "EPA-HQ-OAR-2004-0082-0050"
+    source = f"https://downloads.regulations.gov/{key}/attachment_1.docx"
+    mirror, filename = _mirror_url({"commentId": key}, source)
+    assert mirror.endswith(
+        f"/EPA/EPA-HQ-OAR-2004-0082/binary-EPA-HQ-OAR-2004-0082/comments_attachments/{key}_{filename}"
+    )
+    file = tmp_path / filename
+    with zipfile.ZipFile(file, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r></w:p>"
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table text.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            "</w:body></w:document>",
+        )
+    assert _extract_text(file, 0) == "First paragraph.\nTable text."

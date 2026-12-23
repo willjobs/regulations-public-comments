@@ -332,6 +332,8 @@
           topicBasis.find((record) => index.get(record.id)?.representative === selection))
       : undefined,
   )
+  let includesAttachmentText = $derived(Boolean(dataset?.provenance?.attachmentTextRecords))
+  let textLabel = $derived(includesAttachmentText ? 'usable text' : 'inline text')
   let findings = $derived.by(() =>
     view === 'Overview'
       ? summarizeFindings({
@@ -339,6 +341,7 @@
           index,
           topics: stage === 'topics' ? dataset?.topics : undefined,
           grouped,
+          includesAttachmentText,
           postedEvidence: !dateFilter?.value.startsWith('received/'),
           reportedTotal:
             !filters.length && dataset?.origin === 'live' && typeof dataset.provenance?.expected === 'number'
@@ -1999,7 +2002,7 @@
       {:else}
         {#if analysisIssue}<p role="status">{analysisIssue}</p>{/if}
         {#if heavyOffer}
-          <p>Smart search and topics use a roughly 23 MB model and process distinct inline text locally.</p>
+          <p>Smart search and topics use a roughly 23 MB model and process distinct text locally.</p>
           <button onclick={() => void runSemantic()}>Run Smart search and topics</button>
         {:else if !ready && dataset?.origin !== 'snapshot'}
           <button onclick={() => void analyze()}>Restart analysis</button>
@@ -2538,7 +2541,7 @@
               </div>
               {#if grouped && inline}
                 <p class="muted small">
-                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with inline text belong to a
+                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with {textLabel} belong to a
                   repeated-wording group.
                 </p>
                 {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
@@ -2571,14 +2574,15 @@
                   {analysisBusy
                     ? 'Wording analysis is in progress.'
                     : grouped
-                      ? 'There is no eligible inline text in this selection.'
+                      ? `There is no eligible ${textLabel} in this selection.`
                       : 'Repeated wording analysis is unavailable.'}
                 </p>
               {/if}
               <p class="muted small">
-                {matched.length - inline} without eligible inline text · {attachmentTotal}
-                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. Attachment contents are outside
-                this analysis.
+                {matched.length - inline} without eligible {textLabel} · {attachmentTotal}
+                {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. {includesAttachmentText
+                  ? 'The analysis includes attachment text where it could be extracted.'
+                  : 'Attachment contents are outside this analysis.'}
               </p>
             </section>
           </div>
@@ -2592,7 +2596,13 @@
             {#each matched.slice(0, 3) as record (record.id)}
               <div class="source-row">
                 <time datetime={record.posted}>{record.posted ?? 'Undated'}</time>
-                <span>{record.text ? commentExcerpt(record.text, 170) : 'Inline text unavailable.'}</span>
+                <span>
+                  {record.text
+                    ? commentExcerpt(record.text, 170)
+                    : includesAttachmentText
+                      ? 'No usable text.'
+                      : 'Inline text unavailable.'}
+                </span>
                 {#if record.source}<a href={record.source}>Official record</a>{/if}
               </div>
             {/each}
@@ -2603,7 +2613,7 @@
       <section class="view" aria-label="Repeated wording">
         <h2 id="groups-heading" tabindex="-1">Repeated wording</h2>
         <p class="muted">
-          Shares use {groupDenominator} submissions with inline text across groups. Date and other filters still
+          Shares use {groupDenominator} submissions with {textLabel} across groups. Date and other filters still
           apply. Group membership describes similar wording and cannot establish coordination or intent.
         </p>
         {#if !grouped}<p class="empty">
@@ -2704,7 +2714,7 @@
             <div>
               <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
               <p class="muted">
-                Ranked by share of {`${topicTotal.toLocaleString()} ${distinct ? 'distinct messages' : 'submissions with inline text'}`}.
+                Ranked by share of {`${topicTotal.toLocaleString()} ${distinct ? 'distinct messages' : `submissions with ${textLabel}`}`}.
                 Shares compare across topics. Each message has one primary topic and may discuss several
                 issues.
                 {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
@@ -2912,7 +2922,8 @@
               </select>
             </label>
             <label class="query">
-              Search inline text <input
+              Search {includesAttachmentText ? 'comment and attachment text' : 'inline text'}
+              <input
                 id="comment-query"
                 type="search"
                 value={queryDraft}
@@ -2964,7 +2975,9 @@
           {:else if effectiveMode === 'fts'}
             <p class="muted small">Use quoted phrases or combine terms with AND, OR, or NOT.</p>
           {:else}<p class="muted small">
-              Exact search matches a literal phrase in inline text, ignoring case.
+              Exact search matches a literal phrase in {includesAttachmentText
+                ? 'comment and attachment text'
+                : 'inline text'}, ignoring case.
             </p>{/if}
         </div>
         <div class="section-head results-head">

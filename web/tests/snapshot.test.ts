@@ -13,6 +13,20 @@ describe('public snapshot contract', () => {
     expect(readSnapshot(candidate)).toEqual(candidate.dataset)
   })
 
+  test('accepts attachment text coverage in a featured snapshot', () => {
+    const candidate = fixture()
+    const record = candidate.dataset.records.find((row) => row.text)!
+    record.text = 'See attached.\n\nThe attached comment discusses river restoration.'
+    Object.assign(candidate.dataset.provenance, { attachmentTextRecords: 1 })
+    const snapshot = readSnapshot(candidate)
+    expect(snapshot.provenance?.attachmentTextRecords).toBe(1)
+    expect(snapshot.records.find((row) => row.id === record.id)?.text).toBe(record.text)
+    Object.assign(candidate.dataset.provenance, {
+      attachmentTextRecords: candidate.dataset.records.length + 1,
+    })
+    expect(() => readSnapshot(candidate)).toThrow(/Invalid Explorer snapshot/)
+  })
+
   test('opens published comments when there are no repeat groups or topic clusters', () => {
     const candidate = fixture()
     candidate.dataset.topics = []
