@@ -1229,10 +1229,16 @@ button.discussion-title {
     grid-row: 1 / span 2;
   }
   html:has(.analysis-tabs) {
-    scroll-padding-bottom: calc(54px + env(safe-area-inset-bottom));
+    --mobile-toolbar-tab-height: max(60px, 3.75rem);
+    --mobile-toolbar-edge: 4px;
+    --mobile-toolbar-inset: max(0.5rem, env(safe-area-inset-bottom));
+    --mobile-toolbar-clearance: calc(
+      var(--mobile-toolbar-tab-height) + var(--mobile-toolbar-edge) + var(--mobile-toolbar-inset) + 1rem
+    );
+    scroll-padding-bottom: var(--mobile-toolbar-clearance);
   }
   body:has(.analysis-tabs) footer {
-    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+    padding-bottom: var(--mobile-toolbar-clearance);
   }
   .dataset-head {
     padding-top: 0.45rem;
@@ -1254,19 +1260,28 @@ button.discussion-title {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0;
-    background: var(--panel);
-    border-top: 1px solid var(--line);
-    padding-bottom: env(safe-area-inset-bottom);
-    box-shadow: 0 -3px 12px #211c1412;
+    background: var(--forest);
+    color: var(--paper);
+    border-top: var(--mobile-toolbar-edge) solid #e5b95f;
+    padding-bottom: var(--mobile-toolbar-inset);
+    box-shadow: 0 -6px 20px #16312159;
   }
   .workspace-toolbar nav button {
     text-align: center;
-    min-height: 50px;
-    font-size: 0.75rem;
+    min-height: var(--mobile-toolbar-tab-height);
+    font-size: clamp(0.8rem, 3.6vw, 0.875rem);
     padding: 0.15rem;
   }
   .workspace-toolbar nav button[aria-current] {
     background: var(--sage);
+  }
+  .workspace-toolbar nav button:not([aria-current]):hover:enabled {
+    background: var(--accent);
+    color: var(--paper);
+  }
+  .workspace-toolbar nav button:focus-visible {
+    outline-color: currentColor;
+    outline-offset: -5px;
   }
   .desktop-view-name {
     display: none;
@@ -1276,7 +1291,7 @@ button.discussion-title {
     display: block;
   }
   .view-symbol {
-    font-size: 1.15rem;
+    font-size: 1.35rem;
     line-height: 1.2;
   }
   .workspace-actions {
