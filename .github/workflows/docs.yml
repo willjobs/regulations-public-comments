@@ -5,7 +5,7 @@ on:
   push:
     branches: [master]
   schedule:
-    - cron: "24 13 * * *"
+    - cron: "24 13 * * 1"
   workflow_dispatch:
     inputs:
       refresh_discovery:
