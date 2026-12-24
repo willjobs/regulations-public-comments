@@ -77,7 +77,7 @@ The harness recorded zero main-thread tasks of at least 50 ms while its worker r
 
 ## Discovery refresh and featured analyses
 
-The Pages workflow refreshes discovery Mondays at 13:24 UTC. To refresh immediately, dispatch
+The Pages workflow refreshes discovery daily at 13:24 UTC. To refresh immediately, dispatch
 **Documentation and Explorer Pages** on `master` with **Refresh the Regulations.gov discovery
 feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
 `EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 600 requests,
@@ -100,7 +100,7 @@ samples are excluded from the corpus-wide repeat and diversity rankings.
 
 An initial run can collect one sample within the 600-request budget if API access and
 runtime allow. Four cold samples take 2,000 detail requests plus listings and retries,
-so allow at least four runs at the default budget. Routine weekly runs reuse unchanged
+so allow at least four daily runs at the default budget. Routine refreshes reuse unchanged
 records. A full detail backfill of the selected documents would require 33,359 requests.
 
 Repeated messages divides the number of records in verified repeat groups, including
@@ -123,7 +123,7 @@ when real discovery and featured entries are unavailable. Existing example links
 
 ### Automatic featured analyses
 
-The weekly workflow prepares featured analyses for the curated documents using the
+The daily workflow prepares featured analyses for the curated documents using the
 existing `REGULATIONS_GOV_API_KEY` repository secret. Each snapshot identifies the
 sample size and the full document count. Preparation applies the existing withdrawal
 and email/phone pattern filters, omits submitter fields and attachment URLs, and
