@@ -52,7 +52,7 @@ test('published snapshot opens and exports without starting Python or calling th
 test('published snapshot keeps its analysis through Smart search failure and retry', async ({ page }) => {
   test.skip(process.env.EXPLORER_TEST_SNAPSHOT_SMART !== '1', 'Set EXPLORER_TEST_SNAPSHOT_SMART=1.')
   test.setTimeout(120_000)
-  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
+  await page.route('**/runtime/*/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.goto('./')
   await page.getByRole('button', { name: 'Open public snapshot' }).click()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()

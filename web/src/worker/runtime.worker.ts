@@ -23,15 +23,13 @@ async function start(runtime: string) {
   const manifestResponse = await fetch(runtime + 'manifest.json')
   if (!manifestResponse.ok)
     throw new Error('The Python runtime assets are unavailable. Try again or rebuild the site.')
-  const manifest: { packages: string[]; wheel: string; requests: string } = await manifestResponse.json()
+  const manifest: { packages: string[]; wheel: string } = await manifestResponse.json()
   const script = runtime + 'pyodide.mjs'
   const { loadPyodide }: typeof import('pyodide') = await import(/* @vite-ignore */ script)
   const py = await loadPyodide({ indexURL: runtime })
   await py.loadPackage(manifest.packages.filter((name) => !['numpy', 'scikit-learn'].includes(name)))
-  py.globals.set('wheels_json', JSON.stringify([runtime + manifest.requests, runtime + manifest.wheel]))
-  await py.runPythonAsync(
-    'import json, micropip\nawait micropip.install(json.loads(wheels_json), deps=False)',
-  )
+  py.globals.set('wheel_url', runtime + manifest.wheel)
+  await py.runPythonAsync('import micropip\nawait micropip.install(wheel_url, deps=False)')
   py.globals.set('browser_fetch', async (url: string, key: string) => {
     const target = new URL(url)
     if (target.origin !== 'https://api.regulations.gov' || target.username || target.password)
@@ -65,7 +63,7 @@ function python<T>(py: PyodideInterface, action: string, payload: unknown, buffe
 }
 
 async function acquisition(py: PyodideInterface, action: string, payload: unknown) {
-  if (!('Suspending' in WebAssembly))
+  if (!('Suspending' in WebAssembly && 'promising' in WebAssembly))
     throw new Error(
       'Live collection requires a browser with WebAssembly Promise Integration. You can still import files.',
     )
@@ -199,7 +197,7 @@ async function run(command: Command) {
   const { version, job, dataset, revision, action, payload, runtime } = command
   if (version !== protocolVersion) return
   const meta = { version, job, dataset, revision }
-  const reply = (detail: { progress: string } | { result: unknown } | { error: string }) =>
+  const reply = (detail: { progress: string } | { result: unknown } | { error: string; fatal?: true }) =>
     scope.postMessage({ ...meta, ...detail } satisfies Reply)
   const progress = (stage: string) => reply({ progress: stage })
   try {
@@ -229,7 +227,10 @@ async function run(command: Command) {
     } else result = python(py, action, payload)
     reply({ result })
   } catch (error) {
-    reply({ error: error instanceof Error ? error.message : 'Background work failed.' })
+    const message = error instanceof Error ? error.message : 'Background work failed.'
+    if (/fatally failed|JavaScript frames found between WebAssembly\.Suspending/i.test(message)) {
+      reply({ error: 'The browser runtime stopped. Retry to start a fresh worker.', fatal: true })
+    } else reply({ error: message })
   }
 }
 

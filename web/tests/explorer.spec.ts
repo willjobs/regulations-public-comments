@@ -217,11 +217,65 @@ async function api(page: Page) {
   }
 }
 
+test.describe('iPhone docket lookup', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1',
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('recovers from a fatal worker error and opens the IRS document', async ({ page }) => {
+    const document = 'IRS-2026-1321-0206'
+    const title = 'Synthetic IRS document'
+    await page.route(`https://api.regulations.gov/v4/documents/${document}`, (route) => {
+      const headers = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'X-Api-Key',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      }
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+      return route.fulfill({ headers, json: { data: { attributes: { title, docketId: 'IRS-2026-1321' } } } })
+    })
+    await page.route(
+      '**/runtime/*/pyodide.mjs',
+      (route) =>
+        route.fulfill({
+          contentType: 'application/javascript',
+          body: `export async function loadPyodide() {
+            return {
+              loadPackage() {}, runPythonAsync() {}, runPython() {},
+              globals: {
+                set() {},
+                get() {
+                  return {
+                    callPromising() {
+                      throw new Error('JavaScript frames found between WebAssembly.Suspending and WebAssembly.promising')
+                    },
+                    destroy() {}
+                  }
+                }
+              }
+            }
+          }`,
+        }),
+      { times: 1 },
+    )
+    await page.goto('./')
+    test.skip(!(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)))
+    await page.getByLabel('Docket ID, document ID').fill(document)
+    const open = page.getByRole('button', { name: /Open docket/ })
+    await open.click()
+    await expect(page.getByRole('alert')).toContainText('Retry to start a fresh worker')
+    await open.click()
+    await expect(page.getByText(title)).toBeVisible({ timeout: 30_000 })
+  })
+})
+
 test('actual wheel handles key rejection, 429, persisted restart and missing detail', async ({ page }) => {
   test.setTimeout(90_000)
   const { fetched, delaySecond } = await api(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
+  await page.route('**/runtime/*/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.goto('./')
   test.skip(
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
@@ -569,7 +623,7 @@ test('a matching saved collection restores a shared selection without downloadin
   page,
 }) => {
   const requests: string[] = []
-  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }))
+  await page.route('**/runtime/*/manifest.json', (route) => route.fulfill({ status: 503 }))
   page.on('request', (request) => {
     if (request.url().includes('api.regulations.gov')) requests.push(request.url())
   })
@@ -582,7 +636,7 @@ test('a matching saved collection restores a shared selection without downloadin
 })
 
 test('local imports survive skip navigation and history traversal', async ({ page }) => {
-  await page.route('**/runtime/manifest.json', (route) => route.fulfill({ status: 503 }))
+  await page.route('**/runtime/*/manifest.json', (route) => route.fulfill({ status: 503 }))
   await seedSavedCollection(page)
   await page.locator('input[type=file]').setInputFiles({
     name: 'local-history.json',

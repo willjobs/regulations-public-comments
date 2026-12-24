@@ -21,7 +21,7 @@
   "dependencies": {
     "@huggingface/transformers": "3.7.2",
     "papaparse": "^5.7.2",
-    "pyodide": "0.28.3",
+    "pyodide": "314.0.8",
     "svelte": "^5.63.0",
     "umap-js": "1.4.0"
   },
