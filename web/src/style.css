@@ -606,10 +606,14 @@ button.brand:hover:enabled {
 }
 .open-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
   gap: 0.55rem;
   max-width: 700px;
   margin: 1.35rem auto 0;
+}
+.open-form label {
+  text-align: left;
 }
 .open-form input {
   width: 100%;
@@ -618,6 +622,18 @@ button.brand:hover:enabled {
 .open-form .primary {
   font-weight: 650;
   padding-inline: 1.2rem;
+}
+.hero-search-help {
+  max-width: 700px;
+  margin: 0.6rem auto 0;
+}
+.activity-coverage {
+  display: block;
+}
+.instructions {
+  display: grid;
+  gap: 0.7rem;
+  padding-inline-start: 1.35rem;
 }
 .hero-links {
   display: flex;
@@ -1182,7 +1198,12 @@ button.discussion-title {
     margin-inline: 0;
     text-wrap: wrap;
   }
-  .open-form,
+  .open-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .open-form label {
+    grid-column: 1 / -1;
+  }
   .featured-analysis,
   .overview-grid,
   .overview-stories,

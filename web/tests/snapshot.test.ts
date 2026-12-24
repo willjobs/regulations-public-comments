@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { readSnapshot } from '../src/snapshot'
+import { snapshotSourceTotal } from '../src/coverage'
 
 import example from './fixtures/snapshot.json'
 
@@ -11,6 +12,17 @@ describe('public snapshot contract', () => {
   test('loads a schema 1 document with grouped, plotted original records', () => {
     const candidate = fixture()
     expect(readSnapshot(candidate)).toEqual(candidate.dataset)
+  })
+
+  test('exposes a structured source total and supports legacy featured descriptions', () => {
+    const snapshot = fixture()
+    const sampleSize = snapshot.dataset.provenance.recordLimit
+    snapshot.dataset.description = `The analysis samples ${sampleSize} of 6,452 published submissions, drawn from date windows across the posting period for this document.`
+    expect(snapshotSourceTotal(readSnapshot(snapshot))).toBe(6452)
+    Object.assign(snapshot.dataset.provenance, { sourceTotal: 7000 })
+    expect(snapshotSourceTotal(readSnapshot(snapshot))).toBe(7000)
+    Object.assign(snapshot.dataset.provenance, { sourceTotal: 0 })
+    expect(() => readSnapshot(snapshot)).toThrow(/Invalid Explorer snapshot/)
   })
 
   test('accepts attachment text coverage in a featured snapshot', () => {

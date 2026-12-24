@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
 
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
+})
+
 async function capture(page: Page, info: TestInfo, name: string) {
   if (process.env.EXPLORER_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0))
@@ -122,7 +126,7 @@ const documentId = docket + '-0001'
 const id = (n: number) => `${documentId}-${String(n).padStart(4, '0')}`
 const repeated = 'Please require water quality testing and publish the results in a public report.'
 
-async function api(page: Page) {
+async function api(page: Page, previewCap = false) {
   let fail = true
   let holdSecond: (() => Promise<void>) | undefined
   const fetched: string[] = []
@@ -155,25 +159,27 @@ async function api(page: Page) {
     }
     if (path === '/v4/comments') {
       expect(url.searchParams.get('filter[commentOnId]')).toBe('doc-internal-1')
+      const count = previewCap ? 10 : 4
       return respond({
-        data: [1, 2, 3, 4].map((n) => ({
+        data: Array.from({ length: count }, (_, index) => index + 1).map((n) => ({
           type: 'comments',
           id: id(n),
           attributes: { lastModifiedDate: '2024-05-02T00:00:00Z' },
         })),
         meta: {
-          totalElements: 4,
+          totalElements: count,
           pageNumber: 1,
           totalPages: 1,
           lastPage: true,
           firstPage: true,
           pageSize: 250,
-          numberOfElements: 4,
+          numberOfElements: count,
         },
       })
     }
     const record = path.split('/').at(-1)!
     fetched.push(record)
+    if (previewCap && record !== id(1)) return respond({}, 404)
     if (record === id(2) && fail) {
       fail = false
       return respond({}, 429)
@@ -300,7 +306,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await expect(page.getByLabel('Collection scope')).toHaveValue('docket')
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Keep collection progress').check()
-  await page.getByRole('button', { name: 'Start collection' }).click()
+  await page.getByRole('button', { name: 'Collect comments' }).click()
   await expect(page.getByText(/rate limit reached \(429\)/)).toBeVisible()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
   await page.reload()
@@ -328,6 +334,10 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   }
   await page.reload()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
+  await page.getByRole('button', { name: 'Resume collection' }).click()
+  await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
+  await page.getByRole('button', { name: 'Validate key' }).click()
+  await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Resume collection' }).click()
   await expect(page.getByText(/2 comment details were unavailable/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
@@ -434,6 +444,43 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   await capture(page, info, 'mobile-empty')
 })
 
+test('opening a reference does not download comments until the visitor chooses a preview', async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  const { fetched } = await api(page, true)
+  const modelTransfers: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('model_quantized.onnx')) modelTransfers.push(request.url())
+  })
+  await page.goto('./')
+  test.skip(!(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)))
+  await page.getByLabel('Docket ID, document ID').fill(documentId)
+  await page.getByRole('button', { name: /Open docket/ }).click()
+  await page.getByLabel('Collection scope').selectOption('document', { timeout: 30_000 })
+  expect(fetched).toEqual([])
+  await expect(page.getByRole('button', { name: 'Collect comments', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Preview a few comments' }).click()
+  const progress = page.getByRole('region', { name: 'Collection progress' })
+  await expect(progress).toContainText('1 comment loaded · The free preview reached its request limit.')
+  await expect(progress.getByRole('link', { name: 'Continue reading on Regulations.gov' })).toHaveAttribute(
+    'href',
+    `https://www.regulations.gov/document/${documentId}`,
+  )
+  await expect(progress.getByRole('button', { name: 'Resume preview' })).toHaveCount(0)
+  await expect(page.getByText('10 API-reported public comments on this document')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run Smart search and topics' })).toBeVisible()
+  expect(modelTransfers).toEqual([])
+  const beforeKey = fetched.length
+  await page.getByRole('button', { name: 'Connect an API key to collect more' }).click()
+  await page.getByLabel('API key', { exact: true }).fill('valid_key_for_fixture')
+  await page.getByRole('button', { name: 'Validate key' }).click()
+  await page.getByRole('button', { name: 'Set up a larger collection' }).click()
+  await expect(page.getByRole('button', { name: 'Collect comments', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Collection scope')).toHaveValue('document')
+  expect(fetched).toHaveLength(beforeKey)
+})
+
 test('opt-in live Regulations.gov demo lookup and bounded collection', async ({ page }) => {
   test.skip(process.env.EXPLORER_LIVE !== '1', 'Set EXPLORER_LIVE=1 to use the official demo key.')
   test.setTimeout(90_000)
@@ -447,9 +494,8 @@ test('opt-in live Regulations.gov demo lookup and bounded collection', async ({ 
   await page.getByRole('button', { name: /Open docket/ }).click()
   await expect(page.getByRole('link', { name: 'Open official document' })).toBeVisible({ timeout: 45_000 })
   await page.getByLabel('Collection scope').selectOption('document')
-  await page.getByLabel('Record limit').fill('1')
-  await page.getByRole('button', { name: 'Start collection' }).click()
-  await expect(page.getByText('1 of 1 loaded records')).toBeVisible({ timeout: 40_000 })
+  await page.getByRole('button', { name: 'Preview a few comments' }).click()
+  await expect(page.getByText(/\d+ of \d+ loaded records/)).toBeVisible({ timeout: 40_000 })
 })
 
 test('a stalled or cancelled model leaves keyword browsing usable', async ({ page }) => {
@@ -515,10 +561,10 @@ test('resume backfills records after a transient checkpoint write failure', asyn
   await expect(page.getByLabel('Collection scope')).toBeVisible({ timeout: 30_000 })
   await page.getByLabel('Collection scope').selectOption('document')
   await page.getByLabel('Keep collection progress').check()
-  await page.getByRole('button', { name: 'Start collection' }).click()
+  await page.getByRole('button', { name: 'Preview a few comments' }).click()
   await expect(page.getByText(/Progress can be resumed in this tab/)).toBeVisible()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
-  await page.getByRole('button', { name: 'Resume collection' }).click()
+  await page.getByRole('button', { name: 'Resume preview' }).click()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible({ timeout: 30_000 })
   await page.reload()
   await expect(page.getByText('2 of 2 loaded records')).toBeVisible()
@@ -612,7 +658,8 @@ test('an uncached docket link prompts for download without calling Regulations.g
     if (request.url().includes('api.regulations.gov')) requests.push(request.url())
   })
   await page.goto('./?data=live&source=EPA-HQ-OAR-2024-0001&scope=docket&limit=4&view=comments')
-  await expect(page.getByRole('button', { name: 'Download comments' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Preview a few comments' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Connect API key to collect comments' })).toBeVisible()
   await expect(page.getByText(/Download comments for EPA-HQ-OAR-2024-0001/)).toBeVisible()
   await expect(page.getByLabel('Collection scope')).toHaveValue('docket')
   await expect(page.getByLabel('Record limit')).toHaveValue('4')

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import type { Dataset } from './contracts'
+  import { publishedCoverage, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import {
     categories,
@@ -100,8 +101,11 @@
     </div>
     <div class="featured-details">
       <p class="small">
-        {(featuredLead?.records ?? lead?.records.length)?.toLocaleString()} loaded comments · Published snapshot
-        · {featuredLead?.date ?? lead?.snapshot}
+        {publishedCoverage(
+          featuredLead?.records ?? lead?.records.length ?? 0,
+          featuredLead?.sourceTotal ?? snapshotSourceTotal(lead),
+        )}
+        · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
       <p>{featuredLead?.insight ?? lead?.description}</p>
       <button class="link" disabled={busy} onclick={() => open(featuredLead?.id)}>
@@ -109,7 +113,10 @@
       </button>
     </div>
     {#if lead}
-      <ActivityPreview records={lead.records} />
+      <ActivityPreview
+        records={lead.records}
+        coverage={publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
+      />
     {:else if leadPending}
       <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>
     {/if}
@@ -121,7 +128,7 @@
         {#each featured.slice(1) as item (item.id)}
           <li>
             <button class="link" disabled={busy} onclick={() => open(item.id)}>{item.title}</button>
-            <span class="muted small">{item.records.toLocaleString()} loaded comments · {item.date}</span>
+            <span class="muted small">{publishedCoverage(item.records, item.sourceTotal)} · {item.date}</span>
           </li>
         {/each}
       </ul>
@@ -132,15 +139,19 @@
 
 <section class="discovery-section">
   <div class="module-head">
-    <h2>Discover dockets</h2>
-    {#if feed}<p class="small muted">
-        Among {feed.candidateCount.toLocaleString()} observed federal documents
-      </p>{/if}
+    <h2>Recent docket highlights</h2>
+    <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
+      Search all dockets on Regulations.gov
+    </a>
   </div>
+  <p class="small muted">
+    Selected highlights{feed
+      ? ` from ${feed.candidateCount.toLocaleString()} observed federal documents`
+      : ''}. For other topics, search the official catalog and copy a docket or document URL back here.
+  </p>
   {#if status}
     <p class="muted" role="status">
       {#if feedPending}<LoadingIndicator />{/if}{status}
-      {#if !feedPending}<a href="https://www.regulations.gov/">Browse the official catalog</a>{/if}
     </p>
   {:else if feed}
     <div class="discovery-tabs" role="group" aria-label="Discovery category">
@@ -183,7 +194,7 @@
                 Explore →
               </button>
             {:else}<button class="row-action" disabled={busy} onclick={() => load(row.id)}>
-                Load comments
+                Open document
               </button>{/if}
           </li>
         {/each}

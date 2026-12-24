@@ -184,6 +184,7 @@ def prepare_rows(
             "provenance": {
                 "scope": "document",
                 "recordLimit": limit,
+                **({"sourceTotal": source_total} if source_total is not None else {}),
                 "truncated": len(rows) > limit
                 or (source_total is not None and source_total > limit),
                 "excludedWithdrawalStatus": min(len(rows), limit) - len(public),

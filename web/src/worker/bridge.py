@@ -173,9 +173,15 @@ class CollectionSession:
             self.iterator = self.downloader.iter_comments_by_docket(source["docket"])
 
     def next(self):
-        row = next(self.iterator, None)
+        budget_exhausted = False
+        try:
+            row = next(self.iterator, None)
+        except DemoBudgetError:
+            row = None
+            budget_exhausted = True
         return {
             "row": row,
+            "previewLimitReached": budget_exhausted,
             "expected": self.downloader.reported if self.request["scope"] == "document" else None,
             "missing": self.downloader.missing,
             "unseen": len(self.downloader.saved),
@@ -366,7 +372,7 @@ def dispatch(action, serialized, buffer):
     except Exception as error:
         code = status_code(error)
         if isinstance(error, DemoBudgetError):
-            message = "This collection reached the browser demo request limit. Connect a personal key to continue."
+            message = "The free preview reached its request limit."
         elif code == 429:
             message = "Regulations.gov rate limit reached (429). Try again later."
         elif code in (401, 403):

@@ -68,6 +68,7 @@ export interface Collection {
   id: string
   persist: boolean
   startedAt?: string
+  preview?: boolean
 }
 
 export type Stage = 'loaded' | 'browsing' | 'groups' | 'smart' | 'topics'

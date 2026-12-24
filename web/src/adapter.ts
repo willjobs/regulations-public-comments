@@ -27,7 +27,13 @@ export interface CollectionFreshness {
   latest: string
 }
 
-type Next = { row: RawRow | null; expected: number | null; missing: number; unseen: number }
+type Next = {
+  row: RawRow | null
+  expected: number | null
+  missing: number
+  unseen: number
+  previewLimitReached: boolean
+}
 
 export const adapter = {
   example: () => example,
@@ -115,9 +121,10 @@ export const adapter = {
         missing = next.missing
         if (!next.row) {
           finished = true
-          const stale = next.unseen
-          if (missing || stale)
+          const stale = next.previewLimitReached ? 0 : next.unseen
+          if (next.previewLimitReached || missing || stale)
             issue = [
+              next.previewLimitReached ? 'The free preview reached its request limit.' : '',
               missing ? `${missing} comment details were unavailable.` : '',
               stale ? `${stale} saved records were absent on restart. Earlier copies were retained.` : '',
             ]
@@ -141,7 +148,9 @@ export const adapter = {
       }
       if (!finished) {
         finished = true
-        issue = 'The record limit was reached. This is a bounded collection.'
+        issue = request.preview
+          ? 'The free preview reached its comment limit.'
+          : 'The record limit was reached. This is a bounded collection.'
         if (missing) issue += ` ${missing} comment details were unavailable.`
       }
     } catch (error) {
@@ -192,6 +201,7 @@ export function collectionDataset(
       scope,
       source: source.id,
       recordLimit: request.limit,
+      ...(request.preview ? { preview: true } : {}),
       since,
       expected,
       collectedFrom: request.startedAt,

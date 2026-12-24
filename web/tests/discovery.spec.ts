@@ -3,11 +3,16 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { readSnapshot } from '../src/snapshot'
 
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
+})
+
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   const fixture = JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
+  fixture.dataset.provenance.sourceTotal = 6452
   fixture.dataset.records[0].text = 'A resident&#39;s view &sect; 110.<br/><br/>It&rsquo;s important.'
   fixture.dataset.title =
     'Additional Reconsideration Standards of Performance for New, Reconstructed, and Modified Sources and Emissions Guidelines for Existing Sources: Oil and Natural Gas Sector Climate Review'
@@ -28,6 +33,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
             agency: 'SYN',
             date: snapshot.snapshot,
             records: snapshot.records.length,
+            sourceTotal: 6452,
             insight: 'A fictional example with repeated wording.',
             sha256: checksum,
           },
@@ -61,7 +67,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
   const title = featured.getByRole('heading', { name: snapshot.title, exact: true })
   const chart = featured.locator('.activity-preview')
   await expect(title).toBeVisible()
-  await expect(chart).toBeVisible()
+  await expect(chart).toContainText('Sample of 3 from 6,452 published comments on one document')
   const titleBounds = (await title.boundingBox())!
   const chartBounds = (await chart.boundingBox())!
   const cardBounds = (await featured.boundingBox())!
@@ -92,12 +98,18 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: snapshot.title, exact: true }).click()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Export comments' })).toContainText(
+    'Sample of 3 from 6,452 published comments on one document',
+  )
+  await page.getByRole('button', { name: 'Close export' }).click()
   expect(apiRequests).toEqual([])
   await expect(page).toHaveURL(/featured=water/)
   await page.reload()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
-  await page.getByRole('button', { name: 'Get latest full dataset' }).click()
+  await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
   await expect(page.getByRole('button', { name: 'Confirm collection' })).toBeDisabled()
+  await expect(page.getByText(/The snapshot recorded 6,452 public comments/)).toBeVisible()
   await expect(page.getByText('Export', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

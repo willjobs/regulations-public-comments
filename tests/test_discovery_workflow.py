@@ -256,11 +256,14 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
 
     fixtures = Path(__file__).resolve().parents[1] / "web/tests/fixtures"
     snapshot = json.loads((fixtures / "snapshot.json").read_bytes())
+    source_total = 6452
+    snapshot["dataset"]["provenance"]["sourceTotal"] = source_total
     scope = "SYN-2025-0001-0001"
     calls = []
 
     def prepare_rows(document, title, limit, rows, provider, **kwargs):
         calls.append((document, title, limit, kwargs["reconciled"]))
+        assert kwargs["source_total"] == source_total
         assert len(rows) == limit
         assert rows[0]["comment"] == "See attached.\n\nSynthetic attachment body."
         return snapshot
@@ -273,7 +276,8 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
             [
                 {
                     "id": scope,
-                    "total": 30,
+                    "total": source_total,
+                    "sampleLimit": 30,
                     "title": snapshot["dataset"]["title"],
                     "agency": "SYN",
                 }
@@ -315,6 +319,7 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     manifest = json.loads((tmp_path / "public/featured.json").read_bytes())
     entry = manifest["datasets"][0]
     assert entry["document"] == scope
+    assert entry["sourceTotal"] == source_total
     assert "inputFingerprint" not in entry
     assert (tmp_path / f"public/featured/{entry['id']}-{entry['sha256']}.json").is_file()
 

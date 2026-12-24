@@ -12,6 +12,7 @@
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
   import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
+  import { publishedCoverage, snapshotSourceTotal } from './coverage'
   import {
     commentExcerpt,
     countUnits,
@@ -48,6 +49,7 @@
   const freshnessKey = 'public-comment-explorer.freshness.v1'
   const dayMs = 86_400_000
   const keyName = 'public-comment-explorer.api-key.v1'
+  const instructionsSeenKey = 'public-comment-explorer.instructions-seen.v1'
   const pageSize = 10
   const stages: Record<Stage, string> = {
     loaded: 'Data loaded',
@@ -77,7 +79,7 @@
   let input = $state('')
   let source = $state.raw<Source>()
   let scope = $state<Collection['scope']>('docket')
-  let limit = $state<number | undefined>(demoLimit)
+  let limit = $state<number | undefined>(500)
   let since = $state('')
   let persist = $state(false)
   let hasCheckpoint = $state(false)
@@ -151,6 +153,9 @@
   let exportFormat = $state<'csv' | 'json'>('csv')
   let filterOpen = $state(false)
   let savedDialog: HTMLDialogElement
+  let menuToggle: HTMLButtonElement
+  let instructionsDialog: HTMLDialogElement
+  let instructionsOpener: HTMLElement | undefined
   let restoreIssue = $state('')
   let pendingAnalysis = $state.raw<{
     params: URLSearchParams
@@ -161,14 +166,33 @@
   let importLink = $state<URLSearchParams>()
   try {
     const storedKey = localStorage.getItem(keyName) ?? ''
-    key = storedKey
-    connection = !!storedKey
-    remember = !!storedKey
+    if (storedKey === 'DEMO_KEY') localStorage.removeItem(keyName)
+    else {
+      key = storedKey
+      connection = !!storedKey
+      remember = !!storedKey
+    }
   } catch {
     keyIssue = 'Local storage is unavailable. You can connect for this session.'
   }
 
   let records = $derived(dataset?.records ?? [])
+  let hasPersonalKey = $derived(!!key && key !== 'DEMO_KEY')
+  let previewLimit = $derived(pendingLink ? (limit ?? 0) : demoLimit)
+  let canPreview = $derived(
+    !hasPersonalKey &&
+      !latestScope &&
+      Number.isInteger(previewLimit) &&
+      previewLimit >= 1 &&
+      previewLimit <= demoLimit,
+  )
+  let loadedCommentCount = $derived(
+    `${collected.toLocaleString()} ${collected === 1 ? 'comment' : 'comments'} loaded`,
+  )
+  let snapshotTotal = $derived(snapshotSourceTotal(dataset))
+  let snapshotCoverage = $derived(
+    dataset?.origin === 'snapshot' ? publishedCoverage(records.length, snapshotTotal) : undefined,
+  )
   let index = $derived(indexMessages(dataset?.messages ?? []))
   let byId = $derived(new Map(records.map((record) => [record.id, record])))
   let matched = $derived(records.filter((record) => matches(record, filters, index)))
@@ -641,7 +665,7 @@
     } else {
       request = undefined
       issue = saved.issue ?? ''
-      void analyze()
+      void analyze(!saved.request.preview)
     }
   }
 
@@ -814,6 +838,11 @@
   onMount(() => {
     const params = new URLSearchParams(location.search)
     restoreLocation()
+    try {
+      if (localStorage.getItem(instructionsSeenKey) !== '1') openInstructions()
+    } catch {
+      openInstructions()
+    }
     navigationReady = true
     window.addEventListener('popstate', restoreLocation)
     let active = true
@@ -843,6 +872,29 @@
       window.removeEventListener('popstate', restoreLocation)
     }
   })
+
+  function openInstructions(opener?: HTMLElement) {
+    instructionsOpener = opener
+    instructionsDialog.showModal()
+  }
+
+  function closeInstructions() {
+    try {
+      localStorage.setItem(instructionsSeenKey, '1')
+    } catch {
+      // The guide still works when storage is unavailable.
+    }
+    const opener = instructionsOpener
+    if (opener?.getClientRects().length) opener.focus()
+    else if (opener && menuToggle?.getClientRects().length) menuToggle.focus()
+    else (document.getElementById('open-help') ?? document.getElementById('main'))?.focus()
+    instructionsOpener = undefined
+  }
+
+  function connectPersonalKey() {
+    keyOpen = true
+    void focusHeading('api-key')
+  }
 
   async function clearLocalData() {
     if (busy) return
@@ -1133,6 +1185,8 @@
     resolving = false
     source = undefined
     input = ''
+    limit = 500
+    since = ''
     latestScope = false
     entryError = ''
     abandonCollection()
@@ -1141,6 +1195,21 @@
     issue = ''
     stage = undefined
     reset()
+  }
+
+  async function collectMoreFromPreview() {
+    const previous = activeCollection ?? request
+    if (busy || !previous?.preview) return
+    if (!hasPersonalKey) {
+      connectPersonalKey()
+      return
+    }
+    home()
+    source = previous.source
+    input = previous.source.url
+    scope = previous.scope
+    since = previous.since ?? ''
+    await focusHeading('docket-reference')
   }
 
   async function prepareFullDocument(url: string) {
@@ -1212,7 +1281,7 @@
   $effect(() => {
     const collection = activeCollection
     const saved = dataset?.checkpointId
-    if (!collection || !saved || busy || request) return
+    if (!collection || collection.preview || !saved || busy || request) return
     untrack(() => {
       void checkFreshness(collection)
     })
@@ -1349,33 +1418,37 @@
     }
   }
 
-  async function collect(resume = false) {
+  async function collect(resume = false, preview = false) {
     if (busy || checkingCollectionCache) return
     const link = pendingLink
     const preserveSnapshot = dataset?.origin === 'snapshot' && latestScope
     if (!resume) {
-      if (!source || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100000)
+      if (!source) return
+      if (preview ? !canPreview : !hasPersonalKey) {
+        connectPersonalKey()
         return
-      if (limit > 500 && !needsConfirm && key) {
+      }
+      const recordLimit = preview ? previewLimit : limit
+      if (
+        typeof recordLimit !== 'number' ||
+        !Number.isInteger(recordLimit) ||
+        recordLimit < 1 ||
+        recordLimit > 100000
+      )
+        return
+      if (recordLimit > 500 && !needsConfirm) {
         needsConfirm = true
-        return
-      }
-      if (latestScope && (!key || key === 'DEMO_KEY')) {
-        entryError = 'Connect a personal API key to collect the full document.'
-        return
-      }
-      if (!key && limit > demoLimit) {
-        entryError = `Demo mode supports up to ${demoLimit} records per collection here. Connect a personal key for this limit.`
         return
       }
       request = {
         id: crypto.randomUUID(),
         source,
         scope,
-        limit,
-        since,
+        limit: recordLimit,
+        since: preview && !link ? '' : since,
         persist,
         startedAt: new Date().toISOString(),
+        ...(preview ? { preview: true } : {}),
       }
       if (!preserveSnapshot) {
         reset()
@@ -1390,8 +1463,8 @@
     }
     const current = request
     if (!current) return
-    if (!key && current.limit > demoLimit) {
-      issue = 'Connect a personal API key to resume this collection.'
+    if (!current.preview && !hasPersonalKey) {
+      connectPersonalKey()
       return
     }
     closeAnalysis()
@@ -1404,7 +1477,7 @@
     try {
       const result = await adapter.collect(
         current,
-        key || 'DEMO_KEY',
+        current.preview ? 'DEMO_KEY' : key,
         liveRows,
         run.signal,
         (event) => {
@@ -1437,7 +1510,8 @@
           pendingLink = result.complete ? undefined : link
           if (sameCollection(current, link.spec)) lastNavigation = navigationKey
         }
-        if (dataset && (!preserveSnapshot || result.complete)) void analyze(result.complete)
+        if (dataset && (!preserveSnapshot || result.complete))
+          void analyze(result.complete && !current.preview)
       }
     } catch (error) {
       if (controller === run) issue = error instanceof Error ? error.message : 'Collection failed.'
@@ -1511,7 +1585,7 @@
     checking = true
     keyIssue = ''
     try {
-      if (refreshFor && candidate === 'DEMO_KEY') throw new Error('Enter a personal API key to refresh data.')
+      if (candidate === 'DEMO_KEY') throw new Error('Enter your personal API key from your GSA email.')
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(candidate)) throw new Error('Enter the key from your GSA email.')
       await adapter.validateKey(candidate)
     } catch (error) {
@@ -1639,6 +1713,14 @@
             index,
             provenance: {
               ...active.provenance,
+              ...(active.origin === 'snapshot'
+                ? {
+                    source: active.source,
+                    snapshotDate: active.snapshot,
+                    loadedRecords: active.records.length,
+                    sourceTotal: snapshotSourceTotal(active),
+                  }
+                : {}),
               ...(scope === 'search'
                 ? { query, mode: effectiveMode, order: sort, rankedLimit: smartMode ? 100 : undefined }
                 : {}),
@@ -1706,6 +1788,7 @@
     <button class="brand" onclick={goHome}>Public Comment Explorer</button>
     <button
       class="menu-toggle"
+      bind:this={menuToggle}
       aria-label="Menu"
       aria-expanded={menuOpen}
       aria-controls="site-menu"
@@ -1723,6 +1806,14 @@
       >
         Saved collections
       </button>
+      <button
+        onclick={(event) => {
+          menuOpen = false
+          openInstructions(event.currentTarget)
+        }}
+      >
+        How it works
+      </button>
       <a href="./docs/" aria-label="Documentation">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
@@ -1739,6 +1830,33 @@
     </nav>
   </div>
 </header>
+<dialog
+  bind:this={instructionsDialog}
+  aria-labelledby="instructions-title"
+  class="sheet"
+  onclose={closeInstructions}
+>
+  <div class="sheet-head">
+    <h2 id="instructions-title">How Explorer works</h2>
+    <form method="dialog"><button aria-label="Close instructions">×</button></form>
+  </div>
+  <ol class="instructions">
+    <li>
+      <strong>Find a docket.</strong> Search by topic on
+      <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">Regulations.gov</a>, open a
+      result, and paste its docket or document URL into Explorer.
+    </li>
+    <li>
+      <strong>Preview or collect.</strong> Preview up to {demoLimit} comments without a key. Connect your own free
+      Regulations.gov API key to collect more.
+    </li>
+    <li>
+      <strong>Explore a snapshot.</strong> Published analyses cover the comments shown in their sample counts. You
+      can also try a fictional sample without a key.
+    </li>
+  </ol>
+  <form method="dialog" class="sheet-actions"><button class="primary">Got it</button></form>
+</dialog>
 <dialog bind:this={savedDialog} aria-labelledby="saved-title" class="sheet">
   <div class="sheet-head">
     <h2 id="saved-title">Saved collections</h2>
@@ -1819,7 +1937,7 @@
   {/if}
   {#if !dataset}
     <section class="hero" id="find-regulation">
-      <h1>Search and analyze public comments on federal rules</h1>
+      <h1>Explore public comments on federal rules</h1>
       {#if pendingLink}
         <p role="status">
           {#if checkingCollectionCache}<LoadingIndicator />{/if}
@@ -1836,11 +1954,16 @@
         }}
       >
         <label>
-          <span class="sr-only">Docket ID, document ID, or Regulations.gov URL</span>
+          <span>Docket ID, document ID, or Regulations.gov URL</span>
           <input
+            id="docket-reference"
             bind:value={input}
             placeholder="Enter a docket ID or Regulations.gov URL"
             oninput={() => {
+              if (latestScope || pendingLink) {
+                limit = 500
+                since = ''
+              }
               latestScope = false
               pendingLink = undefined
               checkingCollectionCache = false
@@ -1856,9 +1979,16 @@
           {#if resolving}<LoadingIndicator />{/if}
           {resolving ? 'Finding regulation…' : 'Open docket →'}
         </button>
+        <button id="open-help" type="button" onclick={(event) => openInstructions(event.currentTarget)}>
+          How it works
+        </button>
       </form>
+      <p class="hero-search-help small">
+        <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
+          Find a docket by topic on Regulations.gov
+        </a>. Copy the docket or document URL back here.
+      </p>
       <div class="hero-links">
-        <a href="https://www.regulations.gov/search">Find a docket</a>
         <button class="link" onclick={() => fileInput.click()}>Import data</button>
         {#if !sample}<button class="link" onclick={openExample}>Try a sample</button>{/if}
       </div>
@@ -1869,13 +1999,15 @@
         <div class="resolved">
           <h3>{source.title}</h3>
           <p><a href={source.url}>Open official {source.kind}</a></p>
-          <p class="muted">
-            The demo key supports small live collections. Connect a personal API key to collect more records.
-          </p>
+          {#if !hasPersonalKey}<p class="muted">
+              {canPreview
+                ? `Preview up to ${previewLimit} comments without a key. The request limit may give you fewer.`
+                : 'This collection requires a personal Regulations.gov API key.'}
+            </p>{/if}
           <form
             onsubmit={(event) => {
               event.preventDefault()
-              void collect()
+              if (hasPersonalKey) void collect()
             }}
           >
             <div class="controls">
@@ -1892,7 +2024,7 @@
                     </option>{/if}
                 </select>
               </label>
-              {#if !latestScope}<label>
+              {#if !latestScope && (hasPersonalKey || pendingLink)}<label>
                   Record limit <input
                     type="number"
                     min="1"
@@ -1924,15 +2056,27 @@
                   ? 'A full collection may take time and use substantial API quota and device storage.'
                   : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
               </p>{/if}
-            <button class="primary" disabled={busy || checkingCollectionCache}>
-              {needsConfirm
-                ? 'Confirm collection'
-                : pendingLink
-                  ? 'Download comments'
-                  : latestScope
-                    ? 'Collect latest full dataset'
-                    : 'Start collection'}
-            </button>
+            <div class="controls">
+              {#if hasPersonalKey}
+                <button class="primary" disabled={busy || checkingCollectionCache}>
+                  {needsConfirm ? 'Confirm collection' : 'Collect comments'}
+                </button>
+              {:else}
+                {#if canPreview}
+                  <button
+                    class="primary"
+                    type="button"
+                    disabled={busy || checkingCollectionCache}
+                    onclick={() => void collect(false, true)}
+                  >
+                    Preview a few comments
+                  </button>
+                {/if}
+                <button type="button" onclick={connectPersonalKey}>
+                  Connect API key to collect comments
+                </button>
+              {/if}
+            </div>
           </form>
         </div>
       {/if}
@@ -1970,25 +2114,41 @@
   {/if}
 
   {#if busy || issue}
+    {const isPreview = $derived(request?.preview ?? activeCollection?.preview)}
     <section class="progress" aria-label="Collection progress" id="collection-progress" tabindex="-1">
       {#if busy}
         <p role="status">
           <LoadingIndicator />
           {expected
-            ? `${collected} collected · ${expected} API-reported public records`
+            ? `${collected.toLocaleString()} loaded · ${expected.toLocaleString()} API-reported public comments on this document`
             : collected
-              ? `${collected} records collected`
+              ? loadedCommentCount
               : activity}{stage ? ` · ${stages[stage]}` : ''}
         </p>
         {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
           ></progress>{/if}
-        <button onclick={stop} disabled={savingRefresh}>Pause collection</button>
+        <button onclick={stop} disabled={savingRefresh}>
+          {isPreview ? 'Pause preview' : 'Pause collection'}
+        </button>
       {:else}
-        <p role="status">{dataset?.partial ? `${collected} collected so far · ` : ''}{issue}</p>
+        <p role="status">
+          {dataset?.partial || isPreview ? `${loadedCommentCount} · ` : ''}{issue}
+        </p>
         <div class="controls">
-          {#if request}<button onclick={() => void collect(true)}>
-              {collected ? 'Resume collection' : 'Retry collection'}
-            </button>{/if}
+          {#if request}
+            <button onclick={() => void collect(true)}>
+              {isPreview
+                ? collected
+                  ? 'Resume preview'
+                  : 'Retry preview'
+                : collected
+                  ? 'Resume collection'
+                  : 'Retry collection'}
+            </button>
+          {/if}
+          {#if isPreview && (dataset?.source || request?.source.url)}
+            <a href={dataset?.source || request?.source.url}>Continue reading on Regulations.gov</a>
+          {/if}
           {#if dataset}<button class="link" onclick={showComments}>Search collected comments</button>{/if}
         </div>
       {/if}
@@ -2042,11 +2202,16 @@
           {dataset.origin === 'synthetic'
             ? 'Synthetic example'
             : dataset.origin === 'live'
-              ? 'Current collection'
+              ? activeCollection?.preview
+                ? 'Free preview'
+                : 'Current collection'
               : dataset.origin === 'snapshot'
                 ? 'Published snapshot'
                 : 'Local import'}
-          · {records.length.toLocaleString()} loaded comments{#if dataset.snapshot}
+          · {snapshotCoverage ?? `${records.length.toLocaleString()} loaded comments`}
+          {#if dataset.origin === 'live' && expected}
+            · {expected.toLocaleString()} API-reported public comments on this document
+          {/if}{#if dataset.snapshot}
             <span>
               &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
             </span>{/if}{dataset.partial ? ' · Partial collection' : ''}
@@ -2061,8 +2226,13 @@
         {/if}
         {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
           <p>
-            Collect this document’s current public records. A personal API key is required. Large collections
-            can take time and use substantial quota and storage.
+            This collects current public comments on this document only, up to 100,000 records.
+            {#if snapshotTotal !== undefined}
+              The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
+            {:else}
+              The current total is unavailable.
+            {/if}
+            A personal API key is required. Large collections can take time and use substantial quota and storage.
           </p>
           <label class="check">
             <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
@@ -2075,14 +2245,22 @@
             >
               Confirm collection
             </button>
+            {#if !hasPersonalKey}
+              <button onclick={connectPersonalKey}>Connect API key</button>
+            {/if}
             <button onclick={() => (latestScope = false)}>Keep browsing</button>
           </div>
         {:else if dataset.origin === 'snapshot' && dataset.source && !request}
           <button disabled={busy} onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}>
-            Get latest full dataset
+            Get latest comments for this document
           </button>
         {/if}
-        {#if activeCollection}
+        {#if activeCollection?.preview && !busy}
+          <button onclick={() => void collectMoreFromPreview()}>
+            {hasPersonalKey ? 'Set up a larger collection' : 'Connect an API key to collect more'}
+          </button>
+        {/if}
+        {#if activeCollection && !activeCollection.preview}
           <div class="controls">
             <button disabled={busy} onclick={() => void refreshCollection()}>Refresh data</button>
             <span role="status">{refreshStatus || (updatesAvailable ? 'Updates available' : '')}</span>
@@ -2183,7 +2361,11 @@
         <h2 id="export-title">Export comments</h2>
         <form method="dialog"><button aria-label="Close export">×</button></form>
       </div>
-      {#if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
+      {#if snapshotCoverage}
+        <p class="muted small">{snapshotCoverage}. This export covers loaded snapshot records.</p>
+      {:else if activeCollection?.preview}
+        <p class="muted small">This export covers comments loaded in the free preview.</p>
+      {:else if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
       {#if view !== 'Comments' && query.trim()}
         <p class="small muted">To export search matches for “{query}”, open Comments.</p>
       {/if}
@@ -2433,9 +2615,7 @@
               <p class="finding-context">
                 {filters.length
                   ? `Filtered selection · ${matched.length.toLocaleString()} submissions`
-                  : dataset.partial
-                    ? 'Partial collection'
-                    : 'In this collection'}
+                  : (snapshotCoverage ?? (dataset.partial ? 'Partial collection' : 'In this collection'))}
               </p>
               <h2 id="overview-heading" tabindex="-1">{headline.text}</h2>
               {#if headline.excerpt}<blockquote>“{headline.excerpt}”</blockquote>{/if}
