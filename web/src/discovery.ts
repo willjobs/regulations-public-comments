@@ -38,6 +38,7 @@ export type Featured = {
   agency: string
   date: string
   records: number
+  sourceTotal?: number
   insight: string
   sha256: string
 }
@@ -125,6 +126,7 @@ export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
         !nonempty(row.agency) ||
         !validDate(row.date) ||
         !count(row.records) ||
+        (row.sourceTotal !== undefined && (!count(row.sourceTotal) || row.sourceTotal < row.records)) ||
         !nonempty(row.insight) ||
         !/^[0-9a-f]{64}$/.test(row.sha256),
     ) ||
@@ -150,6 +152,7 @@ export async function loadPublishedSnapshot(item?: Featured, signal?: AbortSigna
     (loaded.source !== `${official}/document/${item.document}` ||
       loaded.snapshot !== item.date ||
       loaded.records.length !== item.records ||
+      (item.sourceTotal !== undefined && loaded.provenance?.sourceTotal !== item.sourceTotal) ||
       loaded.title !== item.title)
   )
     throw new Error('Invalid featured snapshot metadata')

@@ -61,6 +61,7 @@ def load_package(path):
                 or dataset["title"] != entry["title"]
                 or dataset["snapshot"] != entry["date"]
                 or not 1 <= len(dataset["records"]) == entry["records"] <= 500
+                or entry.get("sourceTotal") != dataset["provenance"].get("sourceTotal")
             ):
                 raise ValueError("Featured snapshot metadata mismatch")
             assets.append((entry, raw))
@@ -169,6 +170,11 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                         "agency": candidate["agency"],
                         "date": dataset["snapshot"],
                         "records": len(dataset["records"]),
+                        **(
+                            {"sourceTotal": dataset["provenance"]["sourceTotal"]}
+                            if "sourceTotal" in dataset["provenance"]
+                            else {}
+                        ),
                         "insight": insight,
                         "sha256": hashlib.sha256(raw).hexdigest(),
                         "inputFingerprint": fingerprint,

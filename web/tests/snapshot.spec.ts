@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { readSnapshot } from '../src/snapshot'
 
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
+})
+
 test('published snapshot opens and exports without starting Python or calling the API', async ({ page }) => {
   test.skip(
     process.env.EXPLORER_TEST_SNAPSHOT !== '1',

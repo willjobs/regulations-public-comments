@@ -264,6 +264,11 @@ def featured(public):
                 "agency": entry["agency"],
                 "date": dataset["snapshot"],
                 "records": len(dataset["records"]),
+                **(
+                    {"sourceTotal": dataset["provenance"]["sourceTotal"]}
+                    if "sourceTotal" in dataset.get("provenance", {})
+                    else {}
+                ),
                 "insight": entry["insight"],
                 "sha256": digest,
             }

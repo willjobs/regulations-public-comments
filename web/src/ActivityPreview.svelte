@@ -1,7 +1,15 @@
 <script lang="ts">
   import type { CommentRecord } from './contracts'
 
-  let { records, openPeak }: { records: CommentRecord[]; openPeak?: (day: string) => void } = $props()
+  let {
+    records,
+    openPeak,
+    coverage,
+  }: {
+    records: CommentRecord[]
+    openPeak?: (day: string) => void
+    coverage?: string
+  } = $props()
   let canvas = $state<HTMLCanvasElement>()
   let width = $state(0)
   let height = $state(0)
@@ -54,7 +62,10 @@
 
 {#if bins}
   <figure class="activity-preview">
-    <figcaption>Posted comments · {bins.interval === 1 ? 'Daily' : `${bins.interval}-day bins`}</figcaption>
+    <figcaption>
+      Posted comments · {bins.interval === 1 ? 'Daily' : `${bins.interval}-day bins`}
+      {#if coverage}<span class="small muted activity-coverage">{coverage}</span>{/if}
+    </figcaption>
     <div
       class="activity-graphic"
       bind:clientWidth={width}

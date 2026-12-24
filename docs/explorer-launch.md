@@ -84,7 +84,7 @@ feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
 including retries, and 1,500 seconds of collection and analysis. The workflow leaves time for
 upload and deploy. A code-only build restores the latest available verified feed.
 
-Discover dockets continues to consider up to 40 source documents from recent proposed
+Recent docket highlights considers up to 40 source documents from recent proposed
 rules, recent submissions, and retained candidates. Active ranks
 by records posted in the latest seven completed UTC days. Emerging compares the
 preceding seven days and requires at least 25 recent records and an increase of 15.
@@ -114,10 +114,15 @@ claim about opinion or submitter diversity.
 
 ### Opening a discussion
 
+On a first visit, the Explorer opens a short guide. Use **How it works** to reopen it.
+To find a topic, search Regulations.gov and paste a docket or document URL into the
+Explorer. You can explicitly preview up to four comments without a personal key.
+The preview can stop earlier if it reaches its request limit.
+
 Featured analyses open on Overview. Ranked discussions with a published snapshot open on Comments.
 The snapshot loads precomputed analytics without an API key or browser collection.
 Other ranked discussions are listed separately with links to Regulations.gov.
-**Get latest full dataset** is a separate action on an open snapshot that uses a
+**Get latest comments for this document** is a separate action on an open snapshot that uses a
 personal key to fetch current records. The homepage shows the synthetic example
 when real discovery and featured entries are unavailable. Existing example links still work.
 
@@ -173,7 +178,7 @@ featured analyses. The legacy `EXPLORER_FEATURED_SNAPSHOTS` variable remains a f
 when the workflow has no automatic package. The separate single-example configuration
 still works.
 
-**Explore analysis** opens precomputed views without a key. **Get latest full dataset**
+**Explore analysis** opens precomputed views without a key. **Get latest comments for this document**
 opens collection for the same document, requires the visitor’s personal key, and attempts
 the full public inventory up to the browser’s 100,000-record limit. The collection starts
 from the source because featured snapshots can omit records. Local progress can

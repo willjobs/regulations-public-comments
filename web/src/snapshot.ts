@@ -29,6 +29,7 @@ function provenance(value: unknown, records: number): boolean {
     keys(value, [
       'scope',
       'recordLimit',
+      'sourceTotal',
       'truncated',
       'excludedWithdrawalStatus',
       'excludedContactPatterns',
@@ -41,6 +42,9 @@ function provenance(value: unknown, records: number): boolean {
     ]) &&
     value.scope === 'document' &&
     integer(value.recordLimit, records, 500) &&
+    (value.sourceTotal === undefined ||
+      (integer(value.sourceTotal, records, Number.MAX_SAFE_INTEGER) &&
+        value.sourceTotal >= Number(value.recordLimit))) &&
     typeof value.truncated === 'boolean' &&
     integer(value.excludedWithdrawalStatus, 0, value.recordLimit - records) &&
     integer(value.excludedContactPatterns, 0, value.recordLimit - records - value.excludedWithdrawalStatus) &&
