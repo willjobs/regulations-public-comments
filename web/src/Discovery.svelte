@@ -152,7 +152,7 @@
     </div>
     <p class="small muted discovery-date">
       Seven-day window ending before {feed.endExclusive} UTC
-      {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
+      {#if Date.now() - Date.parse(feed.generatedAt) > 8 * 86400000}
         · Feed may be out of date{/if}
     </p>
     {#if featuredPending}

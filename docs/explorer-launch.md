@@ -77,26 +77,31 @@ The harness recorded zero main-thread tasks of at least 50 ms while its worker r
 
 ## Discovery refresh and featured analyses
 
-The Pages workflow refreshes discovery daily at 13:24 UTC. To refresh immediately, dispatch
+The Pages workflow refreshes discovery Mondays at 13:24 UTC. To refresh immediately, dispatch
 **Documentation and Explorer Pages** on `master` with **Refresh the Regulations.gov discovery
 feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
 `EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 600 requests,
 including retries, and 1,500 seconds of collection and analysis. The workflow leaves time for
 upload and deploy. A code-only build restores the latest available verified feed.
 
-Each refresh observes up to 40 documents found through recent proposed rules, recent public
-activity, and retained candidates. The feed identifies each result as a single official
-document. Active ranks by records posted in the latest seven completed UTC days. Emerging
-compares the preceding seven days and requires at least 25 recent records and an increase
-of 15. A zero baseline appears as new activity. The list covers the observed candidates.
-The 30-day daily count series is recalculated so source corrections can be reflected.
+Discover dockets continues to consider up to 40 source documents from recent proposed
+rules, recent submissions, and retained candidates. Active ranks
+by records posted in the latest seven completed UTC days. Emerging compares the
+preceding seven days and requires at least 25 recent records and an increase of 15.
+The 30-day daily count series is recalculated to reflect source corrections.
 
-Deep collection polls complete comment inventories for manageable documents, rotates detail
-requests across up to 15 selected scopes, retains at most 20 detail corpora, and reuses details whose API modification
-timestamps match. Scopes above 3,000 public records are paused for text analysis. Activity
-can still qualify if the entire recent metadata window is available. A failed detail fetch
-does not confirm a withdrawal. A successful reconciled inventory removes records no longer
-listed, and a detail explicitly marked withdrawn is excluded from text analysis.
+Featured analysis checks four source documents from 2026 dockets at APHIS, BLM, ICE,
+and NOAA. Each document had at least 5,000 posted comments when selected. It targets
+500 records per document across up to five posting-date windows. It fills spare slots from the oldest remaining records when
+some windows have too few comments. Published totals can be lower after withdrawal
+and contact filtering. Discovery reuses details whose API revisions match, finishes
+one sample at a time, and resumes unfinished samples from the checkpoint. Large-document
+samples are excluded from the corpus-wide repeat and diversity rankings.
+
+An initial run can collect one sample within the 600-request budget if API access and
+runtime allow. Four cold samples take 2,000 detail requests plus listings and retries,
+so allow at least four runs at the default budget. Routine weekly runs reuse unchanged
+records. A full detail backfill of the selected documents would require 33,359 requests.
 
 Repeated messages divides the number of records in verified repeat groups, including
 representatives, by all records with analyzable comment or attachment text. The minimum is 100 analyzable
@@ -118,15 +123,13 @@ when real discovery and featured entries are unavailable. Existing example links
 
 ### Automatic featured analyses
 
-The daily discovery workflow automatically prepares and publishes up to five featured
-analyses using the existing `REGULATIONS_GOV_API_KEY` repository secret. It selects
-documents with 1–500 public records whose complete inventory was reconciled on that run,
-preferring a spread of agencies. The preparation step applies the existing withdrawal
+The weekly workflow prepares featured analyses for the curated documents using the
+existing `REGULATIONS_GOV_API_KEY` repository secret. Each snapshot identifies the
+sample size and the full document count. Preparation applies the existing withdrawal
 and email/phone pattern filters, omits submitter fields and attachment URLs, and
-publishes snapshots with analyzable text and a usable PCA map. Repeat groups and
-topics appear when the records support them. The contact checks apply to the combined text.
-The filters are partial. Published comment and attachment text can contain personal information, and
-older copies may remain cached after replacement or removal.
+publishes snapshots with analyzable text and a usable PCA map. The filters are partial.
+Published comment and attachment text can contain personal information, and older
+copies may remain cached after replacement or removal.
 
 The scheduled refresh downloads advertised public comment attachment files from the
 [Mirrulations archive](https://registry.opendata.aws/mirrulations/) without an API key.
@@ -161,7 +164,7 @@ feed and eligible featured snapshots.
 Featured preparation uses the checkpoint and makes no extra API requests. It reuses
 unchanged snapshots and any matching passage vectors. When a document changes, its old
 snapshot is omitted until a new eligible snapshot is ready. Code-only deployments can
-reuse a verified package for up to two days. The Pages build checks each snapshot hash
+reuse a verified package for up to 14 days. The Pages build checks each snapshot hash
 and metadata before staging. Eligible snapshots appear as backfills complete. A run
 with no eligible snapshots leaves the discovery feed and example available.
 

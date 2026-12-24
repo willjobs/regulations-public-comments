@@ -57,6 +57,7 @@ def prepare_rows(
     *,
     collection_seconds=0,
     reconciled=False,
+    source_total=None,
     cache=None,
     cancelled=None,
 ):
@@ -155,7 +156,10 @@ def prepare_rows(
             "description": (
                 f"{len(records)} public submissions collected on {date} from one document in {docket}. "
                 + (
-                    "The public document inventory was reconciled before publication. "
+                    f"The analysis samples {limit:,} of {source_total:,} published submissions, "
+                    "drawn from date windows across the posting period for this document. "
+                    if source_total is not None
+                    else "The public document inventory was reconciled before publication. "
                     if reconciled
                     else f"Collection visited up to the first {limit} detail records in API traversal order. "
                 )
@@ -180,7 +184,8 @@ def prepare_rows(
             "provenance": {
                 "scope": "document",
                 "recordLimit": limit,
-                "truncated": len(rows) > limit,
+                "truncated": len(rows) > limit
+                or (source_total is not None and source_total > limit),
                 "excludedWithdrawalStatus": min(len(rows), limit) - len(public),
                 "excludedContactPatterns": len(public) - len(included),
                 "analysisFingerprint": result.analysis_fingerprint,

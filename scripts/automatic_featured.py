@@ -19,7 +19,7 @@ from refresh_discovery import DOCUMENT_ID, file_digest
 from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvider
 
 MAX_FEATURED = 5
-MAX_AGE = timedelta(days=2)
+MAX_AGE = timedelta(days=14)
 
 
 def load_package(path):
@@ -107,7 +107,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             if len(key) > 64 or not DOCUMENT_ID.fullmatch(document):
                 continue
             stored = list(rows_with_attachment_text(db, document))
-            if len(stored) != candidate["total"] or not all(
+            if len(stored) != candidate.get("sampleLimit", candidate["total"]) or not all(
                 revision and re.fullmatch(r"[A-Z0-9-]+", identifier)
                 for identifier, revision, _ in stored
             ):
@@ -137,6 +137,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                     [row for _, _, row in stored],
                     provider,
                     reconciled=True,
+                    source_total=candidate["total"] if "sampleLimit" in candidate else None,
                     cache=vectors,
                     cancelled=lambda: time.monotonic() >= deadline,
                 )

@@ -801,3 +801,101 @@ def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypat
         feed = tmp_path / "discovery.json"
         feed.write_text("{}")
         verify_upload(tmp_path, feed, tmp_path / "featured.zip")
+
+
+def test_incomplete_feed_with_no_candidates_can_restore_curated_progress():
+    import json
+
+    import pytest
+    from discovery_assets import validate_feed
+    from refresh_discovery import CATEGORIES
+
+    feed = {
+        "schemaVersion": 1,
+        "candidateCount": 0,
+        "incompleteRefresh": True,
+        "categories": {category: [] for category in CATEGORIES},
+    }
+    assert validate_feed(json.dumps(feed)) == feed
+    feed["incompleteRefresh"] = False
+    with pytest.raises(ValueError, match="Invalid discovery feed"):
+        validate_feed(json.dumps(feed))
+
+
+def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatch):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    import refresh_discovery as pipeline
+
+    candidates = pipeline.CURATED_DOCUMENTS[:2]
+    headers = [
+        {
+            "id": f"SYN-{index}",
+            "attributes": {
+                "lastModifiedDate": "2026-12-20",
+                "postedDate": f"2026-12-{10 + index // 500:02}T05:00:00Z",
+            },
+        }
+        for index in range(5000)
+    ]
+    calls = []
+
+    class Client:
+        def __init__(self):
+            self.budget = SimpleNamespace(limit=550, used=0, deadline=time.monotonic() + 120)
+
+        def _fetch_detail(self, _collection, key, *_args, **_kwargs):
+            if self.budget.used >= self.budget.limit:
+                raise pipeline.BudgetExceeded
+            self.budget.used += 1
+            calls.append(key)
+            return {"commentId": key}
+
+        def get_request_json(self, _endpoint, params):
+            size, number = params["page[size]"], params["page[number]"]
+            rows = headers
+            if lower := params.get("filter[postedDate][ge]"):
+                upper = params["filter[postedDate][le]"]
+                rows = [
+                    row for row in rows if lower <= row["attributes"]["postedDate"][:10] <= upper
+                ]
+            if params["sort"].startswith("-"):
+                rows = rows[::-1]
+            start = size * (number - 1)
+            return {
+                "data": rows[start : start + size],
+                "meta": {"totalElements": len(rows), "lastPage": False, "pageNumber": number},
+            }
+
+    monkeypatch.setattr(pipeline, "CURATED_DOCUMENTS", candidates)
+    broad = [
+        {"id": f"SYN-2026-000{i}-0001", "objectId": str(i), "scope": "document"} for i in range(6)
+    ]
+    monkeypatch.setattr(pipeline, "initial_candidates", lambda *_: broad)
+    monkeypatch.setattr(
+        pipeline,
+        "activity_inventory",
+        lambda *_: (5000, [{"attributes": {"postedDate": "2026-12-20T04:00:00Z"}}]),
+    )
+    with closing(sqlite3.connect(":memory:")) as db:
+        pipeline.schema(db)
+        client = Client()
+        featured = pipeline.refresh_curated(client, db)
+        feed = pipeline.refresh(client, db, date(2026, 12, 21), None, featured_scopes=featured)
+        assert feed["candidateCount"] == 6
+        assert len(feed["categories"]["active"]) == 5
+        assert {entry["id"] for entry in feed["categories"]["active"]} <= {
+            candidate["id"] for candidate in broad
+        }
+        assert len(featured) == 1
+        assert featured[0]["total"] == 5000
+        assert featured[0]["sampleLimit"] == 500
+        expected = [f"SYN-{n}" for start in range(0, 5000, 1000) for n in range(start, start + 100)]
+        assert calls == expected
+
+        featured = pipeline.refresh_curated(Client(), db)
+        assert calls == expected * 2
+        assert {scope["id"] for scope in featured} == {document for document, *_ in candidates}
