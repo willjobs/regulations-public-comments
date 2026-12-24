@@ -29,4 +29,4 @@ export interface Command extends Job {
   payload: unknown
 }
 
-export type Reply = Job & ({ progress: string } | { result: unknown } | { error: string })
+export type Reply = Job & ({ progress: string } | { result: unknown } | { error: string; fatal?: true })

@@ -12,20 +12,21 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const web = fileURLToPath(new URL('../', import.meta.url))
-const runtime = join(web, 'public', 'runtime')
 const pyodide = join(web, 'node_modules', 'pyodide')
+const { version } = JSON.parse(readFileSync(join(pyodide, 'package.json'), 'utf8'))
+const runtime = join(web, 'public', 'runtime', version)
 mkdirSync(runtime, { recursive: true })
 const lock = JSON.parse(readFileSync(join(pyodide, 'pyodide-lock.json'), 'utf8'))
 for (const name of [
   'pyodide.mjs',
-  'pyodide.asm.js',
+  'pyodide.asm.mjs',
   'pyodide.asm.wasm',
   'pyodide-lock.json',
   'python_stdlib.zip',
 ]) {
   copyFileSync(join(pyodide, name), join(runtime, name))
 }
-const packages = ['sqlite3', 'micropip', 'requests', 'tzdata', 'numpy', 'scikit-learn']
+const packages = ['micropip', 'requests', 'tzdata', 'numpy', 'scikit-learn']
 const prepared = new Set()
 
 function download(url, name) {
@@ -40,15 +41,10 @@ function prepare(name) {
   prepared.add(name)
   const entry = lock.packages[name]
   entry.depends.forEach(prepare)
-  download('https://cdn.jsdelivr.net/pyodide/v0.28.3/full/' + entry.file_name, entry.file_name)
+  download(`https://cdn.jsdelivr.net/pyodide/v${version}/full/${entry.file_name}`, entry.file_name)
 }
 packages.forEach(prepare)
 
-const requests = 'requests-2.32.5-py3-none-any.whl'
-if (!existsSync(join(runtime, requests))) {
-  const metadata = JSON.parse(execFileSync('curl', ['-fsSL', 'https://pypi.org/pypi/requests/2.32.5/json']))
-  download(metadata.urls.find((asset) => asset.filename === requests).url, requests)
-}
 const wheels = join(web, '..', 'build', 'explorer-wheel')
 execFileSync('uv', ['build', '--wheel', '--out-dir', wheels], { cwd: join(web, '..'), stdio: 'inherit' })
 const wheelBuild = readdirSync(wheels).filter((name) => name.endsWith('.whl'))
@@ -56,7 +52,7 @@ if (wheelBuild.length !== 1)
   throw new Error('Expected one built package wheel. Clear build/explorer-wheel before rebuilding.')
 const [wheel] = wheelBuild
 copyFileSync(join(wheels, wheel), join(runtime, wheel))
-writeFileSync(join(runtime, 'manifest.json'), JSON.stringify({ wheel, requests, packages }))
+writeFileSync(join(runtime, 'manifest.json'), JSON.stringify({ wheel, packages }))
 
 const model = join(runtime, 'models', 'minilm')
 mkdirSync(join(model, 'onnx'), { recursive: true })

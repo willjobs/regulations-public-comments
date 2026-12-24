@@ -5,6 +5,8 @@ import { svelteTesting } from '@testing-library/svelte/vite'
 
 import { readSnapshot, snapshotFilename } from './src/snapshot.ts'
 
+const { dependencies } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+
 export default defineConfig(() => {
   const file = new URL('./public/' + snapshotFilename, import.meta.url)
   const hasSnapshot = existsSync(file)
@@ -13,7 +15,10 @@ export default defineConfig(() => {
     readSnapshot(JSON.parse(readFileSync(file, 'utf8')))
   }
   return {
-    define: { 'import.meta.env.EXPLORER_HAS_SNAPSHOT': hasSnapshot },
+    define: {
+      'import.meta.env.EXPLORER_HAS_SNAPSHOT': hasSnapshot,
+      'import.meta.env.EXPLORER_PYODIDE_VERSION': JSON.stringify(dependencies.pyodide),
+    },
     base: './',
     plugins: [svelte({ preprocess: vitePreprocess() }), svelteTesting()],
     test: { environment: 'jsdom', include: ['tests/**/*.test.ts'] },

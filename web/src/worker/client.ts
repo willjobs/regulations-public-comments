@@ -30,6 +30,10 @@ export class WorkerClient {
         job.progress?.(data.progress)
         return
       }
+      if ('error' in data && data.fatal) {
+        this.close(data.error)
+        return
+      }
       this.pending.delete(data.job)
       if ('error' in data) job.reject(new Error(data.error))
       else job.resolve(data.result)
@@ -49,7 +53,10 @@ export class WorkerClient {
       job,
       action,
       payload,
-      runtime: new URL('runtime/', new URL(import.meta.env.BASE_URL, document.baseURI)).href,
+      runtime: new URL(
+        `runtime/${import.meta.env.EXPLORER_PYODIDE_VERSION}/`,
+        new URL(import.meta.env.BASE_URL, document.baseURI),
+      ).href,
     }
     return new Promise((resolve, reject) => {
       this.pending.set(job, { resolve: (result) => resolve(result as T), reject, progress, revision })
