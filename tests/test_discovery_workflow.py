@@ -803,6 +803,25 @@ def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypat
         verify_upload(tmp_path, feed, tmp_path / "featured.zip")
 
 
+def test_incomplete_feed_with_no_candidates_can_restore_curated_progress():
+    import json
+
+    import pytest
+    from discovery_assets import validate_feed
+    from refresh_discovery import CATEGORIES
+
+    feed = {
+        "schemaVersion": 1,
+        "candidateCount": 0,
+        "incompleteRefresh": True,
+        "categories": {category: [] for category in CATEGORIES},
+    }
+    assert validate_feed(json.dumps(feed)) == feed
+    feed["incompleteRefresh"] = False
+    with pytest.raises(ValueError, match="Invalid discovery feed"):
+        validate_feed(json.dumps(feed))
+
+
 def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatch):
     import sqlite3
     import time

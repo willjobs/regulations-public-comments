@@ -36,9 +36,12 @@ def read_member(archive, name, limit):
 
 def validate_feed(raw):
     feed = json.loads(raw)
+    candidate_count = feed.get("candidateCount")
     if (
         feed.get("schemaVersion") != 1
-        or not feed.get("candidateCount")
+        or type(candidate_count) is not int
+        or candidate_count < 0
+        or (candidate_count == 0 and feed.get("incompleteRefresh") is not True)
         or set(feed.get("categories", {})) != {"active", "emerging", "repeated", "diverse"}
     ):
         raise ValueError("Invalid discovery feed")
