@@ -1,12 +1,157 @@
 [
   {
-    "document": "APHIS-2026-1387-0001",
+    "document": "DEA-2024-0059-0001",
+    "agency": "DEA",
+    "title": "Moving marijuana to a less restricted drug schedule"
+  },
+  {
+    "document": "FTC-2023-0007-0001",
+    "agency": "FTC",
+    "title": "Banning noncompete clauses in job contracts"
+  },
+  {
+    "document": "DOT-OST-2018-0068-12959",
+    "agency": "DOT",
+    "title": "Service animals on airplanes"
+  },
+  {
+    "document": "FAA-2019-1100-0001",
+    "agency": "FAA",
+    "title": "Remote identification for drones"
+  },
+  {
+    "document": "FWS-HQ-IA-2021-0099-1761",
+    "agency": "FWS",
+    "title": "African elephant protections and trophy imports"
+  },
+  {
+    "document": "FNA-2026-0661-0001",
+    "agency": "FNA",
+    "title": "SNAP (food stamp) eligibility rules"
+  },
+  {
+    "document": "DEA-2023-0029-0001",
+    "agency": "DEA",
+    "title": "Prescribing controlled drugs by telehealth"
+  },
+  {
+    "document": "CMS-2023-0144-0001",
+    "agency": "CMS",
+    "title": "Minimum staffing in nursing homes"
+  },
+  {
+    "document": "OSHA-2021-0009-4761",
+    "agency": "OSHA",
+    "title": "Protecting workers from extreme heat"
+  },
+  {
+    "document": "NOAA-NMFS-2022-0022-0005",
+    "agency": "NOAA",
+    "title": "Ship speed limits to protect right whales"
+  },
+  {
+    "document": "ICEB-2025-0001-0001",
+    "agency": "ICEB",
+    "title": "Time limits on student and exchange visas"
+  },
+  {
+    "document": "USCIS-2025-0040-0001",
+    "agency": "USCIS",
+    "title": "Changing how H-1B visa lottery picks are made"
+  },
+  {
+    "document": "BLM-2026-0298-0001",
+    "agency": "BLM",
+    "title": "How the Bureau of Land Management plans land use"
+  },
+  {
+    "document": "OPM-2025-0004-0001",
+    "agency": "OPM",
+    "title": "Job protections for federal civil servants"
+  },
+  {
+    "document": "ED-2025-OPE-0944-0001",
+    "agency": "ED",
+    "title": "Federal student loan limits and repayment"
+  },
+  {
+    "document": "WHD-2022-0003-0001",
+    "agency": "WHD",
+    "title": "Who counts as an independent contractor"
+  },
+  {
+    "document": "NHTSA-2022-0079-0015",
+    "agency": "NHTSA",
+    "title": "Technology to prevent drunk and impaired driving"
+  },
+  {
+    "document": "IRS-2023-0041-0001",
+    "agency": "IRS",
+    "title": "Tax reporting for cryptocurrency sales"
+  },
+  {
+    "document": "COLC-2023-0006-0001",
+    "agency": "COLC",
+    "title": "Artificial intelligence and copyright"
+  },
+  {
+    "document": "FDA-2024-N-2910-0001",
+    "agency": "FDA",
+    "title": "Nutrition labels on the front of food packages"
+  },
+  {
+    "document": "HUD-2026-0199-0001",
+    "agency": "HUD",
+    "title": "Verifying immigration status for housing aid"
+  },
+  {
+    "document": "FMCSA-2022-0004-0001",
+    "agency": "FMCSA",
+    "title": "Speed limiters on large trucks"
+  },
+  {
+    "document": "VA-2025-VHA-0073-0002",
+    "agency": "VA",
+    "title": "Abortion and reproductive care at VA health services"
+  },
+  {
+    "document": "FNA-2026-0859-0001",
+    "agency": "FNA",
+    "title": "Nutrition standards for school and child care meals"
+  },
+  {
+    "document": "USCBP-2026-0298-0001",
+    "agency": "USCBP",
+    "title": "Rules for low-value imported packages"
+  },
+  {
+    "document": "APHIS-2025-1000-0001",
     "agency": "APHIS",
-    "title": "Herbicide-resistant MON 96012 cotton"
+    "title": "Care standards for breeding dogs"
   },
   {
     "document": "BLM-2026-0001-0001",
     "agency": "BLM",
-    "title": "Grazing administration regulations"
+    "title": "Livestock grazing on public lands"
+  },
+  {
+    "document": "CFTC-2026-1189-0001",
+    "agency": "CFTC",
+    "title": "Which prediction market contracts are allowed"
+  },
+  {
+    "document": "FSIS-2020-0036-0001",
+    "agency": "FSIS",
+    "title": "Labels for lab-grown meat"
+  },
+  {
+    "document": "EPA-HQ-OW-2022-0114-0027",
+    "agency": "EPA",
+    "title": "Limits on PFAS chemicals in drinking water"
+  },
+  {
+    "document": "APHIS-2026-1387-0001",
+    "agency": "APHIS",
+    "title": "Herbicide-resistant cotton"
   }
 ]
