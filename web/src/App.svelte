@@ -2484,8 +2484,7 @@
         aria-label="Active filters"
       >
         <strong aria-live="polite">
-          {matched.length.toLocaleString()} of {records.length.toLocaleString()}
-          {sampled ? 'sampled' : 'loaded'} records
+          {`${matched.length.toLocaleString()} of ${records.length.toLocaleString()} ${sampled ? 'sampled' : 'loaded'} records`}
         </strong>
         {#if query && view === 'Comments'}
           <button
