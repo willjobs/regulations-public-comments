@@ -17,7 +17,7 @@ test('published snapshot opens and exports without starting Python or calling th
   await page.getByRole('link', { name: 'Explore the analysis' }).click()
   const dataset = readSnapshot(await (await response).json())
   await expect(page.getByRole('heading', { name: dataset.title })).toBeVisible()
-  await expect(page.getByRole('link', { name: /Requested official record/ })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /Official page on Regulations.gov/ })).toHaveAttribute(
     'href',
     dataset.source!,
   )
