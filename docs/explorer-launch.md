@@ -210,8 +210,8 @@ with any change to what the analysis or the screening of comments puts out, incl
 dependency upgrade brings. To rebuild without a version change, dispatch the workflow with
 **Ignore the stored library**.
 
-A first build of the 15 listed dockets, about 300,000 comments, is estimated at about an hour on
-a four-CPU runner. A run that reuses every docket takes minutes.
+A first build of the 15 listed dockets, about 300,000 comments, is estimated at one to one and a half hours
+on a four-CPU runner. A run that reuses every docket takes minutes.
 
 An entry expires 45 days after it was last confirmed against the archive, so a docket that keeps
 failing eventually leaves the site.
