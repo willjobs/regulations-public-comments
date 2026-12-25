@@ -1,7 +1,14 @@
-import { cleanup, render, screen } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Discussion, Featured } from '../src/discovery'
-import { isReference, localMatches, onePerDocket, readDocuments, searchDocuments } from '../src/search'
+import {
+  hasCachedSearch,
+  isReference,
+  localMatches,
+  onePerDocket,
+  readDocuments,
+  searchDocuments,
+} from '../src/search'
 import TopicSearch from '../src/TopicSearch.svelte'
 
 afterEach(() => {
@@ -142,6 +149,21 @@ describe('topic search states', () => {
     render(TopicSearch, props(`synthetic ${name}`, { term: `synthetic ${name}` }))
     expect(await screen.findByText(expected)).toBeTruthy()
     expect(screen.getByRole('status').textContent).toMatch(expected)
+  })
+
+  test.each([401, 403])('says the key was not accepted after HTTP %i', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      api(() => Promise.resolve(new Response('', { status }))),
+    )
+    const values = props(`synthetic ${status}`, { term: `synthetic ${status}` })
+    render(TopicSearch, values)
+    expect(await screen.findByText('Regulations.gov did not accept the API key.')).toBeTruthy()
+    expect(screen.queryByText(/connection/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Search on Regulations.gov' })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Use your own API key' }))
+    expect(values.onconnect).toHaveBeenCalled()
+    expect(hasCachedSearch(`synthetic ${status}`)).toBe(false)
   })
 
   test('sends nothing while typing and aborts a superseded request', async () => {

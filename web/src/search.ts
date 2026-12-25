@@ -99,8 +99,11 @@ export function onePerDocket(results: DocumentResult[], featured: Featured[]) {
 }
 
 export class SearchLimitError extends Error {}
+export class SearchKeyError extends Error {}
 
 const cache = new Map<string, DocumentResult[]>()
+
+export const hasCachedSearch = (term: string) => cache.has(normalizeTerm(term))
 
 /** One search request. Successful answers are kept for the rest of the visit. */
 export async function searchDocuments(term: string, key: string, signal?: AbortSignal) {
@@ -118,6 +121,7 @@ export async function searchDocuments(term: string, key: string, signal?: AbortS
     signal,
   })
   if (response.status === 429) throw new SearchLimitError('Search limit reached')
+  if (response.status === 401 || response.status === 403) throw new SearchKeyError('API key not accepted')
   if (!response.ok) throw new Error('Search unavailable')
   const results = readDocuments(await response.json())
   cache.set(query, results)

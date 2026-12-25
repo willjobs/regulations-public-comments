@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type BrowserContext } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import type { Dataset } from '../src/contracts'
 import { readSnapshot } from '../src/snapshot'
 
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
@@ -73,7 +74,9 @@ test('discovery opens a verified featured analysis and keeps it available when p
   const title = featured.getByRole('heading', { name: snapshot.title, exact: true })
   const chart = featured.locator('.activity-preview')
   await expect(title).toBeVisible()
-  await expect(chart).toContainText('Sample of 3 from 6,452 published comments on one document')
+  await expect(chart).toContainText('Covers all 6,452 published comments')
+  await expect(chart).not.toContainText('Sample of')
+  await expect(featured).toContainText('Sample of 3 from 6,452 published comments on one document')
   const titleBounds = (await title.boundingBox())!
   const chartBounds = (await chart.boundingBox())!
   const cardBounds = (await featured.boundingBox())!
@@ -372,4 +375,151 @@ test('the title follows the view and sharing uses the preview page only for a pl
   await expect(page).toHaveTitle(`${dataset.title}: Topics | Public Comment Explorer`)
   await page.getByRole('button', { name: 'Share', exact: true }).click()
   await expect(dialog.getByRole('textbox')).toHaveValue(/view=topics/)
+})
+
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-api-key' }
+
+async function publish(context: BrowserContext, fixture: { dataset: Dataset }) {
+  const bytes = JSON.stringify(fixture)
+  const dataset = fixture.dataset
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  await context.route('**/featured.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        datasets: [
+          {
+            id: 'syn',
+            document: dataset.source!.split('/').at(-1),
+            title: dataset.title,
+            agency: 'SYN',
+            date: dataset.snapshot,
+            records: dataset.records.length,
+            sourceTotal: dataset.provenance?.sourceTotal,
+            insight: 'A fictional insight.',
+            sha256,
+          },
+        ],
+      },
+    }),
+  )
+  await context.route('**/featured/*.json', (route) => route.fulfill({ body: bytes }))
+  await context.route('**/discovery.json', (route) => route.fulfill({ status: 404 }))
+}
+
+const readFixture = async () => JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
+
+test('an older sample keeps one short note in a single column on the home page', async ({
+  page,
+  context,
+}) => {
+  const fixture = await readFixture()
+  fixture.dataset.provenance.sourceTotal = 6452
+  await publish(context, fixture)
+  await page.goto('./')
+  const featured = page.getByRole('region', { name: 'Featured analysis' })
+  await expect(featured.getByText('This older sample cannot show daily activity.')).toHaveCount(1)
+  await expect(featured.getByText(/Sample of 3 from 6,452/)).toHaveCount(1)
+  await expect(featured.locator('.activity-preview')).toHaveCount(0)
+  const card = (await featured.boundingBox())!
+  const text = (await featured.locator('.featured-details').boundingBox())!
+  expect(text.width).toBeGreaterThan(card.width * 0.85)
+})
+
+test('Back restores a home search without sending it again', async ({ page, context }) => {
+  const searches: string[] = []
+  const found = (id: string, title: string) => ({
+    id,
+    type: 'documents',
+    attributes: { title, documentType: 'Proposed Rule', docketId: id.replace(/-\d+$/, ''), agencyId: 'SYN' },
+  })
+  await context.route('https://api.regulations.gov/**', (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    if (!new URL(request.url()).searchParams.has('filter[searchTerm]'))
+      return route.fulfill({ status: 404, headers: cors })
+    searches.push(request.url())
+    return route.fulfill({
+      headers: cors,
+      json: {
+        data: [
+          found('SYN-2025-0007-0001', 'Fictional wetland rule'),
+          found('SYN_FRDOC_0001-0002', 'Fictional wetland notice'),
+        ],
+      },
+    })
+  })
+  const fixture = await readFixture()
+  fixture.dataset.title = 'Synthetic wetland analysis'
+  await publish(context, fixture)
+  await page.goto('./')
+  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  const results = page.getByRole('region', { name: 'Search results' })
+  const home = page.url()
+  await box.fill('wetland')
+  await box.press('Enter')
+  const rule = results.getByRole('button', { name: 'Fictional wetland rule' })
+  await expect(rule).toBeVisible()
+  await expect(results.getByText('Analysis available')).toBeVisible()
+  const elsewhere = results.getByRole('listitem').filter({ hasText: 'Fictional wetland notice' })
+  await expect(elsewhere).toContainText('Opens on Regulations.gov')
+  await expect(elsewhere.getByRole('link')).toHaveCount(1)
+
+  await results.getByRole('link', { name: 'Explore the analysis' }).click()
+  await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible()
+  await page.goBack()
+  await expect(box).toHaveValue('wetland')
+  await expect(rule).toBeVisible()
+  expect(page.url()).toBe(home)
+
+  await rule.click()
+  await expect(box).toHaveValue('SYN-2025-0007-0001')
+  await page.goBack()
+  await expect(box).toHaveValue('wetland')
+  await expect(rule).toBeVisible()
+  expect(searches).toHaveLength(1)
+
+  // A reload empties the cache, so the term returns but nothing is sent.
+  await page.reload()
+  await expect(box).toHaveValue('wetland')
+  await expect(results.getByRole('link', { name: 'Explore the analysis' })).toBeVisible()
+  await expect(rule).toHaveCount(0)
+  expect(searches).toHaveLength(1)
+
+  await page.getByRole('button', { name: 'Public Comment Explorer', exact: true }).click()
+  await expect(box).toHaveValue('')
+})
+
+test('a topic row opens three collapsed comments at a time', async ({ page, context }) => {
+  const fixture = await readFixture()
+  const ids = Array.from({ length: 8 }, (_, i) => `SYN-2025-0001-00${10 + i}`)
+  fixture.dataset.records = ids.map((id, i) => ({
+    ...fixture.dataset.records[0],
+    id,
+    source: `https://www.regulations.gov/comment/${id}`,
+    text: `Fictional comment ${i}. ${'The creek needs a public schedule. '.repeat(12)}`,
+    attachmentLinks: [],
+  }))
+  fixture.dataset.messages = ids.map((id, i) => ({
+    representative: id,
+    members: [id],
+    topic: 'a',
+    point: [i / 10, i / 10],
+  }))
+  fixture.dataset.topics = fixture.dataset.topics.slice(0, 1)
+  Object.assign(fixture.dataset.provenance, { recordLimit: 8, passageCount: 8 })
+  await publish(context, fixture)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=snapshot&featured=syn')
+  await page.getByRole('button', { name: 'Topics', exact: true }).click()
+  const row = page.locator('button.rank-row').first()
+  await row.click()
+  const details = page.locator('.topic-evidence')
+  await expect(details.locator('.record')).toHaveCount(3)
+  await expect(details.getByText('Read full comment')).toHaveCount(3)
+  await expect(details.getByText('Page 1')).toBeVisible()
+  await details.getByRole('button', { name: 'Next' }).click()
+  await details.getByRole('button', { name: 'Next' }).click()
+  await expect(details.locator('.record')).toHaveCount(2)
+  await expect(details.getByRole('button', { name: 'Next' })).toBeDisabled()
 })

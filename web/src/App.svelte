@@ -11,7 +11,7 @@
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
   import TopicSearch from './TopicSearch.svelte'
-  import { isReference, normalizeTerm } from './search'
+  import { hasCachedSearch, isReference, normalizeTerm } from './search'
   import Variations from './Variations.svelte'
   import { topicLabels } from './topic-labels'
   import { selectQuotes } from './quotes'
@@ -59,6 +59,8 @@
   const dayMs = 86_400_000
   const keyName = 'public-comment-explorer.api-key.v1'
   const pageSize = 10
+  // Fewer examples open under a topic row, so later topics stay within reach.
+  const inlineExamples = 3
   const stages: Record<Stage, string> = {
     loaded: 'Data loaded',
     browsing: 'Browsing and keyword search ready',
@@ -658,9 +660,27 @@
         if (dataset || snapshotLoading || pendingLink || request || missingImport || importWorker) home()
         if (spec) void openCollectionLink({ params, spec })
         else if (params.get('data') === 'live') entryError = 'This collection link is invalid.'
+        else if (!params.has('data') && history.state?.search) restoreSearch(history.state.search)
       }
     }
     lastNavigation = navigationKey
+  }
+
+  /** Remember the home search in its history entry, never in the address. */
+  function keepSearch() {
+    const search = { term: input, submitted: !!topicQuery }
+    history.replaceState({ ...history.state, search }, '')
+  }
+
+  /** Show a remembered search again. It never sends a request, so only cached results return. */
+  function restoreSearch(saved: { term: string; submitted: boolean }) {
+    resolveGeneration++
+    resolving = false
+    source = undefined
+    needsConfirm = false
+    entryError = ''
+    input = saved.term
+    topicQuery = saved.submitted && hasCachedSearch(saved.term) ? { term: saved.term } : undefined
   }
 
   async function openCollectionLink(link: NonNullable<typeof pendingLink>) {
@@ -2121,8 +2141,14 @@
           apiKey={key || 'DEMO_KEY'}
           personalKey={hasPersonalKey}
           busy={busy || snapshotLoading}
-          open={(id) => void openSnapshot(undefined, id)}
+          open={(id) => {
+            keepSearch()
+            void openSnapshot(undefined, id)
+          }}
           load={(id) => {
+            keepSearch()
+            // A lookup stays on the home page, so give Back an entry to return to.
+            history.pushState(history.state, '')
             input = id
             void resolve()
           }}
@@ -3112,7 +3138,7 @@
                     {#if query}View comments in this topic{:else}View {item.submissions}
                       {sampled}matching comments{/if}
                   </button>
-                  {@render topicDetail(item.id)}
+                  {@render topicDetail(item.id, inlineExamples, false)}
                 </div>
               {/if}
             {/each}
@@ -3227,7 +3253,7 @@
           {/if}
           {#if activeTopic && topicSummary?.submissions && !selection && topicRow !== activeTopic}
             <h3>{topicLabel(dataset, activeTopic)}</h3>
-            {@render topicDetail(activeTopic)}
+            {@render topicDetail(activeTopic, pageSize, true)}
           {/if}
         {/if}
       </section>
@@ -3433,7 +3459,10 @@
     {/if}
   {/if}
 </main>
-{#snippet topicDetail(id: string)}
+{#snippet topicDetail(id: string, size: number, expanded: boolean)}
+  <!-- A restored page number can exceed the pages at this size. -->
+  {const last = $derived(Math.max(0, Math.ceil(topicExamples.length / size) - 1))}
+  {const current = $derived(Math.min(topicPage, last))}
   <div class="controls evidence-actions">
     <button disabled={topicFilter === id} onclick={() => topic(id)}> Filter by this topic </button>
     <button
@@ -3447,22 +3476,17 @@
     </button>
   </div>
   <h3>Representative comments</h3>
-  {#each topicExamples.slice(topicPage * pageSize, (topicPage + 1) * pageSize) as record (record.id)}
+  {#each topicExamples.slice(current * size, (current + 1) * size) as record (record.id)}
     {#if !topicBasisIds.has(record.id)}<p class="muted small">
         Example from outside the current selection.
       </p>{/if}
-    <CommentCard {record} expanded />
+    <CommentCard {record} {expanded} />
   {/each}
-  {#if topicExamples.length > pageSize}
+  {#if last}
     <div class="controls pager">
-      <button disabled={!topicPage} onclick={() => topicPage--}>Previous</button><span>
-        Page {topicPage + 1}
-      </span><button
-        disabled={(topicPage + 1) * pageSize >= topicExamples.length}
-        onclick={() => topicPage++}
-      >
-        Next
-      </button>
+      <button disabled={!current} onclick={() => (topicPage = current - 1)}>Previous</button><span>
+        Page {current + 1}
+      </span><button disabled={current >= last} onclick={() => (topicPage = current + 1)}> Next </button>
     </div>
   {/if}
 {/snippet}

@@ -129,7 +129,8 @@ directly. Words are matched in the browser against published analyses and the di
 typed. Submitting sends one request to the official `/v4/documents` search for proposed rules, rules and
 notices, with 25 results grouped to one per docket. The key travels in the `X-Api-Key` header: the
 visitor's own key, or `DEMO_KEY`, whose small shared allowance is easily used up. Results are cached for
-the visit. Typing, browsing and opening snapshots send no Regulations.gov request. You can explicitly
+the visit, and Back returns to the search without sending it again. A rejected key is reported as such. Typing,
+browsing and opening snapshots send no Regulations.gov request. You can explicitly
 preview up to four comments of an unpublished document without a personal key. The preview can stop
 earlier if it reaches its request limit.
 

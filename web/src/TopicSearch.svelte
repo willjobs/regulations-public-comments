@@ -18,6 +18,7 @@
     officialSearch,
     onePerDocket,
     searchDocuments,
+    SearchKeyError,
     SearchLimitError,
     type DocumentResult,
   } from './search'
@@ -46,7 +47,7 @@
   let featured = $state.raw<Featured[]>([])
   let rows = $state.raw<Discussion[]>([])
   let results = $state.raw<DocumentResult[]>()
-  let phase = $state<'idle' | 'loading' | 'done' | 'limit' | 'failed'>('idle')
+  let phase = $state<'idle' | 'loading' | 'done' | 'limit' | 'key' | 'failed'>('idle')
 
   onMount(() => {
     const controller = new AbortController()
@@ -80,7 +81,9 @@
         phase = 'done'
       })
       .catch((error) => {
-        if (!controller.signal.aborted) phase = error instanceof SearchLimitError ? 'limit' : 'failed'
+        if (controller.signal.aborted) return
+        phase =
+          error instanceof SearchLimitError ? 'limit' : error instanceof SearchKeyError ? 'key' : 'failed'
       })
     return () => controller.abort()
   })
@@ -103,19 +106,21 @@
         ? personalKey
           ? "Your API key's request limit has been reached. Try again later or use the official search."
           : "The shared demo key's request limit has been reached. Use your own key or the official search."
-        : phase === 'failed'
-          ? 'Regulations.gov could not be searched. Check your connection or use the official search.'
-          : phase === 'done'
-            ? further.length
-              ? `${further.length} more ${further.length === 1 ? 'docket' : 'dockets'} from Regulations.gov.`
-              : remote.length
-                ? 'Regulations.gov returned no other dockets.'
-                : localCount
-                  ? 'No further results from Regulations.gov.'
-                  : 'No results. Try different words.'
-            : localCount
-              ? `${localCount} ${localCount === 1 ? 'match' : 'matches'} in Explorer. Press Search to include Regulations.gov.`
-              : '',
+        : phase === 'key'
+          ? 'Regulations.gov did not accept the API key.'
+          : phase === 'failed'
+            ? 'Regulations.gov could not be searched. Check your connection or use the official search.'
+            : phase === 'done'
+              ? further.length
+                ? `${further.length} more ${further.length === 1 ? 'docket' : 'dockets'} from Regulations.gov.`
+                : remote.length
+                  ? 'Regulations.gov returned no other dockets.'
+                  : localCount
+                    ? 'No further results from Regulations.gov.'
+                    : 'No results. Try different words.'
+              : localCount
+                ? `${localCount} ${localCount === 1 ? 'match' : 'matches'} in Explorer. Press Search to include Regulations.gov.`
+                : '',
   )
 
   function openHere(event: MouseEvent, id: string) {
@@ -138,6 +143,19 @@
   {/if}
 {/snippet}
 
+{#snippet analysisActions(analysis: Featured, document: string)}
+  <p class="analysis-actions">
+    <a
+      class="button-link primary"
+      href={analysisHref(analysis.id)}
+      onclick={(event) => openHere(event, analysis.id)}
+    >
+      Explore the analysis
+    </a>
+    {@render officialLink(document)}
+  </p>
+{/snippet}
+
 {#snippet officialLink(id: string)}
   <a class="small" href={officialDocument(id)}>Official page<span class="sr-only"> for {id}</span></a>
 {/snippet}
@@ -146,9 +164,11 @@
   <p role="status" class="small muted">
     {#if phase === 'loading'}<LoadingIndicator />{/if}{message}
   </p>
-  {#if phase === 'limit' || phase === 'failed'}
+  {#if phase === 'limit' || phase === 'key' || phase === 'failed'}
     <div class="controls">
-      {#if phase === 'limit' && !personalKey}<button onclick={onconnect}>Use your own API key</button>{/if}
+      {#if phase === 'key' || (phase === 'limit' && !personalKey)}
+        <button onclick={onconnect}>{personalKey ? 'Change API key' : 'Use your own API key'}</button>
+      {/if}
       <a href={officialSearch(term)}>Search on Regulations.gov</a>
     </div>
   {/if}
@@ -159,10 +179,11 @@
           <a class="result-title" href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>
             {item.title}
           </a>
+          <p><span class="tag">Analysis available</span></p>
           <p class="small muted">
             {item.agency} · Published snapshot {item.date}{@render details(byDocument.get(item.document))}
           </p>
-          {@render officialLink(item.document)}
+          {@render analysisActions(item, item.document)}
         </li>
       {/each}
       {#each local.others as row (row.id)}
@@ -177,6 +198,7 @@
       {#each further as item (item.id)}
         {const analysis = $derived(analysisByDocument.get(item.id))}
         {const related = $derived(analysis ? undefined : analysisByDocket.get(item.docket))}
+        {const elsewhere = $derived(!analysis && !documentPattern.test(item.id))}
         <li>
           {#if analysis}
             <a
@@ -186,21 +208,30 @@
             >
               {item.title}
             </a>
-          {:else if documentPattern.test(item.id)}
+          {:else if elsewhere}
+            <!-- Explorer cannot open this ID format, so the title goes to the official record. -->
+            <a class="result-title" href={officialDocument(item.id)}>{item.title}</a>
+          {:else}
             <button class="link result-title" disabled={busy} onclick={() => load(item.id)}>
               {item.title}
             </button>
-          {:else}
-            <!-- Explorer cannot open this ID format, so the title goes to the official record. -->
-            <a class="result-title" href={officialDocument(item.id)}>{item.title}</a>
           {/if}
-          <p class="small muted">{item.agency} · {item.docket}{@render details(item)}</p>
+          {#if analysis}<p><span class="tag">Analysis available</span></p>{/if}
+          <p class="small muted">
+            {item.agency} · {item.docket}{@render details(item)}{elsewhere
+              ? ' · Opens on Regulations.gov'
+              : ''}
+          </p>
           {#if related}
             <a class="small" href={analysisHref(related.id)} onclick={(event) => openHere(event, related.id)}>
               Explore our analysis of this docket
             </a>
           {/if}
-          {@render officialLink(item.id)}
+          {#if analysis}
+            {@render analysisActions(analysis, item.id)}
+          {:else if !elsewhere}
+            {@render officialLink(item.id)}
+          {/if}
         </li>
       {/each}
     </ol>
