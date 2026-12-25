@@ -15,7 +15,7 @@ from pathlib import Path
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
 from explorer_attachments import rows_with_attachment_text
 from prepare_explorer_snapshot import ROOT, prepare_rows
-from refresh_discovery import DOCUMENT_ID, file_digest
+from refresh_discovery import CURATED_IDS, DOCUMENT_ID, file_digest
 
 from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvider
 
@@ -126,7 +126,55 @@ def insight_for(dataset):
     return "Browse the published comments and their posting history."
 
 
+def recently(value, now):
+    try:
+        return now - MAX_AGE <= datetime.fromisoformat(value) <= now
+    except (TypeError, ValueError):
+        return False
+
+
+def agency_first(items, total, name, agency):
+    """Prefer a larger published corpus and spread coverage across agencies."""
+    remaining = sorted(items, key=lambda item: (-total(item), name(item)))
+    agencies = set()
+    ordered = []
+    for item in list(remaining):
+        if agency(item) not in agencies:
+            agencies.add(agency(item))
+            ordered.append(item)
+            remaining.remove(item)
+    return ordered + remaining
+
+
+def published_total(asset):
+    return asset[0].get("sourceTotal", asset[0]["records"])
+
+
+def carried_assets(cached, built, listed, db):
+    """Choose earlier snapshots that still stand in for documents without a new one.
+
+    A listed document must still list every comment in its snapshot, so a withdrawn or
+    removed comment retires it. The age limit is applied when the package is loaded.
+    """
+    carried = []
+    for entry, raw in cached:
+        document = entry["document"]
+        if document in built or document not in CURATED_IDS:
+            continue
+        records = {record["id"] for record in json.loads(raw)["dataset"]["records"]}
+        if document in listed and not records <= listed[document]:
+            continue
+        if any(
+            key in records and row.get("withdrawn") not in (None, False, 0, "false", "0")
+            for key, _, row in rows_with_attachment_text(db, document)
+        ):
+            continue
+        carried.append((entry, raw))
+    return carried
+
+
 def load_package(path):
+    """Read the verified assets of a package, leaving out any not verified recently."""
     if not path.is_file():
         return []
     if path.stat().st_size > MAX_FEATURED_PACKAGE:
@@ -169,7 +217,10 @@ def load_package(path):
                 or not valid_optional_fields(dataset, document)
             ):
                 raise ValueError("Featured snapshot metadata mismatch")
-            assets.append((entry, raw))
+            # Older packages record only when the whole package was verified.
+            entry.setdefault("verifiedAt", manifest["verifiedAt"])
+            if recently(entry["verifiedAt"], now):
+                assets.append((entry, raw))
         return assets
 
 
@@ -183,18 +234,15 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
         cached = {entry["id"]: (entry, raw) for entry, raw in load_package(prior)}
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         cached = {}
-    candidates = json.loads(scopes.read_bytes())
-    # Prefer a larger published corpus and spread coverage across agencies.
-    candidates.sort(key=lambda entry: (-entry["total"], entry["id"]))
-    remaining = candidates.copy()
-    agencies = set()
-    ordered = []
-    for entry in candidates:
-        if entry["agency"] not in agencies:
-            agencies.add(entry["agency"])
-            ordered.append(entry)
-            remaining.remove(entry)
-    ordered.extend(remaining)
+    scope_entries = json.loads(scopes.read_bytes())
+    # The comment IDs each document listed this run, where it could be listed.
+    listed = {entry["id"]: set(entry["listed"]) for entry in scope_entries if "listed" in entry}
+    ordered = agency_first(
+        [entry for entry in scope_entries if not entry.get("incomplete")],
+        lambda entry: entry["total"],
+        lambda entry: entry["id"],
+        lambda entry: entry["agency"],
+    )
 
     provider = None
     assets = []
@@ -220,7 +268,11 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                 continue
             # The docket status is patched in separately, so a changed or failed lookup
             # never forces a new analysis. A failed lookup keeps the previous status.
-            inputs = {name: value for name, value in candidate.items() if name != "officialStatus"}
+            inputs = {
+                name: value
+                for name, value in candidate.items()
+                if name not in ("officialStatus", "listed")
+            }
             fingerprint = hashlib.sha256(encode([inputs_version, inputs, stored])).hexdigest()
             previous = cached.get(key)
             status = candidate.get("officialStatus")
@@ -229,7 +281,8 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             if not status and previous:
                 status = json.loads(previous[1])["dataset"].get("officialStatus")
             if previous and previous[0]["inputFingerprint"] == fingerprint:
-                assets.append(with_status(previous, status))
+                entry, raw = with_status(previous, status)
+                assets.append(({**entry, "verifiedAt": datetime.now(UTC).isoformat()}, raw))
                 continue
             if model_dir is None or time.monotonic() >= deadline:
                 continue
@@ -286,10 +339,21 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                         "insight": insight_for(dataset),
                         "sha256": hashlib.sha256(raw).hexdigest(),
                         "inputFingerprint": fingerprint,
+                        "verifiedAt": datetime.now(UTC).isoformat(),
                     },
                     raw,
                 )
             )
+        # Documents without a new snapshot keep their earlier one in any remaining places.
+        built = {entry["document"] for entry, _ in assets}
+        carried = carried_assets(cached.values(), built, listed, db)
+    if carried := carried[: MAX_FEATURED - len(assets)]:
+        assets = agency_first(
+            assets + carried,
+            published_total,
+            lambda asset: asset[0]["document"],
+            lambda asset: asset[0]["agency"],
+        )
     temporary = destination.with_suffix(".tmp")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
@@ -351,7 +415,11 @@ def stage(package, public):
             {
                 "schemaVersion": 1,
                 "datasets": [
-                    {key: value for key, value in entry.items() if key != "inputFingerprint"}
+                    {
+                        key: value
+                        for key, value in entry.items()
+                        if key not in ("inputFingerprint", "verifiedAt")
+                    }
                     | {"page": f"analyses/{entry['id']}/"}
                     for entry, _ in assets
                 ],

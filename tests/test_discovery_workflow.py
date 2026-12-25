@@ -5,6 +5,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from refresh_discovery import activity_counts, rankings  # noqa: E402
 
@@ -932,7 +934,9 @@ def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatc
         assert {entry["id"] for entry in feed["categories"]["active"]} <= {
             candidate["id"] for candidate in broad
         }
-        assert len(featured) == 1
+        # The unfinished document is listed for the package but not offered for analysis.
+        assert [entry.get("incomplete", False) for entry in featured] == [False, True]
+        assert len(featured[1]["listed"]) == 5000
         assert featured[0]["total"] == 5000
         assert featured[0]["sampleLimit"] == 500
         assert featured[0]["postedCounts"] == [[f"2026-12-{day}", 500] for day in range(10, 20)]
@@ -1157,3 +1161,304 @@ def test_analysis_page_escapes_official_text():
         'href="https://willjobs.com/regulations-public-comments/analyses/syn-2025-0001-0001/"'
         in (page)
     )
+
+
+class DetailApi(HeaderApi):
+    """Curated details where chosen IDs fail with an HTTP status, or 404 as missing."""
+
+    def __init__(self, rows, failures=(), limit=2000):
+        from types import SimpleNamespace
+
+        super().__init__(rows)
+        self.failures = dict(failures)
+        self.calls = []
+        self.budget = SimpleNamespace(limit=limit, used=0)
+
+    def _fetch_detail(self, _collection, key, *_args, **_kwargs):
+        import requests
+
+        self.calls.append(key)
+        status = self.failures.get(key)
+        if status == 404:
+            return object()
+        if status:
+            response = requests.Response()
+            response.status_code = status
+            raise requests.HTTPError(response=response)
+        return {"commentId": key}
+
+
+def hash_order(rows):
+    return sorted(
+        (row["id"] for row in rows), key=lambda key: hashlib.sha256(key.encode()).digest()
+    )
+
+
+def one_curated_document(monkeypatch):
+    import refresh_discovery as pipeline
+
+    monkeypatch.setattr(pipeline, "CURATED_DOCUMENTS", pipeline.CURATED_DOCUMENTS[:1])
+    return pipeline, pipeline.CURATED_DOCUMENTS[0][0]
+
+
+def test_curated_sample_substitutes_unavailable_details_and_remembers_them(monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    pipeline, document = one_curated_document(monkeypatch)
+    rows = synthetic_headers(5000)
+    order = hash_order(rows)
+    expected = set(order[:502]) - {order[0], order[7]}
+    with closing(sqlite3.connect(":memory:")) as db:
+        pipeline.schema(db)
+        api = DetailApi(rows, {order[0]: 404, order[7]: 410})
+        [scope] = pipeline.refresh_curated(api, db)
+        assert not scope.get("incomplete")
+        assert api.calls == order[:502]
+        assert {key for (key,) in db.execute("SELECT id FROM records")} == expected
+        assert not {order[0], order[7]} & set(scope["listed"])
+
+        # Substitutes are reused and known-unavailable details are not requested again.
+        api = DetailApi(rows)
+        [scope] = pipeline.refresh_curated(api, db)
+        assert not scope.get("incomplete")
+        assert api.calls == []
+        assert {key for (key,) in db.execute("SELECT id FROM records")} == expected
+
+        # An unavailable detail is asked for again after a while, and then rejoins the sample.
+        db.execute("UPDATE unavailable SET checked = '2000-01-01' WHERE id = ?", (order[0],))
+        api = DetailApi(rows)
+        [scope] = pipeline.refresh_curated(api, db)
+        assert api.calls == [order[0]]
+        assert order[0] in scope["listed"]
+        assert {key for (key,) in db.execute("SELECT id FROM records")} == set(order[:501]) - {
+            order[7]
+        }
+
+
+@pytest.mark.parametrize("status", [500, 503, 403])
+def test_curated_sample_does_not_substitute_temporary_failures(monkeypatch, status):
+    import sqlite3
+    from contextlib import closing
+
+    pipeline, document = one_curated_document(monkeypatch)
+    rows = synthetic_headers(5000)
+    order = hash_order(rows)
+    with closing(sqlite3.connect(":memory:")) as db:
+        pipeline.schema(db)
+        api = DetailApi(rows, {order[3]: status})
+        [scope] = pipeline.refresh_curated(api, db)
+        assert scope["incomplete"]
+        assert api.calls == order[:500]
+        assert db.execute("SELECT COUNT(*) FROM unavailable").fetchone() == (0,)
+
+
+def test_curated_sample_caps_new_substitutions_in_each_run(monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    pipeline, document = one_curated_document(monkeypatch)
+    rows = synthetic_headers(5000)
+    order = hash_order(rows)
+    cap = pipeline.SUBSTITUTION_CAP
+    failures = dict.fromkeys(order[: cap + 5], 404)
+    with closing(sqlite3.connect(":memory:")) as db:
+        pipeline.schema(db)
+        [scope] = pipeline.refresh_curated(DetailApi(rows, failures), db)
+        assert scope["incomplete"]
+        api = DetailApi(rows, failures)
+        [scope] = pipeline.refresh_curated(api, db)
+        assert not scope.get("incomplete")
+        assert not set(api.calls) & set(failures)
+        stored = {key for (key,) in db.execute("SELECT id FROM records")}
+        assert stored == set(order[cap + 5 : cap + 505])
+
+
+def test_curated_listing_marks_documents_below_the_threshold(monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    pipeline, document = one_curated_document(monkeypatch)
+    with closing(sqlite3.connect(":memory:")) as db:
+        pipeline.schema(db)
+        assert pipeline.refresh_curated(DetailApi(synthetic_headers(10)), db) == [
+            {"id": document, "incomplete": True, "listed": []}
+        ]
+
+
+def synthetic_package(path, documents, *, verified, entry_verified=None):
+    """Write a minimal earlier package with one two-record snapshot for each document."""
+    import json
+    import zipfile
+
+    entries, files = [], {}
+    for document in documents:
+        dataset = {
+            "origin": "snapshot",
+            "source": f"https://www.regulations.gov/document/{document}",
+            "title": f"Synthetic {document}",
+            "snapshot": "2025-05-01",
+            "records": [{"id": "SYN-1"}, {"id": "SYN-2"}],
+            "provenance": {},
+        }
+        raw = json.dumps({"schemaVersion": 1, "dataset": dataset}).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        key = document.lower()
+        files[f"featured/{key}-{digest}.json"] = raw
+        entries.append(
+            {
+                "id": key,
+                "document": document,
+                "title": dataset["title"],
+                "agency": document.split("-")[0],
+                "date": dataset["snapshot"],
+                "records": 2,
+                "insight": "Fictional.",
+                "sha256": digest,
+                "inputFingerprint": "old",
+                **({"verifiedAt": entry_verified} if entry_verified else {}),
+            }
+        )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "featured.json",
+            json.dumps({"schemaVersion": 1, "verifiedAt": verified, "datasets": entries}),
+        )
+        for name, raw in files.items():
+            archive.writestr(name, raw)
+
+
+def days_ago(days):
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+
+@pytest.fixture
+def carrying(tmp_path, monkeypatch):
+    """Prepare a package from an earlier one, a checkpoint and this run's scopes."""
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    import automatic_featured
+    from refresh_discovery import schema
+
+    documents = [f"SYN{i}-2025-0001-0001" for i in range(6)]
+    monkeypatch.setattr(automatic_featured, "CURATED_IDS", frozenset(documents))
+    database, prior, current = (tmp_path / name for name in ("s.db", "prior.zip", "new.zip"))
+    with closing(sqlite3.connect(database)) as db:
+        schema(db)
+
+    def prepare(scopes):
+        path = tmp_path / "scopes.json"
+        path.write_text(json.dumps(scopes), encoding="utf-8")
+        automatic_featured.prepare_package(database, path, None, prior, current)
+        return automatic_featured.load_package(current)
+
+    return automatic_featured, documents, database, prior, current, prepare
+
+
+def test_featured_package_carries_earlier_snapshot_while_listed(carrying, tmp_path):
+    import json
+
+    automatic_featured, documents, _, prior, current, prepare = carrying
+    document, verified = documents[0], days_ago(3)
+    synthetic_package(prior, [document], verified=verified)
+
+    def incomplete(listed):
+        return [{"id": document, "incomplete": True, "listed": listed}]
+
+    for scopes in ([], incomplete(["SYN-1", "SYN-2", "SYN-3"])):
+        [(entry, raw)] = prepare(scopes)
+        # The package had no time for this entry, so it takes the earlier package time.
+        assert entry["verifiedAt"] == verified
+        assert json.loads(raw)["dataset"]["snapshot"] == "2025-05-01"
+    current.replace(prior)
+    [(entry, _)] = prepare([])
+    assert entry["verifiedAt"] == verified
+
+    automatic_featured.stage(current, tmp_path / "public")
+    [published] = json.loads((tmp_path / "public/featured.json").read_bytes())["datasets"]
+    assert published["document"] == document
+    assert published.keys().isdisjoint({"verifiedAt", "inputFingerprint"})
+
+    # A comment no longer listed, or a document below the threshold, retires the snapshot.
+    assert prepare(incomplete(["SYN-1"])) == []
+    assert prepare(incomplete([])) == []
+
+
+def test_featured_package_drops_stale_withdrawn_and_removed_documents(carrying, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    automatic_featured, documents, database, prior, _, prepare = carrying
+    document = documents[0]
+    synthetic_package(prior, [document], verified=days_ago(0), entry_verified=days_ago(13))
+    assert len(prepare([])) == 1
+    for stale in (days_ago(15), days_ago(-1), "yesterday", "2025-05-01"):
+        synthetic_package(prior, [document], verified=days_ago(0), entry_verified=stale)
+        assert prepare([]) == [], stale
+    synthetic_package(prior, [document], verified=days_ago(15))
+    assert prepare([]) == []
+    synthetic_package(prior, [document], verified="unknown")
+    assert prepare([]) == []
+
+    synthetic_package(prior, [document], verified=days_ago(1))
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO records VALUES (?, 'SYN-2', 'rev', ?)", (document, '{"withdrawn": true}')
+        )
+    assert prepare([]) == []
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DELETE FROM records")
+    assert len(prepare([])) == 1
+    monkeypatch.setattr(automatic_featured, "CURATED_IDS", frozenset())
+    assert prepare([]) == []
+
+
+def test_fresh_snapshots_take_places_before_carried_ones(carrying, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    automatic_featured, documents, database, prior, current, prepare = carrying
+    synthetic_package(prior, documents[:5], verified=days_ago(2))
+    fresh = documents[5]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("INSERT INTO records VALUES (?, 'SYN-1', 'rev', '{}')", (fresh,))
+
+    def prepare_rows(document, title, *_args, **_kwargs):
+        return {
+            "schemaVersion": 1,
+            "dataset": {
+                "origin": "snapshot",
+                "source": f"https://www.regulations.gov/document/{document}",
+                "title": title,
+                "snapshot": "2026-01-01",
+                "records": [{"id": "SYN-1"}],
+                "messages": [],
+                "topics": [],
+                "provenance": {},
+            },
+        }
+
+    monkeypatch.setattr(automatic_featured, "MiniLMProvider", lambda _: object())
+    monkeypatch.setattr(automatic_featured, "prepare_rows", prepare_rows)
+    scopes = database.parent / "scopes.json"
+    candidate = {"id": fresh, "agency": "SYN5", "title": "Fresh", "total": 1, "listed": ["SYN-1"]}
+    scopes.write_text(json.dumps([candidate]), encoding="utf-8")
+    automatic_featured.prepare_package(database, scopes, database.parent, prior, current)
+    built = automatic_featured.load_package(current)
+    assert len(built) == automatic_featured.MAX_FEATURED
+    # Larger corpora still lead, and the fresh snapshot keeps its place despite being smallest.
+    assert [entry["document"] for entry, _ in built] == [*documents[:4], fresh]
+    assert built[-1][0]["verifiedAt"] > built[0][0]["verifiedAt"]
+
+    # A matching fingerprint verifies the entry again.
+    current.replace(prior)
+    earlier = built[-1][0]["verifiedAt"]
+    automatic_featured.prepare_package(database, scopes, None, prior, current)
+    again = {entry["document"]: entry for entry, _ in automatic_featured.load_package(current)}
+    assert again[fresh]["verifiedAt"] > earlier
+    assert again[documents[0]]["verifiedAt"] == built[0][0]["verifiedAt"]

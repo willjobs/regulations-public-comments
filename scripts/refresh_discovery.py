@@ -42,6 +42,9 @@ PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
 CURATED_SAMPLE = 500
+# Newly unavailable details that one run may replace, and how long before asking for one again.
+SUBSTITUTION_CAP = 10
+UNAVAILABLE_RETRY = timedelta(days=7)
 MAX_RULE_TITLE = 500
 CURATED_DOCUMENTS = (
     ("APHIS-2026-1387-0001", "APHIS", "Herbicide-resistant MON 96012 cotton", "09000064b959dc0b"),
@@ -209,12 +212,13 @@ def posted_counts(headers):
     return [[day, count] for day, count in sorted(days.items())]
 
 
-def sample_headers(api, object_id, limit):
+def sample_headers(api, object_id, limit, listed=None):
     """Draw a reproducible random sample from every comment header on a large document.
 
     Returns the published total, the sampled headers and the exact daily posted counts.
     Documents under 5,000 comments return no sample. The sample is the headers whose
     comment IDs have the smallest SHA-256 digests, so it is stable as comments arrive.
+    Every listed comment ID is added to `listed` when it is given.
     """
     endpoint = f"{API_BASE}/comments"
     parent = {"filter[commentOnId]": object_id}
@@ -226,6 +230,8 @@ def sample_headers(api, object_id, limit):
     headers = comment_headers(api, parent)
     if len(headers) != total:
         raise PaginationError("Curated inventory does not match the published comment total")
+    if listed is not None:
+        listed.update(row["id"] for row in headers)
     sample = heapq.nsmallest(
         limit, headers, key=lambda row: hashlib.sha256(row["id"].encode()).digest()
     )
@@ -341,6 +347,10 @@ def schema(db):
         );
         CREATE TABLE IF NOT EXISTS scope_progress (
             scope TEXT PRIMARY KEY, complete INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS unavailable (
+            scope TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, checked TEXT NOT NULL,
+            PRIMARY KEY (scope, id)
         );
         CREATE TABLE IF NOT EXISTS attempts (
             scope TEXT PRIMARY KEY, attempted TEXT NOT NULL
@@ -556,8 +566,75 @@ def is_rate_limit(error):
     )
 
 
+def collect_sample(api, db, document, ranked):
+    """Fetch details until the sample is full, passing over comments that are unavailable.
+
+    `ranked` is in hash order and extends past the sample to provide substitutes. A detail
+    that is gone (HTTP 404 or 410) is remembered and replaced by the next comment, so the
+    sample stays deterministic. Other failures leave it incomplete for a later run.
+    """
+    cached = dict(db.execute("SELECT id, revision FROM records WHERE scope = ?", (document,)))
+    gone = {
+        key: (old, checked)
+        for key, old, checked in db.execute(
+            "SELECT id, revision, checked FROM unavailable WHERE scope = ?", (document,)
+        )
+    }
+    retry_before = (datetime.now(UTC) - UNAVAILABLE_RETRY).isoformat()
+    chosen, window, replaced, complete = [], CURATED_SAMPLE, 0, True
+    for position, row in enumerate(ranked):
+        if position >= window:
+            break
+        key, current = row["id"], revision(row)
+        known = gone.get(key)
+        if known and known[0] == current and known[1] > retry_before:
+            window += 1
+            continue
+        if cached.get(key) != current:
+            try:
+                saved = collect_one(api, db, document, row)
+            except requests.RequestException as error:
+                if is_rate_limit(error):
+                    raise
+                if getattr(error.response, "status_code", None) != 410:
+                    complete = False
+                    continue
+                saved = False
+            if not saved:
+                with db:
+                    db.execute(
+                        "INSERT OR REPLACE INTO unavailable VALUES (?, ?, ?, ?)",
+                        (document, key, current, datetime.now(UTC).isoformat()),
+                    )
+                    db.execute("DELETE FROM records WHERE scope = ? AND id = ?", (document, key))
+                if not known:
+                    replaced += 1
+                if known or replaced <= SUBSTITUTION_CAP:
+                    window += 1
+                else:
+                    complete = False
+                continue
+        with db:
+            db.execute("DELETE FROM unavailable WHERE scope = ? AND id = ?", (document, key))
+        chosen.append(key)
+    if not complete or len(chosen) != CURATED_SAMPLE:
+        return False
+    # Only a full sample retires the other details, including substitutes no longer needed.
+    cached = [key for (key,) in db.execute("SELECT id FROM records WHERE scope = ?", (document,))]
+    with db:
+        db.executemany(
+            "DELETE FROM records WHERE scope = ? AND id = ?",
+            ((document, key) for key in set(cached) - set(chosen)),
+        )
+    return True
+
+
 def refresh_curated(api, db):
-    """Reconcile featured samples while reserving part of the budget for discovery."""
+    """Reconcile featured samples while reserving part of the budget for discovery.
+
+    Each document whose comments were listed gets an entry with the listed IDs, which lets the
+    featured package keep an earlier snapshot. Entries marked incomplete are not analysed.
+    """
     featured = []
     cached_counts = dict(db.execute("SELECT scope, COUNT(*) FROM records GROUP BY scope"))
     candidates = sorted(
@@ -570,43 +647,38 @@ def refresh_curated(api, db):
     api.budget.limit = request_limit - min(50, remaining)
     try:
         for document, agency, title, object_id in candidates:
+            gone = db.execute(
+                "SELECT COUNT(*) FROM unavailable WHERE scope = ?", (document,)
+            ).fetchone()[0]
+            listed = set()
             try:
-                total, headers, counts = sample_headers(api, object_id, CURATED_SAMPLE)
+                total, ranked, counts = sample_headers(
+                    api, object_id, CURATED_SAMPLE + SUBSTITUTION_CAP + gone, listed
+                )
             except PaginationError as error:
                 print(f"Could not reconcile {document}: {error}")
                 continue
-            cached = dict(
-                db.execute("SELECT id, revision FROM records WHERE scope = ?", (document,))
-            )
-            ids = {row["id"] for row in headers}
+            featured.append({"id": document, "incomplete": True, "listed": listed})
+            cached = [
+                key for (key,) in db.execute("SELECT id FROM records WHERE scope = ?", (document,))
+            ]
             with db:
                 db.executemany(
                     "DELETE FROM records WHERE scope = ? AND id = ?",
-                    ((document, key) for key in cached.keys() - ids),
+                    ((document, key) for key in set(cached) - {row["id"] for row in ranked}),
                 )
-            if not headers:
+            if not ranked:
                 continue
-            complete = True
-            for row in headers:
-                if cached.get(row["id"]) == revision(row):
-                    continue
-                try:
-                    complete &= collect_one(api, db, document, row)
-                except requests.RequestException as error:
-                    if is_rate_limit(error):
-                        raise
-                    complete = False
-            if complete:
-                featured.append(
-                    {
-                        "id": document,
-                        "agency": agency,
-                        "title": title,
-                        "total": total,
-                        "sampleLimit": CURATED_SAMPLE,
-                        **({"postedCounts": counts} if counts is not None else {}),
-                    }
-                )
+            if collect_sample(api, db, document, ranked):
+                featured[-1] = {
+                    "id": document,
+                    "agency": agency,
+                    "title": title,
+                    "total": total,
+                    "sampleLimit": CURATED_SAMPLE,
+                    **({"postedCounts": counts} if counts is not None else {}),
+                    "listed": listed,
+                }
     except BudgetExceeded:
         pass
     except requests.RequestException as error:
@@ -615,6 +687,9 @@ def refresh_curated(api, db):
             request_limit = api.budget.used
     finally:
         api.budget.limit = request_limit
+    for scope in featured:
+        unavailable = db.execute("SELECT id FROM unavailable WHERE scope = ?", (scope["id"],))
+        scope["listed"] = sorted(scope["listed"] - {key for (key,) in unavailable})
     return featured
 
 
@@ -829,7 +904,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     refresh_attachment_text(
         db,
         [
-            *(entry["id"] for entry in featured_scopes or ()),
+            *(entry["id"] for entry in featured_scopes or () if not entry.get("incomplete")),
             *(
                 entry["id"]
                 for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
@@ -960,6 +1035,8 @@ def main():
         if args.featured_scopes:
             featured_scopes = refresh_curated(api, db)
             for scope in featured_scopes:
+                if scope.get("incomplete"):
+                    continue
                 document = scope["id"]
                 docket = document.rsplit("-", 1)[0]
                 try:

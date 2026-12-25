@@ -105,8 +105,11 @@ Request cost per run is about one list request for every 250 comments on each fe
 document (roughly 135 for the four documents at 33,359 comments), one count request and
 up to two status requests per document, the agency summary lookup, and one detail request
 for each sampled comment that is new or changed. A cold sample needs about 500 detail
-requests. A sampled comment whose detail stays unavailable keeps that document's sample
-incomplete and unpublished.
+requests. A sampled comment whose detail is gone (HTTP 404 or 410) is replaced by the next comment in
+digest order, so the sample stays at 500 and reproducible. One run replaces at most 10 newly missing
+comments on each document. The checkpoint remembers them and asks again after seven days, or sooner if
+the listing shows a change. Rate limits, server errors, timeouts and an exhausted budget are never
+substituted. They leave the sample incomplete for a later run.
 
 Repeated messages divides the number of records in verified repeat groups, including
 representatives, by all records with analyzable comment or attachment text. The minimum is 100 analyzable
@@ -184,10 +187,14 @@ the restore size limits. The site stages the aggregate
 feed and eligible featured snapshots.
 
 Featured preparation uses the checkpoint and makes no extra API requests. It reuses
-unchanged snapshots and any matching passage vectors. When a document changes, its old
-snapshot is omitted until a new eligible snapshot is ready. Code-only deployments can
+unchanged snapshots and any matching passage vectors. When a new snapshot cannot be prepared, for
+example while a sample is being backfilled or when a listing does not match, the earlier one stays on
+the site with its own snapshot date. An earlier snapshot is kept for at most 14 days after it was last
+prepared or confirmed unchanged. It is dropped sooner if a successful listing no longer includes one of
+its comments, if the checkpoint marks one withdrawn, or if the document falls below 5,000 comments or
+leaves the curated list. New snapshots take places before kept ones. Code-only deployments can
 reuse a verified package for up to 14 days. The Pages build checks each snapshot hash
-and metadata before staging. Eligible snapshots appear as backfills complete. A run
+and metadata before staging. New snapshots appear as backfills complete. A run
 with no eligible snapshots leaves the discovery feed and example available.
 
 No per-snapshot review, file hosting, or Actions variable is needed for automatic
@@ -206,12 +213,13 @@ CSV or JSON of the records currently loaded.
 ### Rolling out random sampling
 
 The first refresh with this method removes checkpointed details that are outside the new
-sample. A featured analysis is published only when all of its sampled details are present,
-so **featured analyses can disappear from the site until each sample is backfilled**. At the
-default 600-request budget, expect at least four or five runs. To shorten the gap, dispatch
-the refresh manually, leaving at least an hour between runs to stay within the API's hourly
-limit. Unchanged snapshots are reused, so topic examples appear only in snapshots prepared
-after this change.
+sample. A new snapshot is published only when all of its sampled details are present, so
+each featured analysis keeps showing its earlier snapshot until the backfill finishes,
+subject to the limits above. At the default 600-request budget, expect at least four or five
+runs. Daily runs finish well inside 14 days. To shorten the wait, dispatch the refresh
+manually, leaving at least an hour between runs to stay within the API's hourly limit.
+Earlier snapshots are labelled as older samples and draw no date conclusions. Unchanged
+snapshots are reused, so topic examples appear only in snapshots prepared after this change.
 
 ### Recovery
 

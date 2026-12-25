@@ -74,7 +74,7 @@ this document**, under **About this dataset**, is a separate personal-key action
 synthetic example when discovery and featured analyses are unavailable or empty.
 
 Overview quotes comments that mention personal experience, chosen by a fixed rule in the browser
-(`src/quotes.ts`). Topic names are derived from topic keywords (`src/topic-labels.ts`). Neither uses a
+(`src/quotes.ts`). Sentences that name a town or street address or state an age are left out. Topic names are derived from topic keywords (`src/topic-labels.ts`). Neither uses a
 language model, and neither describes opinion. An open wording group reports identical submissions and
 the differences among the rest. **Copy quote with citation** and **Surprise me** are available for comments.
 
