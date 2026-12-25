@@ -48,6 +48,11 @@
     return { start, end, interval, counts, peak, peakDay, dated }
   })
 
+  // The published totals count every comment, so a sample's coverage would contradict the chart.
+  let note = $derived(
+    totals && bins ? `Covers all ${bins.dated.toLocaleString()} published comments` : coverage,
+  )
+
   $effect(() => {
     if (!bins || !canvas || !width || !height) return
     const ctx = canvas.getContext('2d')
@@ -75,10 +80,7 @@
 </script>
 
 {#if sample === 'legacy-sample'}
-  <p class="muted small activity-preview">
-    {legacyNote}
-    {#if coverage}<span class="activity-coverage">{coverage}</span>{/if}
-  </p>
+  <p class="muted small activity-preview">{legacyNote}</p>
 {:else if bins}
   <figure class="activity-preview">
     <figcaption>
@@ -86,7 +88,7 @@
       1
         ? 'Daily'
         : `${bins.interval}-day bins`}
-      {#if coverage}<span class="small muted activity-coverage">{coverage}</span>{/if}
+      {#if note}<span class="small muted activity-coverage">{note}</span>{/if}
     </figcaption>
     <div
       class="activity-graphic"

@@ -140,6 +140,19 @@ describe('sampled snapshots', () => {
     expect(screen.getByText('This chart counts sampled comments only.')).toBeTruthy()
   })
 
+  test('says the published chart covers every comment, not the sample', () => {
+    resizeObserver()
+    const dataset = readSnapshot(snapshot('random'))
+    render(ActivityPreview, {
+      records: dataset.records,
+      sample: 'random-sample',
+      postedCounts: counts,
+      coverage: 'Sample of 3 from 6,452 published comments on one document',
+    })
+    expect(screen.getByText('Covers all 6,452 published comments')).toBeTruthy()
+    expect(screen.queryByText(/Sample of/)).toBeNull()
+  })
+
   test('shows no daily activity for an older sample', () => {
     resizeObserver()
     const dataset = readSnapshot(snapshot(undefined))

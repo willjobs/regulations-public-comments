@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import type { Dataset } from './contracts'
-  import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
+  import { legacyNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import { selectQuotes } from './quotes'
   import { analysisHref, officialDocument, plainClick } from './links'
@@ -35,6 +35,8 @@
   let featuredError = $state(false)
   let lead = $state<Dataset>()
   let leadPending = $state(false)
+  // An older sample has no chart, so its text takes the whole card.
+  let legacyLead = $derived(sampleKind(lead) === 'legacy-sample')
   let featuredLead = $derived(featured[0])
   let leadQuote = $derived(lead ? selectQuotes(lead.records, lead.messages, lead.topics)[0] : undefined)
   let feedPending = $state(true)
@@ -129,7 +131,7 @@
         </a>
       </h2>
     </div>
-    <div class="featured-details">
+    <div class={['featured-details', { wide: legacyLead }]}>
       <p class="small">
         {publishedCoverage(
           featuredLead?.records ?? lead?.records.length ?? 0,
@@ -138,6 +140,7 @@
         · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
       <p>{featuredLead?.insight ?? lead?.description}</p>
+      {#if legacyLead}<p class="muted small">{legacyNote}</p>{/if}
       {#if leadQuote}
         <figure class="lead-quote">
           <blockquote>“{leadQuote.text}”</blockquote>
@@ -151,14 +154,14 @@
         featuredLead ? officialDocument(featuredLead.document) : lead?.source,
       )}
     </div>
-    {#if lead}
+    {#if lead && !legacyLead}
       <ActivityPreview
         records={lead.records}
         coverage={publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
         sample={sampleKind(lead)}
         postedCounts={lead.postedCounts}
       />
-    {:else if leadPending}
+    {:else if !lead && leadPending}
       <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>
     {/if}
   </section>

@@ -721,6 +721,12 @@ button.brand:hover:enabled {
   margin: 0.35rem 0 0;
   font-size: clamp(1.5rem, 2.7vw, 2.35rem);
 }
+.featured-details.wide {
+  grid-column: 1 / -1;
+}
+.featured-details.wide > p {
+  max-width: none;
+}
 .featured-details > p:first-child {
   margin-top: 0;
 }
