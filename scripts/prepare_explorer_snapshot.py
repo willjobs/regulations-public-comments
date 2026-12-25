@@ -30,6 +30,51 @@ MARKUP_TERMS = ("br", "nbsp", "rsquo", "lsquo", "ldquo", "rdquo", "quot", "amp",
 COLORS = ("#286753", "#9b5229", "#475f92", "#795090", "#997019", "#337085")
 
 
+def screen_rows(rows):
+    """Apply the withdrawal and contact filters to rows about to be published."""
+    public = [row for row in rows if row.get("withdrawn") in (None, False, 0, "false", "0")]
+    return public, [row for row in public if not contains_contact(str(row.get("comment") or ""))]
+
+
+def explorer_comments(rows):
+    """Keep only the fields needed by Explorer. Inline text can still contain personal information."""
+    return tuple(
+        replace(comment, source_fields={}, author=None, organization=None, attachment_urls=())
+        for comment in comments_from_rows(rows)
+    )
+
+
+def explorer_record(comment, docket, document_id, attachment_ids=frozenset()):
+    posted = calendar_date(comment.posted_at)
+    received = calendar_date(comment.received_at)
+    values = {
+        "id": comment.id,
+        "text": comment.text if comment.text and comment.text.strip() else None,
+        "posted": posted.isoformat() if posted else None,
+        "received": received.isoformat() if received else None,
+        "docket": docket,
+        "parent": document_id,
+        "attachmentCount": comment.attachment_count,
+        "attachmentTextIncluded": comment.id in attachment_ids if attachment_ids else None,
+        "attachmentLinks": [],
+        "source": comment.source_url,
+    }
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def unit_positions(points):
+    """Scale projected points into the unit square that the map draws."""
+    x0, x1 = min(p.x for p in points), max(p.x for p in points)
+    y0, y1 = min(p.y for p in points), max(p.y for p in points)
+    return {
+        p.record_id: (
+            0.5 if x0 == x1 else (p.x - x0) / (x1 - x0),
+            0.5 if y0 == y1 else 1 - (p.y - y0) / (y1 - y0),
+        )
+        for p in points
+    }
+
+
 def prepare(document_id, title, limit, model_dir):
     started = time.monotonic()
     with CommentsDownloader(
@@ -64,15 +109,10 @@ def prepare_rows(
 ):
     date = datetime.now(UTC).date().isoformat()
     docket = document_id.rsplit("-", 1)[0]
-    # Keep only the fields needed by Explorer. Inline text can still contain personal information.
-    public = [row for row in rows[:limit] if row.get("withdrawn") in (None, False, 0, "false", "0")]
-    included = [row for row in public if not contains_contact(str(row.get("comment") or ""))]
+    public, included = screen_rows(rows[:limit])
     attachment_ids = {row["commentId"] for row in included if row.get("attachmentTextsIncluded")}
     attachment_text_records = len(attachment_ids)
-    comments = tuple(
-        replace(comment, source_fields={}, author=None, organization=None, attachment_urls=())
-        for comment in comments_from_rows(included)
-    )
+    comments = explorer_comments(included)
     started = time.monotonic()
     embeddings = embed_comments(comments, provider, cache=cache, cancelled=cancelled)
     inference_seconds = time.monotonic() - started
@@ -87,23 +127,9 @@ def prepare_rows(
     if not result.topics or not result.projection or not result.projection.points:
         raise ValueError("This collection did not yield a topic map")
 
-    records = []
-    for comment in comments:
-        posted = calendar_date(comment.posted_at)
-        received = calendar_date(comment.received_at)
-        values = {
-            "id": comment.id,
-            "text": comment.text if comment.text and comment.text.strip() else None,
-            "posted": posted.isoformat() if posted else None,
-            "received": received.isoformat() if received else None,
-            "docket": docket,
-            "parent": document_id,
-            "attachmentCount": comment.attachment_count,
-            "attachmentTextIncluded": comment.id in attachment_ids if attachment_ids else None,
-            "attachmentLinks": [],
-            "source": comment.source_url,
-        }
-        records.append({key: value for key, value in values.items() if value is not None})
+    records = [
+        explorer_record(comment, docket, document_id, attachment_ids) for comment in comments
+    ]
     messages = [
         {
             "representative": group.representative_id,
@@ -119,15 +145,7 @@ def prepare_rows(
         if record.get("text") and record["id"] not in grouped
     )
     points = result.projection.points
-    x0, x1 = min(p.x for p in points), max(p.x for p in points)
-    y0, y1 = min(p.y for p in points), max(p.y for p in points)
-    position = {
-        p.record_id: (
-            0.5 if x0 == x1 else (p.x - x0) / (x1 - x0),
-            0.5 if y0 == y1 else 1 - (p.y - y0) / (y1 - y0),
-        )
-        for p in points
-    }
+    position = unit_positions(points)
     for message in messages:
         representative = message["representative"]
         topic = result.topics.assignments.get(representative)

@@ -126,9 +126,9 @@ def insight_for(dataset):
     return "Browse the published comments and their posting history."
 
 
-def recently(value, now):
+def recently(value, now, max_age=MAX_AGE):
     try:
-        return now - MAX_AGE <= datetime.fromisoformat(value) <= now
+        return now - max_age <= datetime.fromisoformat(value) <= now
     except (TypeError, ValueError):
         return False
 
@@ -173,20 +173,27 @@ def carried_assets(cached, built, listed, db):
     return carried
 
 
-def load_package(path):
+def load_package(
+    path,
+    *,
+    max_entries=MAX_FEATURED,
+    max_age=MAX_AGE,
+    max_size=MAX_FEATURED_PACKAGE,
+    max_manifest=32_000,
+):
     """Read the verified assets of a package, leaving out any not verified recently."""
     if not path.is_file():
         return []
-    if path.stat().st_size > MAX_FEATURED_PACKAGE:
+    if path.stat().st_size > max_size:
         raise ValueError("Oversized featured package")
     with zipfile.ZipFile(path) as archive:
-        manifest = json.loads(read_member(archive, "featured.json", 32_000))
+        manifest = json.loads(read_member(archive, "featured.json", max_manifest))
         datasets = manifest["datasets"]
         verified = datetime.fromisoformat(manifest["verifiedAt"])
         now = datetime.now(UTC)
-        if manifest["schemaVersion"] != 1 or len(datasets) > MAX_FEATURED:
+        if manifest["schemaVersion"] != 1 or len(datasets) > max_entries:
             raise ValueError("Invalid featured package manifest")
-        if not now - MAX_AGE <= verified <= now:
+        if not now - max_age <= verified <= now:
             return []
         assets = []
         ids = set()
@@ -219,13 +226,52 @@ def load_package(path):
                 raise ValueError("Featured snapshot metadata mismatch")
             # Older packages record only when the whole package was verified.
             entry.setdefault("verifiedAt", manifest["verifiedAt"])
-            if recently(entry["verifiedAt"], now):
+            if recently(entry["verifiedAt"], now, max_age):
                 assets.append((entry, raw))
         return assets
 
 
 def encode(snapshot):
     return json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def package_entry(document, agency, snapshot, raw, fingerprint, insight=None):
+    dataset = snapshot["dataset"]
+    return {
+        "id": document.lower(),
+        "document": document,
+        "title": dataset["title"],
+        "agency": agency,
+        "date": dataset["snapshot"],
+        "records": len(dataset["records"]),
+        **(
+            {"sourceTotal": dataset["provenance"]["sourceTotal"]}
+            if "sourceTotal" in dataset["provenance"]
+            else {}
+        ),
+        "insight": insight or insight_for(dataset),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "inputFingerprint": fingerprint,
+        "verifiedAt": datetime.now(UTC).isoformat(),
+    }
+
+
+def write_package(destination, assets):
+    temporary = destination.with_suffix(".tmp")
+    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "featured.json",
+            encode(
+                {
+                    "schemaVersion": 1,
+                    "verifiedAt": datetime.now(UTC).isoformat(),
+                    "datasets": [entry for entry, _ in assets],
+                }
+            ),
+        )
+        for entry, raw in assets:
+            archive.writestr(f"featured/{entry['id']}-{entry['sha256']}.json", raw)
+    temporary.replace(destination)
 
 
 def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=260):
@@ -321,28 +367,8 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                 continue
             if len(raw) > MAX_SNAPSHOT:
                 continue
-            dataset = snapshot["dataset"]
             assets.append(
-                (
-                    {
-                        "id": key,
-                        "document": document,
-                        "title": dataset["title"],
-                        "agency": candidate["agency"],
-                        "date": dataset["snapshot"],
-                        "records": len(dataset["records"]),
-                        **(
-                            {"sourceTotal": dataset["provenance"]["sourceTotal"]}
-                            if "sourceTotal" in dataset["provenance"]
-                            else {}
-                        ),
-                        "insight": insight_for(dataset),
-                        "sha256": hashlib.sha256(raw).hexdigest(),
-                        "inputFingerprint": fingerprint,
-                        "verifiedAt": datetime.now(UTC).isoformat(),
-                    },
-                    raw,
-                )
+                (package_entry(document, candidate["agency"], snapshot, raw, fingerprint), raw)
             )
         # Documents without a new snapshot keep their earlier one in any remaining places.
         built = {entry["document"] for entry, _ in assets}
@@ -354,21 +380,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             lambda asset: asset[0]["document"],
             lambda asset: asset[0]["agency"],
         )
-    temporary = destination.with_suffix(".tmp")
-    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(
-            "featured.json",
-            encode(
-                {
-                    "schemaVersion": 1,
-                    "verifiedAt": datetime.now(UTC).isoformat(),
-                    "datasets": [entry for entry, _ in assets],
-                }
-            ),
-        )
-        for entry, raw in assets:
-            archive.writestr(f"featured/{entry['id']}-{entry['sha256']}.json", raw)
-    temporary.replace(destination)
+    write_package(destination, assets)
     print(f"Prepared {len(assets)} automatic featured snapshots.")
 
 
@@ -399,8 +411,8 @@ def analysis_page(entry):
 """
 
 
-def stage(package, public):
-    assets = load_package(package)
+def stage(package, public, **limits):
+    assets = load_package(package, **limits)
     if not assets:
         return
     directory = public / "featured"
