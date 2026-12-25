@@ -630,10 +630,16 @@ button.brand:hover:enabled {
 .activity-coverage {
   display: block;
 }
-.instructions {
-  display: grid;
-  gap: 0.7rem;
-  padding-inline-start: 1.35rem;
+.instructions h3 {
+  font-size: 1.05rem;
+  margin: 0.9rem 0 0.3rem;
+}
+.hero-guide {
+  max-width: none;
+  margin: 0.4rem 0 0;
+}
+.hero-guide button {
+  min-height: 36px;
 }
 .hero-links {
   display: flex;
@@ -756,9 +762,67 @@ button.discussion-title {
 .discussion-metric {
   font-size: 0.87rem;
 }
-.row-action {
-  background: var(--sage);
-  font-size: 0.85rem;
+.row-official {
+  justify-self: end;
+  padding-block: 0.5rem;
+}
+a.discussion-title {
+  overflow-wrap: anywhere;
+}
+button.discussion-title {
+  overflow-wrap: anywhere;
+}
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  font-weight: 650;
+  text-decoration: none;
+}
+a.button-link.primary {
+  background: var(--accent);
+  color: white;
+}
+a.button-link.primary:hover {
+  background: #1b4d41;
+}
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin: 0;
+}
+.analysis-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0.8rem;
+  list-style: none;
+  margin: 0.8rem 0 0;
+  padding: 0;
+}
+.analysis-cards li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.analysis-cards h3 {
+  margin-top: 0;
+}
+.analysis-cards .analysis-actions {
+  margin-top: auto;
+}
+.featured-heading h2 a,
+.analysis-cards h3 a {
+  color: inherit;
 }
 .sample {
   border-top: 1px solid var(--line);
@@ -1224,7 +1288,7 @@ button.discussion-title {
   .discussion-metric {
     grid-column: 1;
   }
-  .discussion-list .row-action {
+  .discussion-list .row-official {
     grid-column: 2;
     grid-row: 1 / span 2;
   }

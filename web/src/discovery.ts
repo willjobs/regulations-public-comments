@@ -159,6 +159,12 @@ export async function loadPublishedSnapshot(item?: Featured, signal?: AbortSigna
   return loaded
 }
 
+/** The rows worth showing: quiet recent-activity rows drop out unless that would empty the list. */
+export function visibleRows(categoryRows: Record<Category, Discussion[]>) {
+  const busy = categoryRows.active.filter((row) => (row.recent ?? 0) >= 10)
+  return busy.length ? { ...categoryRows, active: busy } : categoryRows
+}
+
 export function discussionMetric(category: Category, row: Discussion): string {
   switch (category) {
     case 'active':

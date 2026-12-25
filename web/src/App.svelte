@@ -50,7 +50,6 @@
   const freshnessKey = 'public-comment-explorer.freshness.v1'
   const dayMs = 86_400_000
   const keyName = 'public-comment-explorer.api-key.v1'
-  const instructionsSeenKey = 'public-comment-explorer.instructions-seen.v1'
   const pageSize = 10
   const stages: Record<Stage, string> = {
     loaded: 'Data loaded',
@@ -843,11 +842,6 @@
   onMount(() => {
     const params = new URLSearchParams(location.search)
     restoreLocation()
-    try {
-      if (localStorage.getItem(instructionsSeenKey) !== '1') openInstructions()
-    } catch {
-      openInstructions()
-    }
     navigationReady = true
     window.addEventListener('popstate', restoreLocation)
     let active = true
@@ -920,11 +914,6 @@
   }
 
   function closeInstructions() {
-    try {
-      localStorage.setItem(instructionsSeenKey, '1')
-    } catch {
-      // The guide still works when storage is unavailable.
-    }
     const opener = instructionsOpener
     if (opener?.getClientRects().length) opener.focus()
     else if (opener && menuToggle?.getClientRects().length) menuToggle.focus()
@@ -1881,24 +1870,35 @@
     <h2 id="instructions-title">How Explorer works</h2>
     <form method="dialog"><button aria-label="Close instructions">×</button></form>
   </div>
-  <ol class="instructions">
-    <li>
-      <strong>Find a docket.</strong> Search by topic on
-      <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">Regulations.gov</a>, open a
-      result, and paste its docket or document URL into Explorer.
-    </li>
-    <li>
-      <strong>Preview or collect.</strong> Preview up to {demoLimit} comments without a key. Connect your own
+  <div class="instructions">
+    <h3>What is a public comment?</h3>
+    <p>
+      When a federal agency proposes a rule, anyone can send it a written comment before the deadline.
+      Agencies post comments on <a href="https://www.regulations.gov/" target="_blank" rel="noopener">
+        Regulations.gov
+      </a>, where anyone can read them.
+    </p>
+    <h3>What do our analyses show?</h3>
+    <p>
+      For a few documents with many comments, we show when comments were posted, which wording repeats, rough
+      topics and the comments themselves. Large documents are shown as a random sample, and the page says so.
+      The analyses do not measure support or opposition, or what the public as a whole thinks.
+    </p>
+    <h3>How do I look up another docket?</h3>
+    <p>
+      Find it on <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
+        Regulations.gov search
+      </a>, then paste its docket or document URL or ID into the box on the home page. You can preview up to
+      {demoLimit} comments without a key.
+    </p>
+    <h3>Collecting more comments</h3>
+    <p>
+      Larger collections need your own
       <a href="https://open.gsa.gov/api/regulationsgov/#getting-started" target="_blank" rel="noopener">
         free Regulations.gov API key
-      </a>
-      to collect more.
-    </li>
-    <li>
-      <strong>Explore a snapshot.</strong> Published analyses cover the comments shown in their sample counts. You
-      can also try a fictional sample without a key.
-    </li>
-  </ol>
+      </a>.
+    </p>
+  </div>
   <form method="dialog" class="sheet-actions"><button class="primary">Got it</button></form>
 </dialog>
 <dialog bind:this={savedDialog} aria-labelledby="saved-title" class="sheet">
@@ -1982,6 +1982,11 @@
   {#if !dataset}
     <section class="hero" id="find-regulation">
       <h1>Explore public comments on federal rules</h1>
+      <p class="hero-guide">
+        <button class="link" onclick={(event) => openInstructions(event.currentTarget)}>
+          New to public comments?
+        </button>
+      </p>
       {#if pendingLink}
         <p role="status">
           {#if checkingCollectionCache}<LoadingIndicator />{/if}

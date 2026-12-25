@@ -2,10 +2,6 @@ import { expect, test } from '@playwright/test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
 
-test.beforeEach(async ({ context }) => {
-  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
-})
-
 async function capture(page: Page, info: TestInfo, name: string) {
   if (process.env.EXPLORER_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0))

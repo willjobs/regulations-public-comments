@@ -1,13 +1,16 @@
 import { expect, test } from '@playwright/test'
 
-test('instructions open on first visit, persist dismissal, and reopen near the input', async ({ page }) => {
+test('the guide stays closed until asked for, then returns focus to its opener', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
   const instructions = page.getByRole('dialog', { name: 'How Explorer works' })
   const help = page.locator('#open-help')
-  await expect(instructions).toBeVisible()
-  await expect(instructions).toContainText('Preview up to 4 comments without a key.')
-  await expect(instructions.getByRole('link', { name: 'Regulations.gov', exact: true })).toHaveAttribute(
+  await expect(help).toBeVisible()
+  await expect(instructions).toBeHidden()
+  const newcomer = page.getByRole('button', { name: 'New to public comments?' })
+  await newcomer.click()
+  await expect(instructions).toContainText('preview up to 4 comments without a key.')
+  await expect(instructions.getByRole('link', { name: 'Regulations.gov search' })).toHaveAttribute(
     'href',
     'https://www.regulations.gov/search',
   )
@@ -17,9 +20,7 @@ test('instructions open on first visit, persist dismissal, and reopen near the i
   )
   await page.keyboard.press('Escape')
   await expect(instructions).toBeHidden()
-  await expect(help).toBeFocused()
-  await page.reload()
-  await expect(instructions).toBeHidden()
+  await expect(newcomer).toBeFocused()
   await help.click()
   await expect(instructions).toBeVisible()
   await instructions.getByRole('button', { name: 'Got it' }).click()
@@ -36,12 +37,10 @@ test('instructions open on first visit, persist dismissal, and reopen near the i
   await expect(menu).toBeFocused()
 })
 
-test('first-visit instructions preserve a shared link destination', async ({ page }) => {
+test('a shared link opens its destination without a dialog', async ({ page }) => {
   await page.goto('./?data=example&view=comments')
-  const instructions = page.getByRole('dialog', { name: 'How Explorer works' })
-  await expect(instructions).toBeVisible()
-  await instructions.getByRole('button', { name: 'Got it' }).click()
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'How Explorer works' })).toBeHidden()
   await expect(page).toHaveURL(/data=example&view=comments/)
 })
 
@@ -50,7 +49,6 @@ test('a remembered demo key no longer shows as a connected personal key', async 
     localStorage.setItem('public-comment-explorer.api-key.v1', 'DEMO_KEY')
   })
   await page.goto('./')
-  await page.getByRole('button', { name: 'Got it' }).click()
   await expect(page.getByRole('button', { name: 'API key', exact: true })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('public-comment-explorer.api-key.v1'))).toBeNull()
 })

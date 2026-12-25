@@ -3,10 +3,6 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { readSnapshot } from '../src/snapshot'
 
-test.beforeEach(async ({ context }) => {
-  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
-})
-
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
   page,
 }) => {
@@ -87,11 +83,15 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await expect(chart).toBeVisible()
   await expect(page.getByText(/3 comments posted/)).toBeVisible()
   await expect(page.getByText(/Feed may be out of date/)).toBeVisible()
-  await page.getByRole('button', { name: 'Emerging activity', exact: true }).click()
-  await expect(page.getByText('No discussions qualified for this category.')).toBeVisible()
-  await page.getByRole('button', { name: 'Recent activity', exact: true }).click()
+  // Categories without rows have no tab.
+  await expect(page.getByRole('button', { name: 'Emerging activity', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Recent activity', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
-  await page.getByRole('button', { name: /Explore docket/ }).click()
+  await expect(featured.getByRole('link', { name: 'Official page on Regulations.gov' })).toHaveAttribute(
+    'href',
+    url,
+  )
+  await featured.getByRole('link', { name: 'Explore the analysis' }).click()
   const summary = page.getByRole('complementary', { name: 'Docket summary' })
   await expect(summary).toContainText('The agency proposes new monitoring requirements.')
   await expect(summary.getByRole('link')).toHaveAttribute('href', docketUrl)
@@ -108,7 +108,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
     "A resident's view § 110.\n\nIt’s important.",
   )
   await page.getByRole('button', { name: 'Public Comment Explorer', exact: true }).click()
-  await page.getByRole('button', { name: snapshot.title, exact: true }).click()
+  await featured.getByRole('link', { name: snapshot.title, exact: true }).click()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
@@ -127,9 +127,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test('a ranked discussion without a snapshot offers the official link without an API request', async ({
-  page,
-}) => {
+test('a ranked discussion without a snapshot opens inside Explorer only when chosen', async ({ page }) => {
   const document = 'EPA-HQ-2024-0001-0001'
   const title = 'Water monitoring for public systems'
   const official = `https://www.regulations.gov/document/${document}`
@@ -157,9 +155,12 @@ test('a ranked discussion without a snapshot offers the official link without an
     }),
   )
   await page.goto('./')
-  await expect(page.getByText(/Collection required/)).toBeVisible()
-  await expect(page.getByRole('link', { name: title, exact: true })).toHaveAttribute('href', official)
-  await expect(page.getByRole('button', { name: title, exact: true })).toHaveCount(0)
+  await expect(page.getByText(/No analysis yet/)).toBeVisible()
+  await expect(page.getByRole('button', { name: title, exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: `Official page for ${document}` })).toHaveAttribute(
+    'href',
+    official,
+  )
   await expect(page.getByRole('button', { name: /Open docket/, exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
   expect(requests).toEqual([])
@@ -192,4 +193,57 @@ test('loading pages animate while discovery waits and respect reduced motion', a
   const unavailable = page.getByRole('status').filter({ hasText: 'Discovery is currently unavailable.' })
   await expect(unavailable).toBeVisible()
   await expect(unavailable.locator('[aria-hidden=true]')).toHaveCount(0)
+})
+
+test('every published analysis is an open card with a real link that works in a new tab', async ({
+  page,
+  context,
+}) => {
+  const card = (id: string, document: string) => ({
+    id,
+    document,
+    title: `Synthetic analysis ${id}`,
+    agency: 'SYN',
+    date: '2025-05-01',
+    records: 3,
+    insight: 'A fictional insight.',
+    sha256: '0'.repeat(64),
+  })
+  const downloads: string[] = []
+  page.on('request', (request) => {
+    if (/\/featured\//.test(request.url())) downloads.push(request.url())
+  })
+  await context.route('**/featured.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        datasets: [card('first', 'SYN-2025-0001-0001'), card('second', 'SYN-2025-0002-0001')],
+      },
+    }),
+  )
+  await context.route('**/discovery.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        generatedAt: '2025-05-01T12:00:00Z',
+        endExclusive: '2025-05-01',
+        candidateCount: 0,
+        categories: { active: [], emerging: [], repeated: [], diverse: [] },
+      },
+    }),
+  )
+  await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
+  await page.goto('./')
+  const more = page.getByRole('list', { name: 'More published analyses' })
+  const title = more.getByRole('link', { name: 'Synthetic analysis second' })
+  await expect(title).toHaveAttribute('href', './?data=snapshot&featured=second')
+  await expect(more.getByRole('link', { name: 'Explore the analysis' })).toBeVisible()
+  await expect(page.getByText('No recent docket highlights are available right now.')).toBeVisible()
+  // Only the lead snapshot is downloaded. Other cards use the manifest.
+  expect(downloads).toHaveLength(1)
+  expect(downloads[0]).toContain('/featured/first-')
+  const popup = context.waitForEvent('page')
+  await title.click({ modifiers: ['ControlOrMeta'] })
+  await expect(await popup).toHaveURL(/data=snapshot&featured=second/)
+  await expect(page).not.toHaveURL(/featured=second/)
 })

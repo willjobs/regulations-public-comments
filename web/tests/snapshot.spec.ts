@@ -2,10 +2,6 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { readSnapshot } from '../src/snapshot'
 
-test.beforeEach(async ({ context }) => {
-  await context.addInitScript(() => localStorage.setItem('public-comment-explorer.instructions-seen.v1', '1'))
-})
-
 test('published snapshot opens and exports without starting Python or calling the API', async ({ page }) => {
   test.skip(
     process.env.EXPLORER_TEST_SNAPSHOT !== '1',
@@ -18,7 +14,7 @@ test('published snapshot opens and exports without starting Python or calling th
   })
   const response = page.waitForResponse((reply) => new URL(reply.url()).pathname.endsWith('/example.json'))
   await page.goto('./')
-  await page.getByRole('button', { name: 'Open public snapshot' }).click()
+  await page.getByRole('link', { name: 'Explore the analysis' }).click()
   const dataset = readSnapshot(await (await response).json())
   await expect(page.getByRole('heading', { name: dataset.title })).toBeVisible()
   await expect(page.getByRole('link', { name: /Requested official record/ })).toHaveAttribute(
@@ -58,7 +54,7 @@ test('published snapshot keeps its analysis through Smart search failure and ret
   test.setTimeout(120_000)
   await page.route('**/runtime/*/manifest.json', (route) => route.fulfill({ status: 503 }), { times: 1 })
   await page.goto('./')
-  await page.getByRole('button', { name: 'Open public snapshot' }).click()
+  await page.getByRole('link', { name: 'Explore the analysis' }).click()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   const map = page.getByText(/distinct messages · (UMAP|PCA) projection/)
   await expect(map).toBeVisible()
