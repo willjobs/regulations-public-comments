@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { distinctExcerpts, exampleSentence, excerpt, excerptContext } from '../src/excerpt'
-import { clip } from '../src/selectors'
+import { signatureMark } from '../src/comment-text'
+import type { Dataset } from '../src/contracts'
+import { clip, search } from '../src/selectors'
 
 const context = excerptContext({
   title: 'Fictional orchard management regulations',
@@ -48,4 +50,15 @@ describe('excerpts', () => {
     expect(rows[2]).toBe('')
     expect(distinctExcerpts([body, body], context)).toEqual([`“${body}”`, `“${body}” (version 2)`])
   })
+})
+
+test('never quotes or searches the mark left by a removed signature', () => {
+  const text = `The imaginary wetlands should stay protected for everyone here.\n${signatureMark}`
+  expect(excerpt(text, [])).toBe('The imaginary wetlands should stay protected for everyone here.')
+  expect(exampleSentence(text, [])).not.toContain('signature')
+  expect(excerpt(signatureMark, [])).toBe('')
+  const record = { id: 'SYN-1', text, attachmentLinks: [] }
+  const dataset = { smartQueries: {} } as unknown as Dataset
+  expect(search(dataset, [record], 'exact', 'signature removed')).toEqual([])
+  expect(search(dataset, [record], 'exact', 'wetlands')).toEqual([record])
 })

@@ -4,6 +4,12 @@ const lineBreak = /<br\s*\/?>|<\/(?:p|div)>/gi
 const blockStart = /<(?:p|div)>/gi
 let decoder: HTMLTextAreaElement | undefined
 
+/** The mark the library builder leaves where it removed a signature. */
+export const signatureMark = '[signature removed]'
+
+/** The text for quoting, searching and comparing, where the mark is not the writer's words. */
+export const withoutSignatureMark = (text: string) => text.replaceAll(signatureMark, '').trimEnd()
+
 export function formatCommentText(value: string): string {
   const decode = (text: string) =>
     text.replace(reference, (entity) => {

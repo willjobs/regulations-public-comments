@@ -42,3 +42,5 @@ export function publishedCoverage(loaded: number, total?: number): string {
     ? `${loaded.toLocaleString()} loaded from one document · Source total unavailable`
     : `Sample of ${loaded.toLocaleString()} from ${total.toLocaleString()} published comments on one document`
 }
+
+export const attachmentsOutside = 'Attachment contents are outside this analysis.'

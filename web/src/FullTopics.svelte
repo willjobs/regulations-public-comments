@@ -90,8 +90,9 @@
         <i style:width={`${percent(count, total)}%`} style:background={item.color}></i>
       </span>
     </button>
-    {#if item.examples?.[0]}
-      <p class="topic-excerpt">“{exampleSentence(item.examples[0].text, context)}”</p>
+    {const sentence = $derived(item.examples?.[0] && exampleSentence(item.examples[0].text, context))}
+    {#if sentence}
+      <p class="topic-excerpt">“{sentence}”</p>
     {/if}
     {#if expanded && item.submissions}
       <div class="topic-evidence panel">

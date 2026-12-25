@@ -24,7 +24,7 @@
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
   import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
-  import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
+  import { publishedCoverage, sampleKind, snapshotSourceTotal, attachmentsOutside } from './coverage'
   import {
     countUnits,
     groupResults,
@@ -3096,12 +3096,12 @@
               {/if}
               <p class="muted small">
                 {#if whole}
-                  {excludedNote(whole)} Attachment contents are outside this analysis.
+                  {excludedNote(whole)} {attachmentsOutside}
                 {:else}
                   {matched.length - inline} without eligible {textLabel} · {attachmentTotal}
                   {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. {includesAttachmentText
                     ? 'The analysis includes attachment text where it could be extracted.'
-                    : 'Attachment contents are outside this analysis.'}
+                    : attachmentsOutside}
                 {/if}
               </p>
             </section>

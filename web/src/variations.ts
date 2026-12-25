@@ -1,4 +1,4 @@
-import { formatCommentText } from './comment-text'
+import { formatCommentText, withoutSignatureMark } from './comment-text'
 import type { CommentRecord } from './contracts'
 import { clip } from './selectors'
 
@@ -54,7 +54,9 @@ function difference(base: string, other: string) {
 export function compareWording(members: CommentRecord[], representative?: string) {
   const readable = members.filter((record) => record.text)
   const compared = readable.slice(0, maxVariationMembers)
-  const texts = compared.map((record) => formatCommentText(record.text!).replace(/\s+/g, ' ').trim())
+  const texts = compared.map((record) =>
+    withoutSignatureMark(formatCommentText(record.text!)).replace(/\s+/g, ' ').trim(),
+  )
   const counts = new Map<string, number>()
   for (const text of texts) counts.set(text, (counts.get(text) ?? 0) + 1)
   let base = texts[compared.findIndex((record) => record.id === representative)] ?? texts[0] ?? ''

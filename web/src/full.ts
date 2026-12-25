@@ -40,8 +40,10 @@ export function excludedNote(full: FullAnalysis) {
 }
 
 export function fullCoverage(full: FullAnalysis, readable: number) {
-  // Files that could not be read are not counted, so "All" would overstate the coverage.
-  return `${full.failed ? '' : 'All '}${comments(full.comments)} analyzed · ${number(readable)} to read`
+  // Files that could not be read are not counted, so "All" would overstate the coverage. Comments
+  // that are only an attachment or have no text are counted but not analyzed.
+  const covered = full.analyzed < full.comments ? 'counted' : 'analyzed'
+  return `${full.failed ? '' : 'All '}${comments(full.comments)} ${covered} · ${number(readable)} to read`
 }
 
 export function fullCommentRecord(item: { id: string; text: string; posted?: string }): CommentRecord {

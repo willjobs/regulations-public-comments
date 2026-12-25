@@ -1,4 +1,4 @@
-import { formatCommentText } from './comment-text'
+import { formatCommentText, withoutSignatureMark } from './comment-text'
 import { topicLabels } from './topic-labels'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
@@ -67,11 +67,12 @@ export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart'
       if (!record.text) return false
       let cached = normalizedText.get(record)
       if (cached?.text !== record.text) {
-        const formatted = formatCommentText(record.text)
+        const submitted = withoutSignatureMark(record.text)
+        const formatted = formatCommentText(submitted)
         cached = {
           text: record.text,
           normalized: formatted.toLocaleLowerCase(),
-          encoded: formatted === record.text ? undefined : record.text.toLocaleLowerCase(),
+          encoded: formatted === submitted ? undefined : submitted.toLocaleLowerCase(),
         }
         normalizedText.set(record, cached)
       }
@@ -116,5 +117,5 @@ export function clip(text: string, length = 140) {
 }
 
 export function commentExcerpt(text: string, length?: number) {
-  return clip(formatCommentText(text), length)
+  return clip(withoutSignatureMark(formatCommentText(text)), length)
 }

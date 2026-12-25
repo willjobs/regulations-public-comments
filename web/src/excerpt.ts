@@ -3,7 +3,7 @@
  * restatement of the rule, so a quote starts at the first sentence of substance. Only the excerpt
  * is chosen this way: the comment itself is always shown in full.
  */
-import { formatCommentText } from './comment-text'
+import { formatCommentText, withoutSignatureMark } from './comment-text'
 import type { Dataset } from './contracts'
 import { clip } from './selectors'
 
@@ -85,7 +85,7 @@ function substantive(sentence: string, context: Set<string>) {
 
 /** The text from its first sentence of substance, on one line. */
 export function fromSubstance(text: string, context: string[]) {
-  const readable = formatCommentText(text).trim()
+  const readable = withoutSignatureMark(formatCommentText(text)).trim()
   const known = new Set(context.flatMap(wordsOf))
   let chosen = readable
   for (const { start, value } of sentences(readable)) {
@@ -105,7 +105,7 @@ export function excerpt(text: string, context: string[], length = 140) {
 
 /** One sentence of substance, to illustrate a topic. */
 export function exampleSentence(text: string, context: string[], length = 180) {
-  const readable = formatCommentText(text).trim()
+  const readable = withoutSignatureMark(formatCommentText(text)).trim()
   const known = new Set(context.flatMap(wordsOf))
   const all = sentences(readable).map(({ value }) => value.slice(salutation.exec(value)?.[0].length ?? 0))
   const chosen = all.find((value) => substantive(value, known)) ?? all[0] ?? ''

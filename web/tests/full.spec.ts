@@ -36,7 +36,7 @@ for (const width of [390, 1280]) {
     await publish(context)
     await page.goto('./')
     const featured = page.getByRole('region', { name: 'Featured analysis' })
-    await expect(featured).toContainText('All 6,452 comments analyzed · 3 to read')
+    await expect(featured).toContainText('All 6,452 comments counted · 3 to read')
     await featured.getByRole('link', { name: 'Explore the analysis' }).click()
 
     await expect(

@@ -1,5 +1,6 @@
 import type { CommentRecord, Dataset, Message, Topic } from './contracts'
 import { WorkerClient } from './worker/client'
+import { withoutSignatureMark } from './comment-text'
 
 export interface Counts {
   submissions: number
@@ -99,7 +100,7 @@ export class AnalysisClient extends WorkerClient {
       'load',
       dataset.records.map((record) => ({
         id: record.id,
-        text: record.text,
+        text: record.text && withoutSignatureMark(record.text),
         posted_at: record.posted,
         received_at: record.received,
         document_id: record.parent,

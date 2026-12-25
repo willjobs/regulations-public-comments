@@ -75,8 +75,11 @@ describe('full analysis contract', () => {
     expect(texts[0]).toBe('4,700 of 6,000 comments closely match one of 2 texts.')
     expect(texts[1]).toContain('6,000 of 6,452 published comments')
     expect(texts[2]).toContain('4,500 of 6,000 comments')
-    expect(fullCoverage(full, 3)).toBe('All 6,452 comments analyzed · 3 to read')
-    expect(fullCoverage({ ...full, failed: 1 }, 3)).toBe('6,452 comments analyzed · 3 to read')
+    expect(fullCoverage(full, 3)).toBe('All 6,452 comments counted · 3 to read')
+    expect(fullCoverage({ ...full, failed: 1 }, 3)).toBe('6,452 comments counted · 3 to read')
+    expect(fullCoverage({ ...full, analyzed: full.comments }, 3)).toBe(
+      'All 6,452 comments analyzed · 3 to read',
+    )
     expect(unassignedLabel(full)).toBe('Not in the topics listed')
     expect(share(1, 6000)).toBe('<0.1%')
   })
