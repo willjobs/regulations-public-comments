@@ -48,7 +48,8 @@ export const timelineDefaults = {
   share: false,
 }
 
-export function defaults(origin?: Dataset['origin']) {
+/** Analyses of every comment count comments by default. Other collections count messages. */
+export function defaults(origin?: Dataset['origin'], wholeDocument = false) {
   return {
     view: 'Overview' as (typeof views)[number],
     filters: [] as Filter[],
@@ -56,7 +57,7 @@ export function defaults(origin?: Dataset['origin']) {
     mode: (origin === 'synthetic' ? 'smart' : 'exact') as 'smart' | 'exact' | 'fts',
     sort: 'relevance',
     collapse: true,
-    distinct: true,
+    distinct: !wholeDocument,
     selection: undefined as string | undefined,
     inspectedGroupId: undefined as string | undefined,
     inspectedTopicId: undefined as string | undefined,
@@ -69,11 +70,11 @@ export function defaults(origin?: Dataset['origin']) {
 
 type Selection = ReturnType<typeof defaults>
 
-export function selectionParams(origin: Dataset['origin'], state: Selection) {
+export function selectionParams(origin: Dataset['origin'], state: Selection, wholeDocument = false) {
   const params = new URLSearchParams()
   if (origin === 'synthetic' || origin === 'snapshot')
     params.set('data', origin === 'synthetic' ? 'example' : 'snapshot')
-  const initial = defaults(origin)
+  const initial = defaults(origin, wholeDocument)
   if (state.view !== initial.view) params.set('view', viewKeys[views.indexOf(state.view)])
   for (const category of categories) {
     const filter = state.filters.find((item) => item.category === category)
@@ -83,7 +84,7 @@ export function selectionParams(origin: Dataset['origin'], state: Selection) {
   if (state.mode !== (state.query ? initial.mode : 'exact')) params.set('mode', state.mode)
   if (state.sort !== initial.sort) params.set('sort', state.sort)
   if (!state.collapse) params.set('collapse', '0')
-  if (!state.distinct) params.set('distinct', '0')
+  if (state.distinct !== initial.distinct) params.set('distinct', state.distinct ? '1' : '0')
   if (state.selection) params.set('message', state.selection)
   if (state.inspectedGroupId) params.set('inspectGroup', state.inspectedGroupId)
   if (state.inspectedTopicId) params.set('inspectTopic', state.inspectedTopicId)
@@ -163,7 +164,7 @@ export function analysisVersion(dataset: Dataset, level: NonNullable<ReturnType<
 }
 
 export function readSelection(params: URLSearchParams, dataset: Dataset): Selection {
-  const state = defaults(dataset.origin)
+  const state = defaults(dataset.origin, !!dataset.fullAnalysis)
   state.view = views[viewKeys.indexOf(params.get('view') ?? '')] ?? state.view
   state.query = params.get('q') ?? ''
   if (!state.query) state.mode = 'exact'
@@ -172,7 +173,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
   const sort = params.get('sort')
   if (sort === 'newest' || sort === 'oldest') state.sort = sort
   state.collapse = params.get('collapse') !== '0'
-  state.distinct = params.get('distinct') !== '0'
+  if (params.has('distinct')) state.distinct = params.get('distinct') !== '0'
   state.selection = params.get('message') || undefined
   state.inspectedGroupId = params.get('inspectGroup') || undefined
   state.inspectedTopicId = params.get('inspectTopic') || undefined

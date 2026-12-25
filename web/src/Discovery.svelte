@@ -1,15 +1,19 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import type { Dataset } from './contracts'
-  import { publishedCoverage, snapshotSourceTotal } from './coverage'
+  import { legacyNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { comments, fullCoverage } from './full'
+  import { selectQuotes } from './quotes'
+  import { analysisHref, officialDocument, plainClick } from './links'
   import {
     categories,
     discussionMetric,
     loadDiscovery,
     loadFeatured,
     loadPublishedSnapshot,
+    visibleRows,
   } from './discovery'
   import type { Category, Featured } from './discovery'
 
@@ -32,24 +36,66 @@
   let featuredError = $state(false)
   let lead = $state<Dataset>()
   let leadPending = $state(false)
+  // An older sample has no chart, so its text takes the whole card.
+  let legacyLead = $derived(sampleKind(lead) === 'legacy-sample')
   let featuredLead = $derived(featured[0])
+  let leadQuote = $derived(lead ? selectQuotes(lead.records, lead.messages, lead.topics)[0] : undefined)
+  const firstShown = 8
+  let filter = $state('')
+  let showAll = $state(false)
+  let found = $derived.by(() => {
+    const words = filter.toLocaleLowerCase().split(/\s+/).filter(Boolean)
+    return featured.filter((item) => {
+      const text = `${item.title} ${item.agency} ${item.insight} ${item.document}`.toLocaleLowerCase()
+      return words.every((word) => text.includes(word))
+    })
+  })
+  let listed = $derived(showAll || filter.trim() ? found : found.slice(0, firstShown))
+  let leadCoverage = $derived(
+    lead?.fullAnalysis
+      ? fullCoverage(lead.fullAnalysis, lead.records.length)
+      : publishedCoverage(
+          featuredLead?.records ?? lead?.records.length ?? 0,
+          featuredLead?.sourceTotal ?? snapshotSourceTotal(lead),
+        ),
+  )
   let feedPending = $state(true)
   let featuredPending = $state(true)
   let featuredByDocument = $derived(new Map(featured.map((item) => [item.document, item])))
+  let rows = $derived(feed ? visibleRows(feed.categories) : undefined)
+  let shownCategories = $derived(categoryKeys.filter((key) => rows?.[key].length))
   let selectedCategory = $derived(
-    category ??
-      categoryKeys.find((key) => feed?.categories[key].some((row) => featuredByDocument.has(row.id))) ??
-      categoryKeys.find((key) => feed?.categories[key].length) ??
+    (category && shownCategories.includes(category) ? category : undefined) ??
+      shownCategories.find((key) => rows![key].some((row) => featuredByDocument.has(row.id))) ??
+      shownCategories[0] ??
       'active',
   )
-  let ranked = $derived(feed?.categories[selectedCategory] ?? [])
+  // Rows with a published analysis lead. The sort is stable, so feed order holds otherwise.
+  let ranked = $derived(
+    [...(rows?.[selectedCategory] ?? [])].sort(
+      (a, b) => Number(featuredByDocument.has(b.id)) - Number(featuredByDocument.has(a.id)),
+    ),
+  )
+
+  async function revealAll() {
+    showAll = true
+    await tick()
+    // The button is gone, so keep keyboard users at the first newly shown analysis.
+    document.querySelectorAll<HTMLAnchorElement>('.library h3 a')[firstShown]?.focus()
+  }
+
+  function openHere(event: MouseEvent, id?: string) {
+    if (!plainClick(event)) return
+    event.preventDefault()
+    if (!busy) open(id)
+  }
 
   $effect(() => {
     showSyntheticExample =
       !feedPending &&
       !featuredPending &&
       !featured.length &&
-      !Object.values(feed?.categories ?? {}).some((rows) => rows.length)
+      !categoryKeys.some((key) => feed?.categories[key].length)
   })
 
   onMount(() => {
@@ -93,47 +139,90 @@
   })
 </script>
 
+{#snippet analysisActions(id: string | undefined, officialUrl: string | undefined)}
+  <p class="analysis-actions">
+    <a class="button-link primary" href={analysisHref(id)} onclick={(event) => openHere(event, id)}>
+      Explore the analysis
+    </a>
+    {#if officialUrl}<a class="small" href={officialUrl}>Official page on Regulations.gov</a>{/if}
+  </p>
+{/snippet}
+
 {#if featuredLead || lead}
   <section class="featured-analysis" aria-label="Featured analysis">
     <div class="featured-heading">
       <span class="tag">Featured analysis</span>
-      <h2>{featuredLead?.title ?? lead?.title}</h2>
+      <h2>
+        <a href={analysisHref(featuredLead?.id)} onclick={(event) => openHere(event, featuredLead?.id)}>
+          {featuredLead?.title ?? lead?.title}
+        </a>
+      </h2>
     </div>
-    <div class="featured-details">
+    <div class={['featured-details', { wide: legacyLead }]}>
       <p class="small">
-        {publishedCoverage(
-          featuredLead?.records ?? lead?.records.length ?? 0,
-          featuredLead?.sourceTotal ?? snapshotSourceTotal(lead),
-        )}
+        {leadCoverage}
         · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
       <p>{featuredLead?.insight ?? lead?.description}</p>
-      <button class="link" disabled={busy} onclick={() => open(featuredLead?.id)}>
-        {featuredLead ? 'Explore docket →' : 'Open public snapshot'}
-      </button>
+      {#if legacyLead}<p class="muted small">{legacyNote}</p>{/if}
+      {#if leadQuote}
+        <figure class="lead-quote">
+          <blockquote>“{leadQuote.text}”</blockquote>
+          <figcaption class="small muted">
+            Selected by rule from comments that mention personal experience. Not a summary of opinion.
+          </figcaption>
+        </figure>
+      {/if}
+      {@render analysisActions(
+        featuredLead?.id,
+        featuredLead ? officialDocument(featuredLead.document) : lead?.source,
+      )}
     </div>
-    {#if lead}
+    {#if lead && !legacyLead}
       <ActivityPreview
         records={lead.records}
-        coverage={publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
+        coverage={lead.fullAnalysis
+          ? leadCoverage
+          : publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
+        sample={sampleKind(lead)}
+        postedCounts={lead.postedCounts}
       />
-    {:else if leadPending}
+    {:else if !lead && leadPending}
       <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>
     {/if}
   </section>
-  {#if featured.length > 1}
-    <details class="other-analyses">
-      <summary>More published analyses</summary>
-      <ul>
-        {#each featured.slice(1) as item (item.id)}
-          <li>
-            <button class="link" disabled={busy} onclick={() => open(item.id)}>{item.title}</button>
-            <span class="muted small">{publishedCoverage(item.records, item.sourceTotal)} · {item.date}</span>
-          </li>
-        {/each}
-      </ul>
-    </details>
-  {/if}
+{/if}
+{#if featured.length > 1}
+  <section class="library" aria-labelledby="library-heading">
+    <h2 id="library-heading">All analyses</h2>
+    {#if featured.length > firstShown}
+      <label class="library-filter">
+        Filter analyses by title, agency or finding
+        <input type="search" bind:value={filter} />
+      </label>
+      <p class="small muted" role="status">
+        {filter.trim()
+          ? `${found.length} of ${featured.length} analyses match.`
+          : `${featured.length} analyses.`}
+      </p>
+    {/if}
+    <ul class="analysis-cards" aria-label="Published analyses">
+      {#each listed as item (item.id)}
+        <li>
+          <h3>
+            <a href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>{item.title}</a>
+          </h3>
+          <p class="muted small">
+            {item.agency} · {comments(item.sourceTotal ?? item.records)} · {item.date}
+          </p>
+          <p class="small">{item.insight}</p>
+        </li>
+      {/each}
+    </ul>
+    {#if listed.length < found.length}
+      <button onclick={() => void revealAll()}>Show all {found.length}</button>
+    {/if}
+  </section>
 {/if}
 {#if featuredError}<p class="muted small" role="status">Some featured data could not be loaded.</p>{/if}
 
@@ -147,58 +236,63 @@
   <p class="small muted">
     Selected highlights{feed
       ? ` from ${feed.candidateCount.toLocaleString()} observed federal documents`
-      : ''}. For other topics, search the official catalog and copy a docket or document URL back here.
+      : ''}. For other topics, use the search box above.
   </p>
   {#if status}
     <p class="muted" role="status">
       {#if feedPending}<LoadingIndicator />{/if}{status}
     </p>
   {:else if feed}
-    <div class="discovery-tabs" role="group" aria-label="Discovery category">
-      {#each categoryKeys as key (key)}
-        <button aria-pressed={selectedCategory === key} onclick={() => (category = key)}>
-          {categories[key]}
-        </button>
-      {/each}
-    </div>
-    <p class="small muted discovery-date">
-      Seven-day window ending before {feed.endExclusive} UTC
-      {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
-        · Feed may be out of date{/if}
-    </p>
-    {#if featuredPending}
-      <p role="status" class="muted"><LoadingIndicator />Checking for published comments…</p>
-    {:else if !ranked.length}
-      <p role="status">No discussions qualified for this category.</p>
+    {#if !shownCategories.length}
+      <p role="status">No recent docket highlights are available right now.</p>
     {:else}
-      <ol class="discussion-list">
-        {#each ranked as row (row.id)}
-          {const item = $derived(featuredByDocument.get(row.id))}
-          <li>
-            <div>
-              {#if item}<button class="link discussion-title" disabled={busy} onclick={() => open(item.id)}>
-                  {row.title}
-                </button>
-              {:else}<a class="discussion-title" href={row.url}>{row.title}</a>{/if}
-              <p class="small muted">
-                {row.id} · {row.agency} · {item ? 'Published snapshot' : 'Collection required'}
-              </p>
-            </div>
-            <p class="discussion-metric">
-              {discussionMetric(selectedCategory, row)}
-              {#if selectedCategory === 'repeated' || selectedCategory === 'diverse'}
-                <span class="muted small"> · {(row.topicAnalyzedAt ?? row.analyzedAt)?.slice(0, 10)}</span>
-              {/if}
-            </p>
-            {#if item}<button class="row-action" disabled={busy} onclick={() => open(item.id)}>
-                Explore →
-              </button>
-            {:else}<button class="row-action" disabled={busy} onclick={() => load(row.id)}>
-                Open document
-              </button>{/if}
-          </li>
+      <div class="discovery-tabs" role="group" aria-label="Discovery category">
+        {#each shownCategories as key (key)}
+          <button aria-pressed={selectedCategory === key} onclick={() => (category = key)}>
+            {categories[key]}
+          </button>
         {/each}
-      </ol>
+      </div>
+      <p class="small muted discovery-date">
+        Seven-day window ending before {feed.endExclusive} UTC
+        {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
+          · Feed may be out of date{/if}
+      </p>
+      {#if featuredPending}
+        <p role="status" class="muted"><LoadingIndicator />Checking for published comments…</p>
+      {:else}
+        <ol class="discussion-list">
+          {#each ranked as row (row.id)}
+            {const item = $derived(featuredByDocument.get(row.id))}
+            <li>
+              <div>
+                {#if item}
+                  <a
+                    class="discussion-title"
+                    href={analysisHref(item.id)}
+                    onclick={(event) => openHere(event, item.id)}
+                  >
+                    {row.title}
+                  </a>
+                {:else}
+                  <button class="link discussion-title" disabled={busy} onclick={() => load(row.id)}>
+                    {row.title}
+                  </button>
+                {/if}
+                <p class="small muted">
+                  {row.id} · {row.agency} · {item ? 'Published snapshot' : 'No analysis yet'}
+                </p>
+              </div>
+              <p class="discussion-metric">
+                {discussionMetric(selectedCategory, row)}
+              </p>
+              <a class="row-official small" href={row.url}>
+                Official page<span class="sr-only"> for {row.id}</span>
+              </a>
+            </li>
+          {/each}
+        </ol>
+      {/if}
     {/if}
   {/if}
 </section>

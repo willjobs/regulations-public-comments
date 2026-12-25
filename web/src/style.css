@@ -528,6 +528,40 @@ canvas {
   margin: 0.45rem 0;
   max-width: 74ch;
 }
+.record .original {
+  margin-top: 0;
+}
+.manual-copy {
+  width: 100%;
+  font: inherit;
+  font-size: 0.87rem;
+}
+mark {
+  background: #f6dd8b;
+  color: inherit;
+}
+.topic-excerpt {
+  max-width: none;
+  margin: 0;
+  padding: 0 0.72rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+button.rank-row:has(+ .topic-excerpt) {
+  border-bottom: 0;
+  padding-bottom: 0.35rem;
+}
+.topic-evidence {
+  margin: 0.1rem 0 0.7rem;
+  overflow-wrap: anywhere;
+}
+.surprise {
+  margin-block: 0.7rem;
+}
 .similar {
   padding-inline: 0.8rem;
   border-left: 2px solid var(--line);
@@ -630,10 +664,16 @@ button.brand:hover:enabled {
 .activity-coverage {
   display: block;
 }
-.instructions {
-  display: grid;
-  gap: 0.7rem;
-  padding-inline-start: 1.35rem;
+.instructions h3 {
+  font-size: 1.05rem;
+  margin: 0.9rem 0 0.3rem;
+}
+.hero-guide {
+  max-width: none;
+  margin: 0.4rem 0 0;
+}
+.hero-guide button {
+  min-height: 36px;
 }
 .hero-links {
   display: flex;
@@ -681,8 +721,23 @@ button.brand:hover:enabled {
   margin: 0.35rem 0 0;
   font-size: clamp(1.5rem, 2.7vw, 2.35rem);
 }
+.featured-details.wide {
+  grid-column: 1 / -1;
+}
+.featured-details.wide > p {
+  max-width: none;
+}
 .featured-details > p:first-child {
   margin-top: 0;
+}
+.lead-quote {
+  margin: 0 0 0.8rem;
+  overflow-wrap: anywhere;
+}
+.lead-quote blockquote {
+  margin: 0 0 0.3rem;
+  font-family: Georgia, serif;
+  font-style: italic;
 }
 .featured-analysis button,
 .module-head button {
@@ -756,9 +811,67 @@ button.discussion-title {
 .discussion-metric {
   font-size: 0.87rem;
 }
-.row-action {
-  background: var(--sage);
-  font-size: 0.85rem;
+.row-official {
+  justify-self: end;
+  padding-block: 0.5rem;
+}
+a.discussion-title {
+  overflow-wrap: anywhere;
+}
+button.discussion-title {
+  overflow-wrap: anywhere;
+}
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  font-weight: 650;
+  text-decoration: none;
+}
+a.button-link.primary {
+  background: var(--accent);
+  color: white;
+}
+a.button-link.primary:hover {
+  background: #1b4d41;
+}
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin: 0;
+}
+.analysis-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0.8rem;
+  list-style: none;
+  margin: 0.8rem 0 0;
+  padding: 0;
+}
+.analysis-cards li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.analysis-cards h3 {
+  margin-top: 0;
+}
+.analysis-cards .analysis-actions {
+  margin-top: auto;
+}
+.featured-heading h2 a,
+.analysis-cards h3 a {
+  color: inherit;
 }
 .sample {
   border-top: 1px solid var(--line);
@@ -770,8 +883,8 @@ button.discussion-title {
   padding: 1.3rem 0 0.65rem;
 }
 .dataset-head h1 {
-  font-size: clamp(2rem, 4.4vw, 3.6rem);
-  max-width: 28ch;
+  font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+  max-width: 40ch;
 }
 .breadcrumb,
 .source-line,
@@ -1224,7 +1337,7 @@ button.discussion-title {
   .discussion-metric {
     grid-column: 1;
   }
-  .discussion-list .row-action {
+  .discussion-list .row-official {
     grid-column: 2;
     grid-row: 1 / span 2;
   }
@@ -1245,7 +1358,7 @@ button.discussion-title {
   }
   .dataset-head h1 {
     margin-block: 0.15rem 0.3rem;
-    font-size: clamp(1.65rem, 6.8vw, 2.2rem);
+    font-size: clamp(1.35rem, 5.6vw, 1.75rem);
     overflow-wrap: anywhere;
   }
   .dataset-head .breadcrumb > :not(button) {
@@ -1269,8 +1382,9 @@ button.discussion-title {
   .workspace-toolbar nav button {
     text-align: center;
     min-height: var(--mobile-toolbar-tab-height);
-    font-size: clamp(0.8rem, 3.6vw, 0.875rem);
-    padding: 0.15rem;
+    min-width: 0;
+    font-size: clamp(0.72rem, 3.3vw, 0.875rem);
+    padding: 0.15rem 0;
   }
   .workspace-toolbar nav.is-compact button {
     min-height: max(48px, 3rem);
@@ -1451,4 +1565,33 @@ button.discussion-title {
     flex: 1;
     min-height: 44px;
   }
+}
+
+/* Text quoted from comments can hold very long unbroken strings. */
+blockquote,
+.original,
+.finding {
+  overflow-wrap: anywhere;
+}
+
+.library {
+  margin-top: 1.6rem;
+}
+.library-filter {
+  max-width: 26rem;
+  margin-bottom: 0.4rem;
+}
+.library .analysis-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  margin-bottom: 0.8rem;
+}
+.library .analysis-cards li {
+  padding: 0.8rem 1rem;
+}
+.library h3 {
+  font-size: 1.1rem;
+  margin-bottom: 0.3rem;
+}
+.library li p {
+  margin-bottom: 0.2rem;
 }

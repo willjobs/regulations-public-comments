@@ -1,0 +1,75 @@
+name: Explorer library
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - library/dockets.json
+      - scripts/build_library.py
+      - scripts/explorer_attachments.py
+      - scripts/library_attachments.py
+      - scripts/library_docx.py
+      - scripts/library_text.py
+      - scripts/library_topics.py
+      - scripts/refresh_library.py
+  schedule:
+    - cron: "17 2 * * 6"
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        description: Ignore the stored library and build from nothing
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: explorer-library-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  library:
+    if: github.repository == 'willjobs/regulations-public-comments' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra analytics --extra inference
+      - name: Restore the published library
+        if: ${{ !inputs.rebuild }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync python scripts/library_assets.py restore "$RUNNER_TEMP/library/featured.zip"
+      - name: Prepare pinned embedding model
+        run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
+      - name: Install attachment text extractors
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils antiword unrtf
+      - name: Refresh the library
+        # Ends before the job limit so that the upload still runs. The script stops itself first,
+        # after --minutes, so that it can report what it deferred.
+        timeout-minutes: 320
+        env:
+          # Optional. Used only for a few requests for each docket's summary and status.
+          REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
+        run: |
+          uv run --no-sync python scripts/refresh_library.py "$RUNNER_TEMP/library/featured.zip" \
+            --model-dir "$RUNNER_TEMP/model" --minutes 300
+      - uses: actions/upload-artifact@v4
+        # Keep the dockets that were saved, even when the run failed or timed out.
+        if: always()
+        with:
+          name: explorer-library-v1
+          path: ${{ runner.temp }}/library/featured.zip
+          retention-days: 90
+          if-no-files-found: ignore
+          overwrite: true

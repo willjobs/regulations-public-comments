@@ -77,156 +77,300 @@ The harness recorded zero main-thread tasks of at least 50 ms while its worker r
 
 ## Discovery refresh and featured analyses
 
-The Pages workflow refreshes discovery daily at 13:24 UTC. To refresh immediately, dispatch
-**Documentation and Explorer Pages** on `master` with **Refresh the Regulations.gov discovery
-feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
-`EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 600 requests,
-including retries, and 1,500 seconds of collection and analysis. The workflow leaves time for
-upload and deploy. A code-only build restores the latest available verified feed.
+Two workflows keep the home page current. **Documentation and Explorer Pages** refreshes the
+discovery feed daily at 13:24 UTC and deploys the site. **Explorer library** builds the featured
+analyses weekly, and the Pages workflow deploys them when it finishes. Both run only on
+`master`. The feed needs the repository secret `REGULATIONS_GOV_API_KEY`. The library uses it only
+for summaries and comment status.
 
-Recent docket highlights considers up to 40 source documents from recent proposed
-rules, recent submissions, and retained candidates. Active ranks
-by records posted in the latest seven completed UTC days. Emerging compares the
-preceding seven days and requires at least 25 recent records and an increase of 15.
-The 30-day daily count series is recalculated to reflect source corrections.
+### Daily discovery feed
 
-Featured analysis checks four source documents from 2026 dockets at APHIS, BLM, ICE,
-and NOAA. Each document had at least 5,000 posted comments when selected. It targets
-500 records per document across up to five posting-date windows. It fills spare slots from the oldest remaining records when
-some windows have too few comments. Published totals can be lower after withdrawal
-and contact filtering. Discovery reuses details whose API revisions match, finishes
-one sample at a time, and resumes unfinished samples from the checkpoint. Large-document
-samples are excluded from the corpus-wide repeat and diversity rankings.
+To refresh immediately, dispatch **Documentation and Explorer Pages** on `master` with
+**Refresh the Regulations.gov discovery feed** enabled. A code-only build restores the latest
+available verified feed. The feed does not produce featured analyses. Those come from the
+[library](#library).
 
-An initial run can collect one sample within the 600-request budget if API access and
-runtime allow. Four cold samples take 2,000 detail requests plus listings and retries,
-so allow at least four daily runs at the default budget. Routine refreshes reuse unchanged
-records. A full detail backfill of the selected documents would require 33,359 requests.
+The job only counts comments. It reads no comment text for the feed, downloads no attachments or
+model, and needs no analytics extras.
 
-Repeated messages divides the number of records in verified repeat groups, including
-representatives, by all records with analyzable comment or attachment text. The minimum is 100 analyzable
-records. Diverse discussions uses the effective number of assigned themes on distinct
-representatives, with a minimum of 50 distinct messages, two assigned themes, and at least
-half of distinct messages assigned. These are measures of textual participation. Each feed
-entry exposes the collection scope and measurement date, with incomplete scopes ineligible
-for text rankings. The topic score measures the balance of assigned themes. It carries no
-claim about opinion or submitter diversity.
+Recent docket highlights considers up to 40 source documents from recent proposed rules, recent
+submissions, and candidates retained for 30 days, taking those counted longest ago first. Recent
+activity ranks by records posted in the latest seven completed UTC days. Emerging activity compares
+the preceding seven days and requires at least 25 recent records and an increase of 15. Both periods
+come from the same 30-day listing, which is read again each day to reflect source corrections.
+Counts are withheld when that listing has more than 500 records or a posting date is missing.
+
+A run makes at most 32 requests to find candidates and 1 to 4 for each of the 40 it counts, so 192
+before retries. The defaults are 250 requests, including retries, and 300 seconds, of which the last
+75 are not used for new requests. Set `EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS`
+to change them. Expect about 100 requests and about a minute, within a 10-minute job limit.
+
+The feed lists `repeated` and `diverse` as empty categories. Pages built while those rankings existed
+require the lists, and hide a category that has no rows.
 
 ### Opening a discussion
 
-On a first visit, the Explorer opens a short guide. Use **How it works** to reopen it.
-To find a topic, search Regulations.gov and paste a docket or document URL into the
-Explorer. You can explicitly preview up to four comments without a personal key.
-The preview can stop earlier if it reaches its request limit.
+The guide opens only when requested, from **New to public comments?** or **How it works**.
 
-Featured analyses open on Overview. Ranked discussions with a published snapshot open on Comments.
-The snapshot loads precomputed analytics without an API key or browser collection.
-Other ranked discussions are listed separately with links to Regulations.gov.
-**Get latest comments for this document** is a separate action on an open snapshot that uses a
-personal key to fetch current records. The homepage shows the synthetic example
-when real discovery and featured entries are unavailable. Existing example links still work.
+The home page box accepts a topic, a docket or document ID, or a Regulations.gov URL. IDs and URLs open
+directly. Words are matched in the browser against published analyses and the discovery feed as they are
+typed. Submitting sends one request to the official `/v4/documents` search for proposed rules, rules and
+notices, with 25 results grouped to one per docket. The key travels in the `X-Api-Key` header: the
+visitor's own key, or `DEMO_KEY`, whose small shared allowance is easily used up. Results are cached for
+the visit, and Back returns to the search without sending it again. A rejected key is reported as such. Typing,
+browsing and opening snapshots send no Regulations.gov request. You can explicitly
+preview up to four comments of an unpublished document without a personal key. The preview can stop
+earlier if it reaches its request limit.
 
-### Automatic featured analyses
+Featured analyses and highlight rows with a published snapshot open on Overview from precomputed
+analytics, without an API key or browser collection. Other highlight rows open the document lookup inside
+Explorer. **Get latest comments for this document**, under **About this dataset**, uses a personal key to
+fetch current records. The home page shows the synthetic example when real discovery and featured entries
+are unavailable. Existing links still work.
 
-The daily workflow prepares featured analyses for the curated documents using the
-existing `REGULATIONS_GOV_API_KEY` repository secret. Each snapshot identifies the
-sample size and the full document count. Preparation applies the existing withdrawal
-and email/phone pattern filters, omits submitter fields and attachment URLs, and
-publishes snapshots with analyzable text and a usable PCA map. The filters are partial.
-Published comment and attachment text can contain personal information, and older
-copies may remain cached after replacement or removal.
+The Share dialog gives `analyses/<id>/` for an unchanged Overview of a featured snapshot. That static
+page carries the analysis title and description for link previews and forwards to the app. Links to any
+other view keep their full query string.
 
-The scheduled refresh downloads advertised public comment attachment files from the
-[Mirrulations archive](https://registry.opendata.aws/mirrulations/) without an API key.
-See the [attachment download examples and Mirrulations citation](examples.md#how-do-i-download-comment-attachments)
-for the mirror's file layout, a command to save one file, and a docket-level download.
-It revisits earlier comments as well as new ones. Each comment's analysis input is its
-submitted text followed by the extracted body of each available attachment. Where one
-attachment has several formats, extraction stops at the first variant with usable text.
-The original submitted text stays in the checkpoint. Both discovery rankings and
-featured snapshots use the combined input.
+### Recovery of the feed
 
-The workflow extracts selectable text from PDF, DOCX, DOC, RTF and plain-text files.
-Scans and unsupported formats do not contribute text. Downloads are bounded by the
-refresh time budget and a 25 MiB per-file limit, and extraction keeps up to 40,000
-characters per file. Word extraction omits directly hidden runs and skips files with
-hidden styles or paragraph-level hiding. It handles malformed files individually.
-The refresh retries missing, stale, or interrupted transfers and revalidates successful
-mirror objects weekly. The checkpoint remembers the last attempted attachment, so
-a time-limited refresh resumes farther through the selected comments before wrapping.
-When source and mirror modification times are available, it
-waits for the mirror to catch up before caching the attachment.
+The workflow uploads `explorer-discovery-v1` before Pages deployment. It restores from completed
+`master` runs of this workflow, including runs where the later Pages deployment failed. Artifacts
+expire after 14 days. Validating the feed and database together lets the next run fall back to an
+older checkpoint if a newer copy is damaged. If all checkpoints expire, a scheduled or manual
+collection bootstraps from fresh listings, and a code-only build carries the published
+`discovery.json` forward.
 
-The raw files are temporary. Before saving up to 24 MiB of extracted text in the
-checkpoint, the workflow replaces detected email addresses and phone numbers in
-attachment bodies with `[email]` or `[phone number]`. The remaining text is available for
-analysis. The existing contact filter still applies to submitted inline text.
-Previously screened attachments become eligible again on subsequent refreshes.
-Before uploading a checkpoint, the workflow checks the redacted text and verifies
-the restore size limits. The site stages the aggregate
-feed and eligible featured snapshots.
-
-Featured preparation uses the checkpoint and makes no extra API requests. It reuses
-unchanged snapshots and any matching passage vectors. When a document changes, its old
-snapshot is omitted until a new eligible snapshot is ready. Code-only deployments can
-reuse a verified package for up to 14 days. The Pages build checks each snapshot hash
-and metadata before staging. Eligible snapshots appear as backfills complete. A run
-with no eligible snapshots leaves the discovery feed and example available.
-
-No per-snapshot review, file hosting, or Actions variable is needed for automatic
-featured analyses. The legacy `EXPLORER_FEATURED_SNAPSHOTS` variable remains a fallback
-when the workflow has no automatic package. The separate single-example configuration
-still works.
-
-**Explore analysis** opens precomputed views without a key. **Get latest comments for this document**
-opens collection for the same document, requires the visitor’s personal key, and attempts
-the full public inventory up to the browser’s 100,000-record limit. The collection starts
-from the source because featured snapshots can omit records. Local progress can
-be kept and resumed using the existing collection controls. Use **Download comments** for
-CSV or JSON of the records currently loaded.
-
-### Recovery
-
-The workflow uploads `explorer-discovery-v1` before Pages deployment. It restores from
-completed `master` runs of this workflow, including runs where the later Pages deployment
-failed. Artifacts expire after 14 days. Validating the feed and database together lets the
-next run fall back to an older checkpoint if a newer copy is damaged. If all checkpoints
-expire, a scheduled or manual collection bootstraps from fresh listings and incomplete
-backfills must finish again. Checkpoints contain public comment text and are downloadable by
-people with repository artifact access. Only the aggregate feed and eligible snapshots are staged into the public site.
+The checkpoint records which documents are candidates and when each was last counted. An earlier
+checkpoint that also holds comment text is accepted, and the next refresh removes that text before
+uploading. Only the aggregate feed is staged into the public site.
 
 To run a bounded live refresh in an authorized environment with the API key configured:
 
 ```sh
-uv sync --locked --extra analytics --extra inference --python 3.13
-uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory scratch/model
+uv sync --locked --python 3.13
 uv run --no-sync python scripts/refresh_discovery.py \
-  --state scratch/discovery-state --feed scratch/discovery.json \
-  --model-dir scratch/model --requests 150 --seconds 180
+  --state scratch/discovery-state --feed scratch/discovery.json --requests 100 --seconds 180
 ```
 
-Reuse the same state directory on the next run to verify detail and embedding reuse.
 Keep generated state and snapshots outside version control.
 
-Activity windows with more than 500 list records are currently withheld if full metadata
-enumeration exceeds the request allowance. Discovery also withholds counts when posting
-dates are missing. A changed eligible corpus refits topics after seven days or when at
-least 10 records and 10% of the prior text inventory changed. Set `EXPLORER_TOPIC_DAYS`
-and `EXPLORER_TOPIC_CHANGE` to tune these gates. A deferred fit keeps the last coherent
-topic revision in the checkpoint and withholds the new revision from diversity ranking.
-The workflow reuses cached passage vectors. The feed carries aggregate topic metrics. Precomputed projections
-are published in featured snapshots.
+## Library
 
-### Validation before rollout
+`scripts/build_library.py` builds pre-computed analyses of the documents listed in
+[`library/dockets.json`](../library/dockets.json) from the public
+[Mirrulations archive](https://registry.opendata.aws/mirrulations/), without an API key. Each
+entry has a `document`, `agency`, `title` and optionally `mirrorFolder`, which defaults to the
+first segment of the document ID.
 
-A bounded live refresh observed 22 candidate documents in 51 seconds using 202 requests
-and reused an unchanged detail from its checkpoint. It produced a 4.4 KiB feed and a
-4.4 MiB SQLite checkpoint, with populated Active and Emerging categories. The first trial
-fully collected two small document scopes. In a separate local workload using 180
-previously collected records, native analysis encoded 274 passages in 70.73 seconds. A
-forced refit after a metadata-only revision reused all 274 passage vectors in 0.77 seconds.
-Peak process memory across both analysis runs was approximately 475 MiB. These measurements
-document the tested workload. They do not establish a production throughput limit.
+### How the library is chosen
 
-After rollout, check that a scheduled Actions run restores the preceding checkpoint and
-that newly eligible featured snapshots open at the deployed Pages origin.
+The file is edited by hand. It lists proposed rules and notices worth reading in full, and the
+library publishes one analysis for each. To add a docket:
+
+1. Add an entry with the document ID (not the docket ID), agency, a short title and, when the
+   archive uses another agency folder, `mirrorFolder`.
+2. Build it locally with `--only DOCUMENT_ID` and review the result.
+3. Merge to `master`. A change to the list starts **Explorer library**, and the site deploys when
+   it finishes.
+
+Removing an entry takes its analysis and link page off the site at the next deployment. The file
+holds up to 60 entries.
+
+### Weekly build
+
+**Explorer library** runs on Saturdays at 02:17 UTC, on demand, and when `library/dockets.json` or
+the library scripts change on `master`. It restores the published package and runs
+`scripts/refresh_library.py`. The workflow installs `poppler-utils`, `antiword` and `unrtf`, which
+read attachments.
+
+- A new or changed docket is built from the archive. An unchanged one is reused, which renews
+  its age without changing its collection date.
+- Dockets are built in parallel, each in its own process with one model thread and one numeric
+  thread. There is one process for each CPU, or fewer when there is less than 3 GB of free memory
+  for each. Only the parent writes the package, and it saves after every docket. A failed or
+  killed process fails only its docket. The processes are started without credentials.
+- New dockets go first, then those confirmed longest ago, and the largest first among those
+  confirmed on the same day.
+- No docket is started unless its estimated time fits within `--minutes` (300 in the workflow),
+  except early in the run. At that limit, dockets still building are stopped. The run summary
+  lists what was deferred. A deferred docket keeps any earlier analysis, and the next run takes
+  it up: wait for Saturday, or dispatch **Explorer library** again with **Ignore the stored
+  library** off. The workflow does not dispatch itself.
+- Comments that the archive marks withdrawn are dropped. The workflow does not check comments
+  against Regulations.gov.
+- With the API key, a few requests add the agency summary and comment status to each docket. A
+  failed lookup keeps the earlier values and never fails a docket. No key is needed to build.
+- A docket that fails keeps its earlier entry. The run summary lists failed dockets. The refresh
+  step is stopped after 320 minutes and the job after 350. What was saved is kept.
+
+A stored analysis is reused while the docket's entry and archive listings (comments, attachments
+and the archive's extracted text) are unchanged, along with the library analysis, extraction,
+topic, duplicate and embedding model versions. Code and dependency
+changes alone rebuild nothing. Bump `LIBRARY_ANALYSIS_VERSION` in `scripts/build_library.py`
+with any change to what the analysis or the screening of comments puts out, including one that a
+dependency upgrade brings. To rebuild without a version change, dispatch the workflow with
+**Ignore the stored library**.
+
+A first build of the 15 listed dockets, about 300,000 comments with 10,000 attachments, is estimated at
+one and a half to two hours on a four-CPU runner. Embedding the attachment text takes most of the added
+time, and downloading takes little. A run that reuses every docket takes minutes.
+
+An entry expires 45 days after it was last confirmed against the archive, so a docket that keeps
+failing eventually leaves the site.
+
+### Storage and deployment
+
+The workflow stores the package as the `explorer-library-v1` artifact for 90 days, including
+after a failed or timed-out run. Every deployment restores the newest valid artifact from a
+completed `master` run and falls back to earlier ones when a copy is damaged or expired. It then
+publishes the package at `library/featured.zip`, which is used when no artifact is usable. A
+deployment fails, leaving the site as it is, when the published copy cannot be read or is invalid.
+A site with no library builds normally.
+
+The first library was built outside GitHub Actions and reviewed. It is attached to the
+`library-seed` pre-release, so the first deployment can publish it and the first library run reuses
+it. It is used only when there is no artifact or published copy, and only when its digest matches
+`SEED_SHA256` in `scripts/library_assets.py`. If it is missing, changed or more than 45 days old, the
+first library run builds every docket.
+
+A listed document without a library entry keeps the analysis the site already publishes, for up
+to 45 days after its snapshot date. Before there is any library, every published analysis is kept.
+This holds existing `analyses/<id>/` links while the first build runs. The
+`EXPLORER_FEATURED_SNAPSHOTS` variable is used only when neither source has an analysis.
+
+### Rolling back
+
+To return to an earlier library, delete the newer `explorer-library-v1` artifacts from their
+workflow runs, then dispatch **Documentation and Explorer Pages**. Deployments and the next build
+use the newest artifact that remains. To remove one analysis, remove its docket from the list. If
+the stored copies are all unusable and block deployments or builds, dispatch **Explorer library**
+with **Ignore the stored library** enabled. That build starts from nothing.
+
+### Building locally
+
+```sh
+uv sync --locked --extra analytics --extra inference --python 3.13
+uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory build/explorer-model
+uv run --no-sync python scripts/build_library.py build/library/featured.zip \
+  --model-dir build/explorer-model
+```
+
+Install `poppler-utils`, `antiword` and `unrtf` first. The builder stops if one is missing.
+Use `--only DOCUMENT_ID` to build chosen documents, `--prior` to reuse a package stored
+elsewhere (the output path is the default) and `--cache` to keep downloaded comment files and
+extracted attachment text. The cached text is not masked, so keep that directory private and
+outside version control. Raw comments are written nowhere else.
+
+The builder deduplicates comments by ID, keeps those on the document and applies the withdrawal
+filter. Every remaining comment is counted: repeated wording, topics and dates are computed over
+a cleaned copy of its submitted text and then of its attachments, with HTML remnants, email
+addresses, phone numbers and the trailing signature removed. Embeddings cover one representative
+of each group and every ungrouped comment.
+
+### Attachments
+
+For each attachment that a comment's record lists without a restriction, the builder takes the
+first usable text of:
+
+1. the text that the archive already extracted from a PDF
+   (`derived-data/.../extracted_txt/comments_extracted_text/`)
+2. the file itself, in the order DOCX, plain text, RTF, PDF and DOC
+   (`raw-data/.../comments_attachments/`), including numbered duplicate copies
+
+Archive text that has lost its line breaks is used only when the file itself gives nothing better,
+since signatures and letterheads are found by their lines.
+
+Images, spreadsheets, slides and scans have no text here, since nothing runs OCR. Text is
+rejected when it is only a few words or looks garbled, has page numbers and repeated headers
+removed, and is cut at 40,000 characters. Up to 20 attachments of a comment are read. What an
+attachment repeats from the submitted text is not added again. A comment that only says "see
+attached" is then analyzed as its attachment, and `fullAnalysis.attachmentOnly` counts only those
+with no readable text. `fullAnalysis.attachmentText` gives the comments and files whose text was
+used and the attachments that could not be read.
+
+Grouping compares all of the text. Topic keywords use the first 20,000 characters of a comment,
+and embeddings the submitted text plus the first 8,000 characters of its attachments.
+
+Files are treated as hostile input. They come only from the archive's host over HTTPS without
+redirects, are limited to 25 MiB, are written to a temporary directory and deleted after use, and
+are read by a separate process with a 30-second limit, a 160 kB output limit and, on Linux, limits
+on memory, processor time and file size. A file that cannot be read is counted and skipped. A
+docket is rejected when more than 1% of its attachments (and more than three) cannot be downloaded.
+
+### What is published about comments with contact details
+
+A comment whose submitted text has an apparent email address, phone number or postal address is
+counted but never quoted, listed or linked, along with its attachments.
+`fullAnalysis.countedOnly` says how many there are. The snapshot records are a random sample of up
+to 500 of the other comments, shown with their submitted text apart from recognized signatures,
+followed by their attachment text.
+
+Contact details in attachment text do not hide a comment. They are replaced with `[email]`,
+`[phone number]`, `[address]` (street, post office box, and city, state and ZIP code) or
+`[ID number]`, a letterhead's contact block with `[contact block removed]`, and recognized
+signatures with `[signature removed]`. Addresses of rulemaking agencies stay. Attachment text that
+still matches the contact screen is analyzed but not shown. Up to 6,000 characters of it are shown
+for each comment, or 3,000 or 1,500 when a snapshot would exceed 5 MB, followed by a note that it
+continues in the official record.
+
+- A group's `representative` is `{"id", "text", "posted"}` from a member without contact details.
+  A group with no such member gets `{"sharedWording": true, "text"}`: the longest run of whole
+  sentences of the cleaned text found in at least five members and at least half of them, if it
+  has 40 characters or more. Otherwise the group has a count and no `representative`.
+- Topic `examples` come only from comments without contact details and can be empty.
+- A topic keyword must occur in at least five distinct messages.
+
+### Signatures
+
+Published text (records, group representatives, shared wording and topic examples) has a
+recognized trailing signature replaced with `[signature removed]`. A closing such as
+"Sincerely," stays. The official record linked from each comment has the full text. The rule in
+`hide_signature` looks at the last 400 characters for a name, title, organization or place after
+a closing, a place that ends the comment after a name, or a short name on its own last line. It
+leaves a signature when unsure, so names remain in some comments. The web app leaves the mark out
+of excerpts, search and wording comparisons.
+
+The analysis removes signatures with a separate rule. Signatures are only looked for in the last 400 characters. One starts at a closing such as
+"Sincerely," or "Thank you.", or at the sentence or line that holds a contact detail or a state
+name and ZIP code. What follows may hold at most 40 words and no ordinary prose (common words
+such as "the", "not" or "please", or four lowercase words in a row). One exception covers street
+names: after "Sincerely" or "Respectfully", a tail with a contact detail that ends in a ZIP code
+is removed even if it holds such words. A comment that would be left empty is kept as it is. The
+rule misses signatures without a closing, contact detail or ZIP code, and addresses that end in a
+non-US postal code.
+
+### Topics
+
+Comments of at most 25 words that only point to an attached file with no readable text are left out of topic modeling
+and counted in `fullAnalysis.attachmentOnly.submissions`. HDBSCAN clusters the other distinct
+messages. A cluster holding more than 40% of them is divided with k-means, taking the number of
+parts (2 to 8) with the best cosine silhouette, and is left whole if no silhouette reaches 0.1.
+Keywords favor terms common inside a topic and rare in the others. Seeds are fixed. A docket
+that is one campaign can have one topic.
+
+`dataset.fullAnalysis` holds the exact numbers for all comments, the 20 largest wording groups
+and up to 12 topics. Submissions in other or in no topics count as unassigned. Topic,
+unassigned and attachment-only submissions add up to `analyzed`. A sampled comment that is the
+only one shown from its group has no `groupId`. `fullAnalysis.groups[].shown` lists the sampled
+members of each group.
+
+Limitations:
+
+- Scanned pages and images are not read. Tables, footnotes, headers and text boxes in attachments
+  can be lost or out of order.
+- Names, places and other personal details in the body of an attachment stay, and the masking
+  rules miss some forms of addresses and signatures.
+- The contact screen looks for email addresses and North American phone number formats. Other
+  forms, such as "name at example dot com" or digits without separators, are not detected.
+- Comments without contact details are published as submitted apart from recognized signatures,
+  including names or places their writers put elsewhere in them.
+- Much of a docket can fall outside every topic.
+- Similar wording does not show who wrote a comment or whether submissions were coordinated.
+- The archive can lag behind Regulations.gov. Comments it marks withdrawn are dropped, and the
+  workflow does not check for later withdrawals.
+
+A docket is rejected if more than 0.1% of its comment files cannot be read. A failed docket
+keeps its previous entry. A package holds up to 60 analyses and its entries expire 45 days after they were
+last confirmed. `scripts/library_assets.py stage PACKAGE web/public` stages one the way the workflow
+does.

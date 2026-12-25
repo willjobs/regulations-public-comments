@@ -1,4 +1,5 @@
-import { formatCommentText } from './comment-text'
+import { formatCommentText, withoutSignatureMark } from './comment-text'
+import { topicLabels } from './topic-labels'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
 export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment' | 'area'
@@ -66,11 +67,12 @@ export function search(dataset: Dataset, records: CommentRecord[], mode: 'smart'
       if (!record.text) return false
       let cached = normalizedText.get(record)
       if (cached?.text !== record.text) {
-        const formatted = formatCommentText(record.text)
+        const submitted = withoutSignatureMark(record.text)
+        const formatted = formatCommentText(submitted)
         cached = {
           text: record.text,
           normalized: formatted.toLocaleLowerCase(),
-          encoded: formatted === record.text ? undefined : record.text.toLocaleLowerCase(),
+          encoded: formatted === submitted ? undefined : submitted.toLocaleLowerCase(),
         }
         normalizedText.set(record, cached)
       }
@@ -91,18 +93,29 @@ export function countUnits(records: CommentRecord[], index: Map<string, Message>
   ).size
 }
 
+/** Choose a comment with text at random, avoiding the previous choice when there is another. */
+export function pickRandom(records: CommentRecord[], previous?: string, random = Math.random) {
+  const readable = records.filter((record) => record.text)
+  const others = readable.filter((record) => record.id !== previous)
+  const pool = others.length ? others : readable
+  return pool[Math.floor(random() * pool.length)]
+}
+
 export function percent(part: number, total: number) {
   return total ? Math.round((1000 * part) / total) / 10 : 0
 }
 
 export function topicLabel(dataset: Dataset, id: string) {
-  return dataset.topics.find((topic) => topic.id === id)?.keywords.join(' · ') ?? 'No clear topic'
+  return topicLabels(dataset.topics).get(id) ?? 'No clear topic'
 }
 
+/** Shorten at the last word break, unless one unbroken run takes most of the length. */
 export function clip(text: string, length = 140) {
-  return text.length > length ? text.slice(0, length).trimEnd() + '…' : text
+  if (text.length <= length) return text
+  const cut = text.slice(0, length + 1).search(/\s+\S*$/)
+  return text.slice(0, cut > length / 2 ? cut : length).trimEnd() + '…'
 }
 
 export function commentExcerpt(text: string, length?: number) {
-  return clip(formatCommentText(text), length)
+  return clip(withoutSignatureMark(formatCommentText(text)), length)
 }

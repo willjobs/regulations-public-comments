@@ -16,6 +16,8 @@ const date = (value: unknown) =>
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Z0-9-]+$/.test(value)
+// Repeated here because the Vite config imports this module directly.
+const documentId = /^[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}$/
 const keys = (value: Record<string, unknown>, allowed: string[]) =>
   Object.keys(value).every((key) => allowed.includes(key))
 
@@ -39,7 +41,9 @@ function provenance(value: unknown, records: number): boolean {
       'projectionSeed',
       'topicSeed',
       'attachmentTextRecords',
+      'sampling',
     ]) &&
+    (value.sampling === undefined || (value.sampling === 'random' && value.sourceTotal !== undefined)) &&
     value.scope === 'document' &&
     integer(value.recordLimit, records, 500) &&
     (value.sourceTotal === undefined ||
@@ -56,6 +60,189 @@ function provenance(value: unknown, records: number): boolean {
     integer(value.projectionSeed, 0, 2 ** 32 - 1) &&
     integer(value.topicSeed, 0, 2 ** 32 - 1) &&
     (value.attachmentTextRecords === undefined || integer(value.attachmentTextRecords, 1, records))
+  )
+}
+
+function postedCounts(value: unknown, total: unknown): boolean {
+  if (!Array.isArray(value) || typeof total !== 'number') return false
+  let previous = ''
+  let sum = 0
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2) return false
+    const [day, count] = pair as unknown[]
+    if (!date(day) || (day as string) <= previous || !integer(count, 1, total)) return false
+    previous = day as string
+    sum += count
+  }
+  return sum === total
+}
+
+function officialStatus(value: unknown, docket: string): boolean {
+  if (
+    !object(value) ||
+    !keys(value, ['documentType', 'commentEnd', 'laterRule']) ||
+    !text(value.documentType) ||
+    value.documentType.length > 100 ||
+    (value.commentEnd !== undefined && !date(value.commentEnd))
+  )
+    return false
+  const rule = value.laterRule
+  if (rule === undefined) return true
+  return (
+    object(rule) &&
+    keys(rule, ['id', 'title', 'posted']) &&
+    typeof rule.id === 'string' &&
+    documentId.test(rule.id) &&
+    rule.id.startsWith(`${docket}-`) &&
+    text(rule.title) &&
+    rule.title.length <= 500 &&
+    date(rule.posted)
+  )
+}
+
+// Python clips by code point, so length is counted the same way here.
+const bounded = (value: unknown, max: number): value is string =>
+  text(value) && value.length <= max * 2 && [...value].length <= max
+const unique = (values: unknown[]) => new Set(values).size === values.length
+const entryId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9:._-]{1,100}$/.test(value)
+
+function fullGroup(value: unknown, records: Set<string>, analyzed: number): boolean {
+  if (
+    !object(value) ||
+    !keys(value, ['id', 'count', 'share', 'firstPosted', 'lastPosted', 'representative', 'shown']) ||
+    !entryId(value.id) ||
+    !integer(value.count, 2, analyzed) ||
+    (value.share !== undefined &&
+      !(typeof value.share === 'number' && value.share >= 0 && value.share <= 1)) ||
+    (value.firstPosted !== undefined && !date(value.firstPosted)) ||
+    (value.lastPosted !== undefined && !date(value.lastPosted)) ||
+    String(value.firstPosted ?? '') > String(value.lastPosted ?? '9999')
+  )
+    return false
+  const shown = value.shown
+  if (
+    shown !== undefined &&
+    (!Array.isArray(shown) ||
+      shown.length > value.count ||
+      !unique(shown) ||
+      !shown.every((key) => records.has(key as string)))
+  )
+    return false
+  const example = value.representative
+  if (example === undefined) return true
+  if (!object(example) || !bounded(example.text, 2000)) return false
+  return 'sharedWording' in example
+    ? example.sharedWording === true && keys(example, ['sharedWording', 'text'])
+    : keys(example, ['id', 'text', 'posted']) &&
+        id(example.id) &&
+        (example.posted === undefined || date(example.posted))
+}
+
+function fullTopic(value: unknown, analyzed: number, distinct: number): boolean {
+  if (
+    !object(value) ||
+    !keys(value, ['id', 'keywords', 'submissions', 'messages', 'examples']) ||
+    !entryId(value.id) ||
+    !Array.isArray(value.keywords) ||
+    !value.keywords.length ||
+    value.keywords.length > 20 ||
+    !value.keywords.every((keyword) => bounded(keyword, 100)) ||
+    !integer(value.submissions, 0, analyzed) ||
+    !integer(value.messages, 0, Math.min(value.submissions, distinct))
+  )
+    return false
+  const examples = value.examples
+  return (
+    examples === undefined ||
+    (Array.isArray(examples) &&
+      examples.length <= 3 &&
+      examples.every(
+        (item) => object(item) && keys(item, ['id', 'text']) && id(item.id) && bounded(item.text, 600),
+      ) &&
+      unique(examples.map((item) => item.id)))
+  )
+}
+
+function fullAnalysis(value: unknown, source: Record<string, unknown>, records: Set<string>): boolean {
+  if (
+    !object(value) ||
+    !object(source) ||
+    source.sampling !== 'random' ||
+    !keys(value, [
+      'comments',
+      'analyzed',
+      'distinct',
+      'repeated',
+      'groupCount',
+      'countedOnly',
+      'attachmentOnly',
+      'attachmentText',
+      'groups',
+      'topics',
+      'unassigned',
+      'source',
+      'collected',
+      'verified',
+      'failed',
+      'analysisSettings',
+    ])
+  )
+    return false
+  const { comments, analyzed, distinct, repeated, groupCount, groups, topics, unassigned } = value
+  const { attachmentOnly, attachmentText, analysisSettings } = value
+  if (
+    !integer(comments, records.size, Number.MAX_SAFE_INTEGER) ||
+    comments !== source.sourceTotal ||
+    !integer(analyzed, 1, comments) ||
+    !integer(distinct, 1, analyzed) ||
+    !integer(repeated, 0, analyzed) ||
+    !integer(groupCount, 0, Math.min(distinct, Math.floor(repeated / 2))) ||
+    (value.countedOnly !== undefined && !integer(value.countedOnly, 0, comments - records.size)) ||
+    (attachmentOnly !== undefined &&
+      !(
+        object(attachmentOnly) &&
+        keys(attachmentOnly, ['submissions']) &&
+        integer(attachmentOnly.submissions, 0, comments - analyzed)
+      )) ||
+    (attachmentText !== undefined &&
+      !(
+        object(attachmentText) &&
+        keys(attachmentText, ['submissions', 'files', 'unreadable']) &&
+        integer(attachmentText.submissions, 0, comments) &&
+        integer(attachmentText.files, attachmentText.submissions as number, Number.MAX_SAFE_INTEGER) &&
+        integer(attachmentText.unreadable, 0, Number.MAX_SAFE_INTEGER)
+      )) ||
+    value.source !== 'Mirrulations' ||
+    !date(value.collected) ||
+    (value.verified !== undefined && !date(value.verified)) ||
+    !integer(value.failed, 0, Number.MAX_SAFE_INTEGER) ||
+    !object(analysisSettings) ||
+    Object.keys(analysisSettings).length > 20 ||
+    !Object.values(analysisSettings).every((item) =>
+      typeof item === 'number' ? Number.isFinite(item) : typeof item === 'string' && item.length <= 200,
+    ) ||
+    !Array.isArray(groups) ||
+    groups.length > Math.min(20, groupCount) ||
+    !groups.every((group) => fullGroup(group, records, analyzed)) ||
+    !Array.isArray(topics) ||
+    topics.length > 12 ||
+    !topics.every((topic) => fullTopic(topic, analyzed, distinct)) ||
+    !object(unassigned) ||
+    !keys(unassigned, ['submissions', 'messages']) ||
+    !integer(unassigned.submissions, 0, analyzed) ||
+    !integer(unassigned.messages, 0, Math.min(unassigned.submissions, distinct))
+  )
+    return false
+  const sum = (items: unknown[], name: string) =>
+    items.reduce<number>((total, item) => total + Number((item as Record<string, unknown>)[name]), 0)
+  return (
+    unique(groups.map((group) => group.id)) &&
+    unique(topics.map((topic) => topic.id)) &&
+    unique(groups.flatMap((group) => group.shown ?? [])) &&
+    sum(groups, 'count') <= repeated &&
+    sum(topics, 'submissions') + unassigned.submissions <= analyzed &&
+    sum(topics, 'messages') + unassigned.messages <= distinct
   )
 }
 
@@ -77,6 +264,8 @@ export function readSnapshot(value: unknown): Dataset {
       'title',
       'description',
       'officialSummary',
+      'officialStatus',
+      'postedCounts',
       'snapshot',
       'source',
       'partial',
@@ -86,6 +275,7 @@ export function readSnapshot(value: unknown): Dataset {
       'topics',
       'smartQueries',
       'provenance',
+      'fullAnalysis',
     ]) ||
     dataset.origin !== 'snapshot' ||
     !text(dataset.title) ||
@@ -120,6 +310,13 @@ export function readSnapshot(value: unknown): Dataset {
   }
 
   const parent = dataset.source.split('/').at(-1)!
+  if (
+    (dataset.postedCounts !== undefined &&
+      !postedCounts(dataset.postedCounts, (dataset.provenance as Record<string, unknown>).sourceTotal)) ||
+    (dataset.officialStatus !== undefined &&
+      !officialStatus(dataset.officialStatus, parent.slice(0, parent.lastIndexOf('-'))))
+  )
+    return invalid()
   const recordIds = new Set<string>()
   const eligible = new Set<string>()
   let attachmentFlags = 0
@@ -169,11 +366,17 @@ export function readSnapshot(value: unknown): Dataset {
   )
     return invalid()
 
+  if (
+    dataset.fullAnalysis !== undefined &&
+    !fullAnalysis(dataset.fullAnalysis, dataset.provenance as Record<string, unknown>, recordIds)
+  )
+    return invalid()
+
   const topics = new Set<string>()
   for (const topic of dataset.topics) {
     if (
       !object(topic) ||
-      !keys(topic, ['id', 'keywords', 'color']) ||
+      !keys(topic, ['id', 'keywords', 'color', 'examples']) ||
       !text(topic.id) ||
       topics.has(topic.id) ||
       !Array.isArray(topic.keywords) ||
@@ -214,6 +417,26 @@ export function readSnapshot(value: unknown): Dataset {
     if (message.point) hasPoints = true
   }
   if (eligible.size || usedTopics.size !== topics.size || !hasPoints) return invalid()
+
+  // Examples must be representatives that the snapshot assigns to the same topic.
+  const assigned = new Map(
+    (dataset.messages as { representative: string; topic?: string }[]).map((message) => [
+      message.representative,
+      message.topic,
+    ]),
+  )
+  for (const topic of dataset.topics as { id: string; examples?: unknown }[]) {
+    const examples = topic.examples
+    if (
+      examples !== undefined &&
+      (!Array.isArray(examples) ||
+        examples.length < 1 ||
+        examples.length > 3 ||
+        new Set(examples).size !== examples.length ||
+        !examples.every((example) => id(example) && assigned.get(example) === topic.id))
+    )
+      return invalid()
+  }
 
   return dataset as unknown as Dataset
 }

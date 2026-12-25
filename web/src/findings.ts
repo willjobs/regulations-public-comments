@@ -1,5 +1,8 @@
-import type { CommentRecord, Message, Topic } from './contracts'
-import { commentExcerpt, percent, unassigned } from './selectors'
+import type { CommentRecord, Message, PostedCounts, Topic } from './contracts'
+import { postedNote, type SampleKind } from './coverage'
+import { excerpt } from './excerpt'
+import { percent, unassigned } from './selectors'
+import { topicLabels } from './topic-labels'
 
 type Evidence =
   | { kind: 'records' | 'groups' | 'topics' | 'attachments' | 'dates' }
@@ -24,6 +27,11 @@ type Inputs = {
   postedEvidence: boolean
   reportedTotal?: number
   includesAttachmentText?: boolean
+  sample?: SampleKind
+  /** Published totals by day. Pass only for an unfiltered random sample. */
+  postedCounts?: PostedCounts
+  /** Titles and names that a quote should not merely repeat. */
+  context?: string[]
 }
 
 const number = new Intl.NumberFormat('en-US')
@@ -60,8 +68,15 @@ export function summarizeFindings({
   postedEvidence,
   reportedTotal,
   includesAttachmentText = false,
+  sample = 'complete',
+  postedCounts,
+  context = [],
 }: Inputs): Finding[] {
   const candidates: Finding[] = []
+  // Counts from a sample must never read as counts of everything published.
+  const sampled = sample === 'complete' ? '' : 'sampled '
+  const submissions = `${sampled}submissions`
+  const selected = sampled ? 'sampled' : 'selected'
   const textLabel = includesAttachmentText ? 'usable text' : 'inline text'
   const textSource = includesAttachmentText
     ? 'Text includes the submission and any attachment text the workflow could extract.'
@@ -117,13 +132,13 @@ export function summarizeFindings({
       id: 'repetition',
       family: 'wording',
       score: 80 + repeated / inline,
-      text: `${number.format(repeated)} of ${number.format(inline)} submissions with ${textLabel} belong to repeated-wording groups.`,
+      text: `${number.format(repeated)} of ${number.format(inline)} ${submissions} with ${textLabel} belong to repeated-wording groups.`,
       method: `Counts each selected submission with ${textLabel} once. Similar wording alone cannot establish coordination or intent.`,
       evidence: group ? { kind: 'group', value: group } : { kind: 'groups' },
       action: group
-        ? `Read ${plural(largest.max, 'submission')} in the largest group`
+        ? `Read ${plural(largest.max, `${sampled}submission`)} in the largest group`
         : 'Browse wording groups',
-      excerpt: group ? commentExcerpt(examples.get(group)!.text!, 160) : undefined,
+      excerpt: group ? excerpt(examples.get(group)!.text!, context, 160) : undefined,
     })
   }
 
@@ -132,44 +147,62 @@ export function summarizeFindings({
       id: 'distinct-messages',
       family: 'wording',
       score: 49,
-      text: `${number.format(inline)} selected submissions with ${textLabel} represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
+      text: `${number.format(inline)} ${selected} submissions with ${textLabel} represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
       method: `Counts each wording group once and each ungrouped submission with ${textLabel} once.`,
       evidence: { kind: 'groups' },
       action: 'Browse wording groups',
     })
   }
 
-  const peak = leaders(days)
-  if (postedEvidence && dated >= 5 && peak.max >= 2) {
+  // A random sample supports date claims only through the exact published totals, and an
+  // older date-window sample supports none at all.
+  const totals = sample === 'random-sample' && postedCounts ? new Map(postedCounts) : undefined
+  const dateDays = totals ?? days
+  const dateTotal = totals ? [...totals.values()].reduce((sum, count) => sum + count, 0) : dated
+  const dateNoun = totals ? 'published comments' : 'dated submissions'
+  const dateEvidence = postedEvidence && (sample === 'complete' || !!totals)
+
+  const peak = leaders(dateDays)
+  if (dateEvidence && dateTotal >= 5 && peak.max >= 2) {
     const day = peak.keys.length === 1 ? peak.keys[0] : undefined
     const label = day ? date.format(new Date(day + 'T00:00:00Z')) : undefined
+    const loaded = day ? (days.get(day) ?? 0) : 0
+    const openDay = !!day && (!totals || loaded > 0)
     candidates.push({
       id: 'posted-peak',
       family: 'activity',
-      score: 45 + (30 * peak.max) / dated,
+      score: 45 + (30 * peak.max) / dateTotal,
       text: label
-        ? `${label} was the busiest posted date, with ${number.format(peak.max)} of ${number.format(dated)} dated submissions.`
-        : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, 'submission')} each.`,
-      method: `Uses posted dates in the current selection. ${plural(records.length - dated, 'submission')} without a posted date excluded.`,
-      evidence: day ? { kind: 'day', value: day } : { kind: 'dates' },
-      action: day ? `View ${plural(peak.max, 'submission')} posted that day` : 'View daily activity',
+        ? `${label} was the busiest posted date, with ${number.format(peak.max)} of ${number.format(dateTotal)} ${dateNoun}.`
+        : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, totals ? 'published comment' : 'submission')} each.`,
+      method: totals
+        ? `Counts every published comment on this document by posted date, including comments outside the sample. ${
+            day && !loaded ? 'The sample has no comments posted that day. ' : ''
+          }${postedNote}`
+        : `Uses posted dates in the current selection. ${plural(records.length - dated, 'submission')} without a posted date excluded.`,
+      evidence: openDay ? { kind: 'day', value: day } : { kind: 'dates' },
+      action: openDay
+        ? `View ${plural(totals ? loaded : peak.max, `${sampled}submission`)} posted that day`
+        : 'View daily activity',
     })
   }
 
-  if (postedEvidence && dated >= 10 && days.size > 3) {
+  if (dateEvidence && dateTotal >= 10 && dateDays.size > 3) {
     let best = 0
-    for (const [day, count] of days) {
+    for (const [day, count] of dateDays) {
       const start = Date.parse(day)
       const next = (offset: number) => new Date(start + offset * 86_400_000).toISOString().slice(0, 10)
-      best = Math.max(best, count + (days.get(next(1)) ?? 0) + (days.get(next(2)) ?? 0))
+      best = Math.max(best, count + (dateDays.get(next(1)) ?? 0) + (dateDays.get(next(2)) ?? 0))
     }
-    if (best / dated >= 0.65)
+    if (best / dateTotal >= 0.65)
       candidates.push({
         id: 'date-concentration',
         family: 'activity',
         score: 65,
-        text: `${number.format(best)} of ${number.format(dated)} dated submissions were posted within three consecutive days.`,
-        method: 'Compares three-day calendar windows using the posted dates in this selection.',
+        text: `${number.format(best)} of ${number.format(dateTotal)} ${dateNoun} were posted within three consecutive days.`,
+        method: totals
+          ? `Compares three-day calendar windows using every published comment on this document. ${postedNote}`
+          : 'Compares three-day calendar windows using the posted dates in this selection.',
         evidence: { kind: 'dates' },
         action: 'View posted activity',
       })
@@ -189,14 +222,14 @@ export function summarizeFindings({
         byMessage.keys.length > 1
           ? ` ${byMessage.keys.length} categories tie for first when counting distinct messages (${distinctCount} each).`
           : distinctLeader
-            ? ` “${distinctLeader.keywords.join(' · ')}” leads by distinct messages (${distinctCount}).`
+            ? ` “${topicLabels(topics).get(distinctLeader.id)}” leads by distinct messages (${distinctCount}).`
             : ` The largest share of distinct messages has no clear topic (${distinctCount}).`
       candidates.push({
         id: 'topic-ranking',
         family: 'topics',
         score: 74,
         text:
-          `“${leading.keywords.join(' · ')}” leads by volume (${byVolume.max} of ${inline} submissions with text).` +
+          `“${topicLabels(topics).get(leading.id)}” leads by volume (${byVolume.max} of ${inline} ${submissions} with text).` +
           distinctFinding,
         method:
           'Uses existing topic assignments, with one primary topic per message. Both totals include text with no clear topic.',
@@ -208,10 +241,10 @@ export function summarizeFindings({
         id: 'leading-topic',
         family: 'topics',
         score: 54,
-        text: `${percent(byVolume.max, inline)}% of submissions with ${textLabel} have “${leading.keywords.join(' · ')}” as their primary topic (${byVolume.max} of ${inline}).`,
+        text: `${percent(byVolume.max, inline)}% of ${submissions} with ${textLabel} have “${topicLabels(topics).get(leading.id)}” as their primary topic (${byVolume.max} of ${inline}).`,
         method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
         evidence: { kind: 'topic', value: leading.id },
-        action: `View ${plural(byVolume.max, 'submission')} on this topic`,
+        action: `View ${plural(byVolume.max, `${sampled}submission`)} on this topic`,
       })
     }
   }
@@ -224,8 +257,8 @@ export function summarizeFindings({
       score: !inline ? 100 : 30,
       text:
         records.length === 1
-          ? `The selected submission has no ${textLabel}.`
-          : `${number.format(missing)} of ${number.format(records.length)} selected submissions have no ${textLabel}.`,
+          ? `The ${selected} submission has no ${textLabel}.`
+          : `${number.format(missing)} of ${number.format(records.length)} ${selected} submissions have no ${textLabel}.`,
       method: `Wording and topic analysis use ${textLabel}. ${textSource}`,
       evidence: { kind: 'records' },
       action: 'Browse source submissions',
@@ -238,11 +271,11 @@ export function summarizeFindings({
       score: 25,
       text:
         records.length === 1
-          ? 'The selected submission lists attachments.'
-          : `${number.format(attachments)} of ${number.format(records.length)} selected submissions list attachments.`,
+          ? `The ${selected} submission lists attachments.`
+          : `${number.format(attachments)} of ${number.format(records.length)} ${selected} submissions list attachments.`,
       method: `Counts submissions with a positive attachment count. ${textSource}`,
       evidence: { kind: 'attachments' },
-      action: `View ${plural(attachments, 'submission')} with attachments`,
+      action: `View ${plural(attachments, `${sampled}submission`)} with attachments`,
     })
   }
 

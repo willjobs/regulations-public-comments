@@ -1,4 +1,4 @@
-import type { Dataset } from './contracts'
+import type { Dataset, FullAnalysis } from './contracts'
 
 export function snapshotSourceTotal(dataset?: Dataset): number | undefined {
   if (dataset?.origin !== 'snapshot') return
@@ -22,10 +22,35 @@ export function snapshotSourceTotal(dataset?: Dataset): number | undefined {
     return published
 }
 
+export type SampleKind = 'complete' | 'random-sample' | 'legacy-sample'
+
+/** Say whether loaded records are a whole document, a random sample or an older date-window sample. */
+export function sampleKind(dataset?: Dataset): SampleKind {
+  const total = snapshotSourceTotal(dataset)
+  if (!dataset || total === undefined || total <= dataset.records.length) return 'complete'
+  return dataset.provenance?.sampling === 'random' ? 'random-sample' : 'legacy-sample'
+}
+
+export const postedNote =
+  'Posted dates show when the agency published comments, not when people submitted them.'
+export const legacyNote = 'This older sample cannot show daily activity.'
+
 export function publishedCoverage(loaded: number, total?: number): string {
   const label = loaded === 1 ? 'published comment' : 'published comments'
   if (total === loaded) return `${loaded.toLocaleString()} ${label} on one document at snapshot time`
   return total === undefined
     ? `${loaded.toLocaleString()} loaded from one document · Source total unavailable`
     : `Sample of ${loaded.toLocaleString()} from ${total.toLocaleString()} published comments on one document`
+}
+
+export const attachmentsOutside = 'Attachment contents are outside this analysis.'
+
+/** What an analysis of every comment did with attachments. */
+export function attachmentNote(full: Pick<FullAnalysis, 'attachmentText'>): string {
+  if (!full.attachmentText) return attachmentsOutside
+  const { files, unreadable } = full.attachmentText
+  const included = `Includes text from ${files.toLocaleString('en-US')} ${files === 1 ? 'attachment' : 'attachments'}`
+  return unreadable
+    ? `${included}; ${unreadable.toLocaleString('en-US')} could not be read, such as scanned images.`
+    : `${included}.`
 }
