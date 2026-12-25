@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import type { Dataset } from './contracts'
-  import { publishedCoverage, snapshotSourceTotal } from './coverage'
+  import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import {
     categories,
@@ -116,6 +116,8 @@
       <ActivityPreview
         records={lead.records}
         coverage={publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
+        sample={sampleKind(lead)}
+        postedCounts={lead.postedCounts}
       />
     {:else if leadPending}
       <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>

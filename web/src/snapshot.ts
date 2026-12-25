@@ -16,6 +16,8 @@ const date = (value: unknown) =>
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Z0-9-]+$/.test(value)
+// Repeated here because the Vite config imports this module directly.
+const documentId = /^[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}$/
 const keys = (value: Record<string, unknown>, allowed: string[]) =>
   Object.keys(value).every((key) => allowed.includes(key))
 
@@ -39,7 +41,9 @@ function provenance(value: unknown, records: number): boolean {
       'projectionSeed',
       'topicSeed',
       'attachmentTextRecords',
+      'sampling',
     ]) &&
+    (value.sampling === undefined || (value.sampling === 'random' && value.sourceTotal !== undefined)) &&
     value.scope === 'document' &&
     integer(value.recordLimit, records, 500) &&
     (value.sourceTotal === undefined ||
@@ -56,6 +60,43 @@ function provenance(value: unknown, records: number): boolean {
     integer(value.projectionSeed, 0, 2 ** 32 - 1) &&
     integer(value.topicSeed, 0, 2 ** 32 - 1) &&
     (value.attachmentTextRecords === undefined || integer(value.attachmentTextRecords, 1, records))
+  )
+}
+
+function postedCounts(value: unknown, total: unknown): boolean {
+  if (!Array.isArray(value) || typeof total !== 'number') return false
+  let previous = ''
+  let sum = 0
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2) return false
+    const [day, count] = pair as unknown[]
+    if (!date(day) || (day as string) <= previous || !integer(count, 1, total)) return false
+    previous = day as string
+    sum += count
+  }
+  return sum === total
+}
+
+function officialStatus(value: unknown, docket: string): boolean {
+  if (
+    !object(value) ||
+    !keys(value, ['documentType', 'commentEnd', 'laterRule']) ||
+    !text(value.documentType) ||
+    value.documentType.length > 100 ||
+    (value.commentEnd !== undefined && !date(value.commentEnd))
+  )
+    return false
+  const rule = value.laterRule
+  if (rule === undefined) return true
+  return (
+    object(rule) &&
+    keys(rule, ['id', 'title', 'posted']) &&
+    typeof rule.id === 'string' &&
+    documentId.test(rule.id) &&
+    rule.id.startsWith(`${docket}-`) &&
+    text(rule.title) &&
+    rule.title.length <= 500 &&
+    date(rule.posted)
   )
 }
 
@@ -77,6 +118,8 @@ export function readSnapshot(value: unknown): Dataset {
       'title',
       'description',
       'officialSummary',
+      'officialStatus',
+      'postedCounts',
       'snapshot',
       'source',
       'partial',
@@ -120,6 +163,13 @@ export function readSnapshot(value: unknown): Dataset {
   }
 
   const parent = dataset.source.split('/').at(-1)!
+  if (
+    (dataset.postedCounts !== undefined &&
+      !postedCounts(dataset.postedCounts, (dataset.provenance as Record<string, unknown>).sourceTotal)) ||
+    (dataset.officialStatus !== undefined &&
+      !officialStatus(dataset.officialStatus, parent.slice(0, parent.lastIndexOf('-'))))
+  )
+    return invalid()
   const recordIds = new Set<string>()
   const eligible = new Set<string>()
   let attachmentFlags = 0

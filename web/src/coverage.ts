@@ -22,6 +22,19 @@ export function snapshotSourceTotal(dataset?: Dataset): number | undefined {
     return published
 }
 
+export type SampleKind = 'complete' | 'random-sample' | 'legacy-sample'
+
+/** Say whether loaded records are a whole document, a random sample or an older date-window sample. */
+export function sampleKind(dataset?: Dataset): SampleKind {
+  const total = snapshotSourceTotal(dataset)
+  if (!dataset || total === undefined || total <= dataset.records.length) return 'complete'
+  return dataset.provenance?.sampling === 'random' ? 'random-sample' : 'legacy-sample'
+}
+
+export const postedNote =
+  'Posted dates show when the agency published comments, not when people submitted them.'
+export const legacyNote = 'This older sample cannot show daily activity.'
+
 export function publishedCoverage(loaded: number, total?: number): string {
   const label = loaded === 1 ? 'published comment' : 'published comments'
   if (total === loaded) return `${loaded.toLocaleString()} ${label} on one document at snapshot time`

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { publishedCoverage, snapshotSourceTotal } from './coverage'
+  import { legacyNote, postedNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
@@ -20,6 +20,7 @@
     analysis,
     compact = false,
     showComments,
+    filtered = false,
     options = $bindable({ ...timelineDefaults }),
   }: {
     records: CommentRecord[]
@@ -33,6 +34,8 @@
     analysis?: AnalysisClient
     compact?: boolean
     showComments?: () => void
+    /** Whether filters other than a date range narrow the records. */
+    filtered?: boolean
     options?: typeof timelineDefaults
   } = $props()
 
@@ -49,8 +52,18 @@
     endDate = selectedField === field ? end : ''
   })
   const gray = '#788781'
-  let dated = $derived(
-    records.flatMap((record) => (record[field] ? [{ record, day: Date.parse(record[field]!) / dayMs }] : [])),
+  let sample = $derived(sampleKind(dataset))
+  // An unfiltered random sample charts the exact published totals instead of its own records.
+  let totals = $derived(
+    sample === 'random-sample' && !filtered && field === 'posted' ? dataset.postedCounts : undefined,
+  )
+  let sampledCounts = $derived(sample === 'random-sample' && !totals)
+  let dated = $derived<{ record?: CommentRecord; day: number; count: number }[]>(
+    totals
+      ? totals.map(([date, count]) => ({ day: Date.parse(date) / dayMs, count }))
+      : records.flatMap((record) =>
+          record[field] ? [{ record, day: Date.parse(record[field]!) / dayMs, count: 1 }] : [],
+        ),
   )
   let range = $derived(
     dated.reduce(
@@ -80,7 +93,7 @@
       .map(([id]) => id)
   })
   let textLabel = $derived(includesAttachmentText(dataset) ? 'usable text' : 'inline text')
-  let legend = $derived([
+  let recordLegend = $derived([
     ...(breakdown === 'topic' && dataset.topics.length
       ? [
           ...dataset.topics.map((topic) => ({
@@ -111,6 +124,9 @@
           ]),
     { id: 'missing', label: `No ${textLabel}`, color: '#c59b55' },
   ])
+  let legend = $derived(
+    totals ? [{ id: 'published', label: 'Published comments', color: '#286753' }] : recordLegend,
+  )
   let bins = $derived.by(() => {
     if (!dated.length) return []
     const result = Array.from({ length: Math.ceil(days / interval) }, (_, i) => {
@@ -122,6 +138,14 @@
         total: 0,
       }
     })
+    if (totals) {
+      for (const { day, count } of dated) {
+        const bin = result[Math.floor((day - range[0]) / interval)]
+        bin.total += count
+        bin.counts.set('published', (bin.counts.get('published') ?? 0) + count)
+      }
+      return result
+    }
     if (pythonDays && breakdown === 'repeat') {
       for (const { key, counts } of pythonDays) {
         if (!key) continue
@@ -139,6 +163,7 @@
       return result
     }
     for (const { record, day } of dated) {
+      if (!record) continue
       const message = index.get(record.id)
       const group = message?.groupId ? message.representative : undefined
       let series = 'other'
@@ -178,10 +203,13 @@
       undefined,
     ),
   )
-  let axis = $derived(share ? 100 : Math.max(1, peak?.total ?? 0))
+  let showShare = $derived(share && !totals)
+  let axis = $derived(showShare ? 100 : Math.max(1, peak?.total ?? 0))
+  // A sample's busiest day says little about the published peak, so samples claim none.
   let uniquePeak = $derived(
-    peak && bins.filter((bin) => bin.total === peak?.total).length === 1 ? peak : undefined,
+    !sampledCounts && peak && bins.filter((bin) => bin.total === peak?.total).length === 1 ? peak : undefined,
   )
+  let countNoun = $derived(totals ? 'published comment' : sampledCounts ? 'sampled comment' : 'submission')
   function overlapsSelection(start: number, end: number) {
     const [selectedField, from, to] = selectedDate?.value.split('/') ?? []
     return selectedField === field && iso(start) <= to && iso(end) >= from
@@ -209,7 +237,7 @@
       {#if dataset.origin === 'snapshot'}
         <p class="small muted">{publishedCoverage(dataset.records.length, snapshotSourceTotal(dataset))}</p>
       {/if}
-      {#if records.length > dated.length}
+      {#if sample !== 'legacy-sample' && !totals && records.length > dated.length}
         <p class="muted">
           {records.length - dated.length}
           {records.length - dated.length === 1 ? 'submission has' : 'submissions have'} no {field} date.
@@ -220,16 +248,45 @@
         View comments →
       </button>{/if}
   </div>
-  {#if uniquePeak && !share}
+  {#if sample !== 'legacy-sample' && uniquePeak && !showShare}
     <p class="peak-date">
       <button class="link" onclick={() => select(uniquePeak!.start, uniquePeak!.end)}>
         Peak · {dateLabel(uniquePeak.start)}{uniquePeak.start !== uniquePeak.end
           ? `–${dateLabel(uniquePeak.end)}`
           : ''} · {uniquePeak.total.toLocaleString()}
-        {uniquePeak.total === 1 ? 'submission' : 'submissions'}
+        {countNoun}{uniquePeak.total === 1 ? '' : 's'}
       </button>
     </p>
   {/if}
+  {#if sample === 'legacy-sample'}
+    <p class="muted">{legacyNote}</p>
+    {#if selectedDate}{@render dateSelection()}{/if}
+  {:else}
+    {@render chart()}
+  {/if}
+</section>
+
+{#snippet dateSelection()}
+  <div
+    class="controls date-selection"
+    bind:this={dateActions}
+    tabindex="-1"
+    role="group"
+    aria-label="Selected date"
+  >
+    <strong>{selectedDate?.label}</strong>
+    {#if sample !== 'complete' && selectedCount === 0}
+      <span>No sampled comments from this selection.</span>
+    {:else if showComments && selectedCount !== undefined}
+      <button class="link" onclick={showComments}>
+        View {selectedCount.toLocaleString()}{sample === 'complete' ? '' : ' sampled'}
+      </button>
+    {/if}
+    {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
+  </div>
+{/snippet}
+
+{#snippet chart()}
   <details class="chart-options">
     <summary>Chart options</summary>
     <div class="controls">
@@ -247,20 +304,22 @@
           </option><option value={30}>30 days</option>
         </select>
       </label>
-      <label>
-        Split by
-        <select bind:value={options.breakdown}>
-          <option value="repeat">{grouped ? 'Repeated text' : 'Text availability'}</option>
-          {#if grouped}<option value="group">Major groups</option>{/if}
-          {#if dataset.topics.length}<option value="topic">Topics</option>{/if}
-        </select>
-      </label>
-      <label>
-        Scale
-        <select bind:value={options.share}>
-          <option value={false}>Count</option><option value={true}>Share</option>
-        </select>
-      </label>
+      {#if !totals}
+        <label>
+          Split by
+          <select bind:value={options.breakdown}>
+            <option value="repeat">{grouped ? 'Repeated text' : 'Text availability'}</option>
+            {#if grouped}<option value="group">Major groups</option>{/if}
+            {#if dataset.topics.length}<option value="topic">Topics</option>{/if}
+          </select>
+        </label>
+        <label>
+          Scale
+          <select bind:value={options.share}>
+            <option value={false}>Count</option><option value={true}>Share</option>
+          </select>
+        </label>
+      {/if}
     </div>
   </details>
   {#if !compact && bins.length}
@@ -278,20 +337,25 @@
     </form>
   {/if}
   {#if selectedDate}<p class="muted small">The chart shows all dates within the other filters.</p>{/if}
+  {#if field === 'posted'}<p class="muted small">{postedNote}</p>{/if}
+  {#if sampledCounts}<p class="muted small">This chart counts sampled comments only.</p>{/if}
+  {#if totals}<p class="muted small">
+      The chart counts every published comment. Selecting a date shows the sampled comments from it.
+    </p>{/if}
   {#if bins.length}
     <div class="legend">
       {#each legend as item (item.id)}<span><i style:background={item.color}></i>{item.label}</span>{/each}
     </div>
     <p class="muted small">
-      {interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {share
+      {interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {showShare
         ? 'Share of dated records within each bin. Empty bins have no share.'
-        : !uniquePeak
-          ? `Peak bin: ${axis} submissions.`
+        : !uniquePeak && !sampledCounts
+          ? `Peak bin: ${axis} ${countNoun}s.`
           : 'Counts by date.'}
     </p>
     <div class="chart-plot">
       <div class="chart-axis" aria-hidden="true">
-        <span>{axis.toLocaleString()}{share ? '%' : ''}</span>
+        <span>{axis.toLocaleString()}{showShare ? '%' : ''}</span>
         <span>0</span>
       </div>
       <div class="chart-scroll" bind:clientWidth={chartWidth}>
@@ -314,7 +378,7 @@
                 {const count = $derived(bin.counts.get(item.id) ?? 0)}
                 <span
                   style:background={item.color}
-                  style:height={`${share ? percent(count, bin.total) : (100 * count) / axis}%`}
+                  style:height={`${showShare ? percent(count, bin.total) : (100 * count) / axis}%`}
                 ></span>
               {/each}
               {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && i + 1 < bins.length - Math.ceil(bins.length / 8) && i % Math.ceil(bins.length / 5) === 0)}
@@ -325,21 +389,7 @@
         </div>
       </div>
     </div>
-    {#if selectedDate}
-      <div
-        class="controls date-selection"
-        bind:this={dateActions}
-        tabindex="-1"
-        role="group"
-        aria-label="Selected date"
-      >
-        <strong>{selectedDate.label}</strong>
-        {#if showComments && selectedCount !== undefined}
-          <button class="link" onclick={showComments}>View {selectedCount.toLocaleString()}</button>
-        {/if}
-        {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
-      </div>
-    {/if}
+    {#if selectedDate}{@render dateSelection()}{/if}
     {#if width && bins.length * 24 > chartWidth}
       <p class="small muted">Scroll to see all dates, {dateLabel(range[0])}–{dateLabel(range[1])}.</p>
     {/if}
@@ -349,11 +399,9 @@
         <table>
           <thead>
             <tr>
-              <th scope="col">Date</th><th scope="col">Total</th>{#each legend as item (item.id)}<th
-                  scope="col"
-                >
-                  {item.label}
-                </th>{/each}
+              <th scope="col">Date</th>
+              {#if !totals}<th scope="col">{sampledCounts ? 'Sampled total' : 'Total'}</th>{/if}
+              {#each legend as item (item.id)}<th scope="col">{item.label}</th>{/each}
             </tr>
           </thead>
           <tbody>
@@ -364,10 +412,10 @@
                     {iso(bin.start)}{bin.start !== bin.end ? ` – ${iso(bin.end)}` : ''}
                   </button>
                 </th>
-                <td>{bin.total}</td>
+                {#if !totals}<td>{bin.total}</td>{/if}
                 {#each legend as item (item.id)}
                   {const count = $derived(bin.counts.get(item.id) ?? 0)}
-                  <td>{share ? (bin.total ? `${percent(count, bin.total)}%` : '—') : count}</td>
+                  <td>{showShare ? (bin.total ? `${percent(count, bin.total)}%` : '—') : count}</td>
                 {/each}
               </tr>
             {/each}
@@ -381,4 +429,4 @@
   {:else}
     <p class="empty">No {field} dates in this selection.</p>
   {/if}
-</section>
+{/snippet}

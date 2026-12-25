@@ -1,11 +1,52 @@
 """Offline checks for acquisition dates and aggregate eligibility."""
 
+import hashlib
 import sys
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from refresh_discovery import activity_counts, rankings  # noqa: E402
+
+
+def header_page(rows, params):
+    """Answer a comment header listing the way the API paginates one query window."""
+    size, number = params.get("page[size]", 250), params.get("page[number]", 1)
+    start = size * (number - 1)
+    return {
+        "data": rows[start : start + size],
+        "meta": {
+            "totalElements": len(rows),
+            "lastPage": start + size >= len(rows),
+            "pageNumber": number,
+        },
+    }
+
+
+def synthetic_headers(count, *, start=0):
+    return [
+        {
+            "id": f"SYN-{index}",
+            "attributes": {
+                "lastModifiedDate": "2026-12-20T00:00:00Z",
+                "postedDate": f"2026-11-{1 + index % 3:02}T05:00:00Z",
+            },
+        }
+        for index in range(start, start + count)
+    ]
+
+
+class HeaderApi:
+    def __init__(self, rows, total=None):
+        self.rows, self.total = rows, total
+        self.queries = []
+
+    def get_request_json(self, _endpoint, params, **_kwargs):
+        self.queries.append(params)
+        page = header_page(self.rows, params)
+        if self.total is not None and params.get("page[size]") == 5:
+            page["meta"]["totalElements"] = self.total
+        return page
 
 
 def test_activity_uses_complete_utc_days():
@@ -865,21 +906,8 @@ def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatc
             calls.append(key)
             return {"commentId": key}
 
-        def get_request_json(self, _endpoint, params):
-            size, number = params["page[size]"], params["page[number]"]
-            rows = headers
-            if lower := params.get("filter[postedDate][ge]"):
-                upper = params["filter[postedDate][le]"]
-                rows = [
-                    row for row in rows if lower <= row["attributes"]["postedDate"][:10] <= upper
-                ]
-            if params["sort"].startswith("-"):
-                rows = rows[::-1]
-            start = size * (number - 1)
-            return {
-                "data": rows[start : start + size],
-                "meta": {"totalElements": len(rows), "lastPage": False, "pageNumber": number},
-            }
+        def get_request_json(self, _endpoint, params, **_kwargs):
+            return header_page(headers, params)
 
     monkeypatch.setattr(pipeline, "CURATED_DOCUMENTS", candidates)
     broad = [
@@ -904,9 +932,166 @@ def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatc
         assert len(featured) == 1
         assert featured[0]["total"] == 5000
         assert featured[0]["sampleLimit"] == 500
-        expected = [f"SYN-{n}" for start in range(0, 5000, 1000) for n in range(start, start + 100)]
+        assert featured[0]["postedCounts"] == [[f"2026-12-{day}", 500] for day in range(10, 20)]
+        expected = sorted(
+            (row["id"] for row in headers), key=lambda key: hashlib.sha256(key.encode()).digest()
+        )[:500]
         assert calls == expected
 
         featured = pipeline.refresh_curated(Client(), db)
         assert calls == expected * 2
         assert {scope["id"] for scope in featured} == {document for document, *_ in candidates}
+
+
+def test_sample_is_deterministic_stable_and_counts_every_posted_date():
+    from refresh_discovery import sample_headers
+
+    rows = synthetic_headers(6000)
+    total, sample, counts = sample_headers(HeaderApi(rows), "internal", 500)
+    assert total == 6000
+    assert counts == [["2026-11-01", 2000], ["2026-11-02", 2000], ["2026-11-03", 2000]]
+    ids = [row["id"] for row in sample]
+    assert len(set(ids)) == 500
+    reordered = sample_headers(HeaderApi(rows[::-1]), "internal", 500)[1]
+    assert [row["id"] for row in reordered] == ids
+
+    # A uniform sample keeps almost all of its members as comments arrive.
+    grown = sample_headers(HeaderApi(rows + synthetic_headers(60, start=6000)), "internal", 500)
+    added = {f"SYN-{index}" for index in range(6000, 6060)}
+    kept = {row["id"] for row in grown[1]}
+    assert kept - set(ids) <= added
+    assert len(set(ids) - kept) <= len(added)
+    assert sum(count for _, count in grown[2]) == 6060
+
+
+def test_sample_skips_small_documents_and_rejects_a_mismatched_inventory():
+    import pytest
+    from refresh_discovery import sample_headers
+
+    from regulations_public_comments._errors import PaginationError
+
+    api = HeaderApi(synthetic_headers(4999))
+    assert sample_headers(api, "internal", 500) == (4999, [], None)
+    assert len(api.queries) == 1
+    with pytest.raises(PaginationError):
+        sample_headers(HeaderApi(synthetic_headers(5000), total=5001), "internal", 500)
+
+
+def test_posted_counts_use_record_calendar_dates_and_withhold_partial_dates():
+    from refresh_discovery import posted_counts
+
+    def posted(value):
+        return {"attributes": {"postedDate": value}}
+
+    assert posted_counts([posted("2026-11-03T23:30:00-05:00"), posted("2026-11-03T05:00:00Z")]) == [
+        ["2026-11-03", 1],
+        ["2026-11-04", 1],
+    ]
+    assert posted_counts([posted("2026-11-03T05:00:00Z"), posted(None)]) is None
+    assert posted_counts([posted("unknown")]) is None
+
+
+def test_official_status_uses_eastern_deadline_and_newest_later_rule():
+    import requests
+    from refresh_discovery import official_status
+
+    document = "SYN-2026-0001-0001"
+    requests_made = []
+
+    def rule(identifier, posted, kind="Rule"):
+        return {
+            "id": identifier,
+            "attributes": {"documentType": kind, "postedDate": posted, "title": "Water rule"},
+        }
+
+    rows = [
+        rule("SYN-2026-0001-0009", "2026-09-01T04:00:00Z", "Notice"),
+        rule("SYN-2026-0001-0008", "2026-08-01T04:00:00Z"),
+        rule("SYN-2026-0001-0007", "2026-07-20T04:00:00Z"),
+        rule("SYN-2026-0001-0002", "2026-01-01T05:00:00Z"),
+    ]
+
+    def request(url, params=None):
+        requests_made.append(url)
+        if params is None:
+            return {
+                "data": {
+                    "id": document,
+                    "attributes": {
+                        "documentType": "Proposed Rule",
+                        "postedDate": "2026-05-01T04:00:00Z",
+                        "commentEndDate": "2026-07-14T03:59:59Z",
+                    },
+                }
+            }
+        assert params["filter[documentType]"] == "Rule"
+        return {"data": rows, "meta": {"totalElements": 4, "lastPage": True}}
+
+    assert official_status(request, "SYN-2026-0001", document) == {
+        "documentType": "Proposed Rule",
+        "commentEnd": "2026-07-13",
+        "laterRule": {
+            "id": "SYN-2026-0001-0008",
+            "title": "Water rule",
+            "posted": "2026-08-01",
+        },
+    }
+    assert len(requests_made) == 2
+
+    def failing(url, params=None):
+        raise requests.ConnectionError
+
+    assert official_status(failing, "SYN-2026-0001", document) is None
+
+
+def test_featured_insight_names_the_sample():
+    from automatic_featured import insight_for
+
+    dataset = {
+        "records": [{}] * 456,
+        "messages": [{"groupId": "g", "members": ["a"] * 72}],
+        "topics": [],
+        "provenance": {"sampling": "random"},
+    }
+    assert insight_for(dataset) == "72 of 456 sampled comments share repeated wording."
+    dataset["provenance"] = {}
+    assert insight_for(dataset) == "72 comments share repeated wording across 1 groups."
+    dataset["messages"] = []
+    assert insight_for(dataset) == "Browse the published comments and their posting history."
+
+
+def test_optional_snapshot_fields_are_validated_and_status_is_patched_in():
+    import json
+
+    from automatic_featured import valid_optional_fields, with_status
+
+    document = "SYN-2026-0001-0001"
+    status = {
+        "documentType": "Proposed Rule",
+        "commentEnd": "2026-07-13",
+        "laterRule": {"id": "SYN-2026-0001-0008", "title": "Water rule", "posted": "2026-08-01"},
+    }
+    dataset = {
+        "provenance": {"sourceTotal": 3, "sampling": "random"},
+        "postedCounts": [["2026-07-01", 1], ["2026-07-02", 2]],
+        "officialStatus": status,
+    }
+    assert valid_optional_fields(dataset, document)
+    assert valid_optional_fields({"provenance": {}}, document)
+    for field, value in (
+        ("postedCounts", [["2026-07-02", 2], ["2026-07-01", 1]]),
+        ("postedCounts", [["2026-07-01", 4]]),
+        ("postedCounts", [["2026-07-01", True], ["2026-07-02", 2]]),
+        ("officialStatus", {**status, "commentEnd": "07/13/2026"}),
+        ("officialStatus", {**status, "stance": "none"}),
+        ("officialStatus", {**status, "laterRule": {**status["laterRule"], "id": "X-1"}}),
+        ("provenance", {"sourceTotal": 3, "sampling": "window"}),
+    ):
+        assert not valid_optional_fields({**dataset, field: value}, document), (field, value)
+
+    raw = json.dumps({"dataset": {"title": "Synthetic"}}).encode()
+    entry, updated = with_status(({"sha256": "old"}, raw), status)
+    assert json.loads(updated)["dataset"]["officialStatus"] == status
+    assert entry["sha256"] == hashlib.sha256(updated).hexdigest()
+    assert with_status((entry, updated), status) == (entry, updated)
+    assert with_status((entry, raw), None) == (entry, raw)

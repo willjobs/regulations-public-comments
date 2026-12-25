@@ -8,7 +8,7 @@ import sqlite3
 import time
 import zipfile
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
@@ -20,6 +20,108 @@ from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvi
 
 MAX_FEATURED = 5
 MAX_AGE = timedelta(days=14)
+
+
+def iso_date(value):
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def valid_posted_counts(value, total):
+    if not isinstance(value, list) or not all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and iso_date(pair[0])
+        and type(pair[1]) is int
+        and pair[1] > 0
+        for pair in value
+    ):
+        return False
+    days = [day for day, _ in value]
+    return days == sorted(set(days)) and sum(count for _, count in value) == total
+
+
+def valid_official_status(value, document):
+    if (
+        not isinstance(value, dict)
+        or not value.keys() <= {"documentType", "commentEnd", "laterRule"}
+        or not isinstance(value.get("documentType"), str)
+        or not value["documentType"].strip()
+        or len(value["documentType"]) > 100
+        or ("commentEnd" in value and not iso_date(value["commentEnd"]))
+    ):
+        return False
+    if "laterRule" not in value:
+        return True
+    rule = value["laterRule"]
+    return (
+        isinstance(rule, dict)
+        and rule.keys() == {"id", "title", "posted"}
+        and isinstance(rule["id"], str)
+        and bool(DOCUMENT_ID.fullmatch(rule["id"]))
+        and rule["id"].startswith(document.rsplit("-", 1)[0] + "-")
+        and isinstance(rule["title"], str)
+        and 0 < len(rule["title"].strip())
+        and len(rule["title"]) <= 500
+        and iso_date(rule["posted"])
+    )
+
+
+def valid_optional_fields(dataset, document):
+    """Check the optional sampling and docket fields that newer snapshots carry."""
+    total = dataset["provenance"].get("sourceTotal")
+    return (
+        dataset["provenance"].get("sampling", "random") == "random"
+        and ("sampling" not in dataset["provenance"] or type(total) is int)
+        and (
+            "postedCounts" not in dataset
+            or type(total) is int
+            and valid_posted_counts(dataset["postedCounts"], total)
+        )
+        and (
+            "officialStatus" not in dataset
+            or valid_official_status(dataset["officialStatus"], document)
+        )
+    )
+
+
+def with_status(asset, status):
+    """Update the docket status of a prepared snapshot without repeating its analysis."""
+    entry, raw = asset
+    if not status:
+        return asset
+    snapshot = json.loads(raw)
+    if snapshot["dataset"].get("officialStatus") == status:
+        return asset
+    snapshot["dataset"]["officialStatus"] = status
+    updated = encode(snapshot)
+    if len(updated) > MAX_SNAPSHOT:
+        return asset
+    return {**entry, "sha256": hashlib.sha256(updated).hexdigest()}, updated
+
+
+def insight_for(dataset):
+    """Describe what the analysis found, naming the sample when the records are one."""
+    records = len(dataset["records"])
+    sampled = dataset["provenance"].get("sampling") == "random"
+    groups = [message for message in dataset["messages"] if "groupId" in message]
+    if groups:
+        repeated = sum(len(message["members"]) for message in groups)
+        if sampled:
+            return f"{repeated:,} of {records:,} sampled comments share repeated wording."
+        return f"{repeated:,} comments share repeated wording across {len(groups):,} groups."
+    if dataset["topics"]:
+        topics = f"{len(dataset['topics']):,} topics identified in"
+        return (
+            f"{topics} a sample of {records:,} comments."
+            if sampled
+            else f"{topics} the published comments."
+        )
+    if sampled:
+        return f"Browse a random sample of {records:,} comments."
+    return "Browse the published comments and their posting history."
 
 
 def load_package(path):
@@ -62,6 +164,7 @@ def load_package(path):
                 or dataset["snapshot"] != entry["date"]
                 or not 1 <= len(dataset["records"]) == entry["records"] <= 500
                 or entry.get("sourceTotal") != dataset["provenance"].get("sourceTotal")
+                or not valid_optional_fields(dataset, document)
             ):
                 raise ValueError("Featured snapshot metadata mismatch")
             assets.append((entry, raw))
@@ -113,10 +216,18 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                 for identifier, revision, _ in stored
             ):
                 continue
-            fingerprint = hashlib.sha256(encode([inputs_version, candidate, stored])).hexdigest()
+            # The docket status is patched in separately, so a changed or failed lookup
+            # never forces a new analysis. A failed lookup keeps the previous status.
+            inputs = {name: value for name, value in candidate.items() if name != "officialStatus"}
+            fingerprint = hashlib.sha256(encode([inputs_version, inputs, stored])).hexdigest()
             previous = cached.get(key)
+            status = candidate.get("officialStatus")
+            if status and not valid_official_status(status, document):
+                status = None
+            if not status and previous:
+                status = json.loads(previous[1])["dataset"].get("officialStatus")
             if previous and previous[0]["inputFingerprint"] == fingerprint:
-                assets.append(previous)
+                assets.append(with_status(previous, status))
                 continue
             if model_dir is None or time.monotonic() >= deadline:
                 continue
@@ -139,11 +250,14 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                     provider,
                     reconciled=True,
                     source_total=candidate["total"] if "sampleLimit" in candidate else None,
+                    posted_counts=candidate.get("postedCounts"),
                     cache=vectors,
                     cancelled=lambda: time.monotonic() >= deadline,
                 )
                 if summary := candidate.get("officialSummary"):
                     snapshot["dataset"]["officialSummary"] = summary
+                if status:
+                    snapshot["dataset"]["officialStatus"] = status
                 raw = encode(snapshot)
             except AnalysisCancelled:
                 continue
@@ -153,16 +267,6 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             if len(raw) > MAX_SNAPSHOT:
                 continue
             dataset = snapshot["dataset"]
-            groups = [message for message in dataset["messages"] if "groupId" in message]
-            if groups:
-                repeated = sum(len(message["members"]) for message in groups)
-                insight = (
-                    f"{repeated:,} comments share repeated wording across {len(groups):,} groups."
-                )
-            elif dataset["topics"]:
-                insight = f"{len(dataset['topics']):,} topics identified in the published comments."
-            else:
-                insight = "Browse the published comments and their posting history."
             assets.append(
                 (
                     {
@@ -177,7 +281,7 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                             if "sourceTotal" in dataset["provenance"]
                             else {}
                         ),
-                        "insight": insight,
+                        "insight": insight_for(dataset),
                         "sha256": hashlib.sha256(raw).hexdigest(),
                         "inputFingerprint": fingerprint,
                     },

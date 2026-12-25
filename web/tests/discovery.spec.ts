@@ -13,6 +13,11 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.setViewportSize({ width: 1280, height: 900 })
   const fixture = JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
   fixture.dataset.provenance.sourceTotal = 6452
+  fixture.dataset.provenance.sampling = 'random'
+  fixture.dataset.postedCounts = [
+    ['2025-04-01', 6000],
+    ['2025-04-02', 452],
+  ]
   fixture.dataset.records[0].text = 'A resident&#39;s view &sect; 110.<br/><br/>It&rsquo;s important.'
   fixture.dataset.title =
     'Additional Reconsideration Standards of Performance for New, Reconstructed, and Modified Sources and Emissions Guidelines for Existing Sources: Oil and Natural Gas Sector Climate Review'

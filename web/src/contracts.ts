@@ -36,10 +36,21 @@ export interface OfficialSummary {
   url: string
 }
 
+export interface OfficialStatus {
+  documentType: string
+  commentEnd?: string
+  laterRule?: { id: string; title: string; posted: string }
+}
+
+/** Exact published comments per posted date, sorted by date. */
+export type PostedCounts = [date: string, count: number][]
+
 export interface Dataset {
   title: string
   description: string
   officialSummary?: OfficialSummary
+  officialStatus?: OfficialStatus
+  postedCounts?: PostedCounts
   records: CommentRecord[]
   messages: Message[]
   topics: Topic[]

@@ -13,7 +13,7 @@
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
   import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
-  import { publishedCoverage, snapshotSourceTotal } from './coverage'
+  import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import {
     commentExcerpt,
     countUnits,
@@ -194,6 +194,8 @@
   let snapshotCoverage = $derived(
     dataset?.origin === 'snapshot' ? publishedCoverage(records.length, snapshotTotal) : undefined,
   )
+  let coverageKind = $derived(sampleKind(dataset))
+  let sampled = $derived(coverageKind === 'complete' ? '' : 'sampled ')
   let index = $derived(indexMessages(dataset?.messages ?? []))
   let byId = $derived(new Map(records.map((record) => [record.id, record])))
   let matched = $derived(records.filter((record) => matches(record, filters, index)))
@@ -368,6 +370,8 @@
           topics: stage === 'topics' ? dataset?.topics : undefined,
           grouped,
           includesAttachmentText,
+          sample: coverageKind,
+          postedCounts: !filters.length && timeline.field === 'posted' ? dataset?.postedCounts : undefined,
           postedEvidence: !dateFilter?.value.startsWith('received/'),
           reportedTotal:
             !filters.length && dataset?.origin === 'live' && typeof dataset.provenance?.expected === 'number'
@@ -2373,7 +2377,8 @@
         aria-label="Active filters"
       >
         <strong aria-live="polite">
-          {matched.length.toLocaleString()} of {records.length.toLocaleString()} loaded records
+          {matched.length.toLocaleString()} of {records.length.toLocaleString()}
+          {sampled ? 'sampled' : 'loaded'} records
         </strong>
         {#if query && view === 'Comments'}
           <button class="chip" onclick={() => setQuery('')} aria-label="Clear search">
@@ -2630,9 +2635,8 @@
 
     {#if filters.length && !matched.length}
       <p class="notice" role="status">
-        No loaded comments match these filters. <button class="link" onclick={() => clear()}>
-          Clear filters
-        </button>
+        No {sampled || 'loaded '}comments match these filters.
+        <button class="link" onclick={() => clear()}> Clear filters </button>
       </p>
     {/if}
 
@@ -2677,7 +2681,7 @@
               <h2 id="overview-heading" tabindex="-1">Collection summary</h2>
               <p class="small muted">
                 {matched.length.toLocaleString()}
-                {filters.length ? 'selected' : 'loaded'} submissions.
+                {sampled || (filters.length ? 'selected ' : 'loaded ')}submissions.
               </p>
             </section>
           {/if}
@@ -2693,6 +2697,7 @@
           selectedDate={dateFilter}
           undoDate={() => clear('date')}
           selectedCount={matched.length}
+          filtered={filters.some((filter) => filter.category !== 'date')}
           showComments={browseSelection}
           compact={view === 'Overview'}
         />
@@ -2723,7 +2728,7 @@
               {#if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
                 <p class="muted small">
                   Primary topics across the other active filters. Shares use {topicTotal.toLocaleString()}
-                  {distinct ? 'distinct messages' : 'submissions'}.
+                  {sampled}{distinct ? 'distinct messages' : 'submissions'}.
                 </p>
                 <div class="overview-topics">
                   {#if points.length}
@@ -2764,8 +2769,8 @@
               </div>
               {#if grouped && inline}
                 <p class="muted small">
-                  {repeats.toLocaleString()} of {inline.toLocaleString()} comments with {textLabel} belong to a
-                  repeated-wording group.
+                  {repeats.toLocaleString()} of {inline.toLocaleString()}
+                  {sampled}comments with {textLabel} belong to a repeated-wording group.
                 </p>
                 {#each [{ label: 'In a wording group', count: repeats }, { label: 'Outside wording groups', count: inline - repeats }] as row (row.label)}
                   <div class="distribution-row">
@@ -2811,9 +2816,10 @@
           </div>
           <section class="source-preview">
             <div class="module-head">
-              <h2>Source comments</h2>
+              <h2>{sampled ? 'Sampled source comments' : 'Source comments'}</h2>
               <button class="link" onclick={browseSelection}>
-                Browse {matched.length.toLocaleString()} comments →
+                Browse {matched.length.toLocaleString()}
+                {sampled}comments →
               </button>
             </div>
             {#each matched.slice(0, 3) as record (record.id)}
@@ -2836,8 +2842,9 @@
       <section class="view" aria-label="Repeated wording">
         <h2 id="groups-heading" tabindex="-1">Repeated wording</h2>
         <p class="muted">
-          Shares use {groupDenominator} submissions with {textLabel} across groups. Date and other filters still
-          apply. Group membership describes similar wording and cannot establish coordination or intent.
+          Shares use {groupDenominator}
+          {sampled}submissions with {textLabel} across groups. Date and other filters still apply. Group membership
+          describes similar wording and cannot establish coordination or intent.
         </p>
         {#if !grouped}<p class="empty">
             Repeated-text groups are unavailable. You can browse the original records in Comments.
@@ -2937,7 +2944,7 @@
             <div>
               <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
               <p class="muted">
-                Ranked by share of {`${topicTotal.toLocaleString()} ${distinct ? 'distinct messages' : `submissions with ${textLabel}`}`}.
+                Ranked by share of {`${topicTotal.toLocaleString()} ${sampled}${distinct ? 'distinct messages' : `submissions with ${textLabel}`}`}.
                 Shares compare across topics. Each message has one primary topic and may discuss several
                 issues.
                 {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
@@ -3014,8 +3021,8 @@
                 </h2>
                 <p>
                   {previewTopic.submissions.toLocaleString()}
-                  {previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within the current
-                  comparison.
+                  {sampled}{previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within
+                  the current comparison.
                 </p>
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
                 {#if example?.text}
@@ -3216,8 +3223,8 @@
               {query.trim() && smartMode
                 ? dataset.origin === 'synthetic'
                   ? 'ranked example submissions'
-                  : 'ranked submissions'
-                : 'matching submissions'}{collapse && entryCount !== returned.length
+                  : `ranked ${sampled}submissions`
+                : `matching ${sampled}submissions`}{collapse && entryCount !== returned.length
                 ? ` · ${entryCount} ${entryCount === 1 ? 'result' : 'results'} with similar wording grouped`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}

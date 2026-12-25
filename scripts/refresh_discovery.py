@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -12,6 +13,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from explorer_attachments import (
@@ -21,18 +23,18 @@ from explorer_attachments import (
 )
 
 from regulations_public_comments import CommentsDownloader
-from regulations_public_comments._config import API_BASE
-from regulations_public_comments._errors import PaginationError
+from regulations_public_comments._config import API_BASE, FILTER_TIME_ZONE
+from regulations_public_comments._errors import InvalidResponseError, PaginationError
 from regulations_public_comments._official_summary import official_summary
 from regulations_public_comments._pagination import iter_header_pages
-from regulations_public_comments._validation import search_page
+from regulations_public_comments._validation import detail_resource, search_page
 from regulations_public_comments.analytics import comments_from_rows, group_similar_comments
 from regulations_public_comments.analytics.embeddings import (
     AnalysisCancelled,
     MiniLMProvider,
     embed_comments,
 )
-from regulations_public_comments.analytics.schema import has_text
+from regulations_public_comments.analytics.schema import calendar_date, has_text
 from regulations_public_comments.analytics.topics import cluster_topics
 
 CATEGORIES = ("active", "emerging", "repeated", "diverse")
@@ -40,6 +42,7 @@ PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
 CURATED_SAMPLE = 500
+MAX_RULE_TITLE = 500
 CURATED_DOCUMENTS = (
     ("APHIS-2026-1387-0001", "APHIS", "Herbicide-resistant MON 96012 cotton", "09000064b959dc0b"),
     ("BLM-2026-0001-0001", "BLM", "Grazing administration regulations", "09000064b92d0aa0"),
@@ -191,65 +194,116 @@ def comment_headers(api, params, limit=None):
     ]
 
 
+def posted_counts(headers):
+    """Count comments by posted date, or return None when any date is unavailable."""
+    days = Counter()
+    for row in headers:
+        value = row["attributes"].get("postedDate")
+        if not isinstance(value, str):
+            return None
+        try:
+            # Match the calendar date that snapshot records report as "posted".
+            days[calendar_date(value).isoformat()] += 1
+        except ValueError:
+            return None
+    return [[day, count] for day, count in sorted(days.items())]
+
+
 def sample_headers(api, object_id, limit):
+    """Draw a reproducible random sample from every comment header on a large document.
+
+    Returns the published total, the sampled headers and the exact daily posted counts.
+    Documents under 5,000 comments return no sample. The sample is the headers whose
+    comment IDs have the smallest SHA-256 digests, so it is stable as comments arrive.
+    """
     endpoint = f"{API_BASE}/comments"
-    base = {"filter[commentOnId]": object_id, "sort": "postedDate,documentId"}
-
-    def read_page(params, number=1):
-        page = search_page(
-            api.get_request_json(endpoint, {**base, **params, "page[number]": number}),
-            endpoint,
-            number,
-        )
-        if page["page_number"] != number:
-            raise PaginationError("Curated sample page did not advance")
-        return page
-
-    first = read_page({"page[size]": 100})
-    total = first["total"]
+    parent = {"filter[commentOnId]": object_id}
+    total = search_page(api.get_request_json(endpoint, {**parent, "page[size]": 5}), endpoint, 1)[
+        "total"
+    ]
     if total < 5000:
-        return total, []
-    last = read_page({"page[size]": 5, "sort": "-postedDate,-documentId"})
-    if last["total"] != total or not first["data"] or not last["data"]:
-        raise PaginationError("Curated sample changed while finding the posting period")
+        return total, [], None
+    headers = comment_headers(api, parent)
+    if len(headers) != total:
+        raise PaginationError("Curated inventory does not match the published comment total")
+    sample = heapq.nsmallest(
+        limit, headers, key=lambda row: hashlib.sha256(row["id"].encode()).digest()
+    )
+    return total, sample, posted_counts(headers)
 
-    start = posting_date(first["data"][0]["attributes"].get("postedDate"))
-    end = posting_date(last["data"][0]["attributes"].get("postedDate"))
-    if start is None or end is None or start > end:
-        raise PaginationError("Curated sample has invalid posting dates")
 
-    days = (end - start).days + 1
-    windows = min(5, days, limit)
-    target, extra = divmod(limit, windows)
-    sample = {}
-    for index in range(windows):
-        lower = start + timedelta(days=days * index // windows)
-        upper = start + timedelta(days=days * (index + 1) // windows - 1)
-        size = target + (index < extra)
-        rows = read_page(
-            {
-                "filter[postedDate][ge]": lower.isoformat(),
-                "filter[postedDate][le]": upper.isoformat(),
-                "page[size]": max(5, min(100, size)),
-            }
+def eastern_date(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return stamp.astimezone(ZoneInfo(FILTER_TIME_ZONE)).date() if stamp.tzinfo else None
+
+
+def later_rule(rows, docket, source_posted):
+    """Choose the newest document of type "Rule" posted in the docket after the source."""
+    newest = None
+    for row in rows:
+        attributes = row["attributes"]
+        title = attributes.get("title")
+        value = attributes.get("postedDate")
+        if (
+            attributes.get("documentType") != "Rule"
+            or not DOCUMENT_ID.fullmatch(row["id"])
+            or not row["id"].startswith(f"{docket}-")
+            or not isinstance(title, str)
+            or not title.strip()
+            or not isinstance(value, str)
+        ):
+            continue
+        try:
+            posted = datetime.fromisoformat(value)
+            if posted <= source_posted or (newest and posted <= newest[0]):
+                continue
+        except (TypeError, ValueError):
+            continue
+        newest = posted, row["id"], title.strip()[:MAX_RULE_TITLE], calendar_date(value)
+    if newest is None:
+        return None
+    return {"id": newest[1], "title": newest[2], "posted": newest[3].isoformat()}
+
+
+def official_status(request, docket, document):
+    """Read the document type, comment deadline and any later rule in at most two requests.
+
+    Any failure returns None so that the status never affects whether a snapshot is published.
+    """
+    try:
+        url = f"{API_BASE}/documents/{document}"
+        attributes = detail_resource(request(url), url, document)["attributes"]
+        kind = attributes.get("documentType")
+        if not isinstance(kind, str) or not kind.strip():
+            return None
+        status = {"documentType": kind.strip()[:100]}
+        if end := eastern_date(attributes.get("commentEndDate")):
+            status["commentEnd"] = end.isoformat()
+        source_posted = datetime.fromisoformat(attributes["postedDate"])
+        documents = f"{API_BASE}/documents"
+        rows = search_page(
+            request(
+                documents,
+                {
+                    "filter[docketId]": docket,
+                    "filter[documentType]": "Rule",
+                    "sort": "-postedDate",
+                    "page[size]": 25,
+                },
+            ),
+            documents,
+            1,
         )["data"]
-        sample.update((row["id"], row) for row in rows[:size])
-
-    # Sparse windows can leave slots. Fill them with additional published records
-    # in stable posting order, without fetching details twice for overlapping IDs.
-    for number in range(1, math.ceil(limit / 100) + 1):
-        if len(sample) == limit:
-            break
-        page = first if number == 1 else read_page({"page[size]": 100}, number)
-        if page["total"] != total:
-            raise PaginationError("Curated sample changed while filling sparse windows")
-        for row in page["data"]:
-            sample[row["id"]] = row
-            if len(sample) == limit:
-                break
-    if len(sample) != limit:
-        raise PaginationError("Curated sample contained too few distinct comment IDs")
-    return total, list(sample.values())
+        if rule := later_rule(rows, docket, source_posted):
+            status["laterRule"] = rule
+        return status
+    except (requests.RequestException, InvalidResponseError, KeyError, TypeError, ValueError):
+        return None
 
 
 def activity_inventory(api, candidate, today):
@@ -517,7 +571,7 @@ def refresh_curated(api, db):
     try:
         for document, agency, title, object_id in candidates:
             try:
-                total, headers = sample_headers(api, object_id, CURATED_SAMPLE)
+                total, headers, counts = sample_headers(api, object_id, CURATED_SAMPLE)
             except PaginationError as error:
                 print(f"Could not reconcile {document}: {error}")
                 continue
@@ -550,6 +604,7 @@ def refresh_curated(api, db):
                         "title": title,
                         "total": total,
                         "sampleLimit": CURATED_SAMPLE,
+                        **({"postedCounts": counts} if counts is not None else {}),
                     }
                 )
     except BudgetExceeded:
@@ -906,14 +961,14 @@ def main():
             featured_scopes = refresh_curated(api, db)
             for scope in featured_scopes:
                 document = scope["id"]
+                docket = document.rsplit("-", 1)[0]
                 try:
-                    summary = official_summary(
-                        api.get_request_json, document.rsplit("-", 1)[0], document
-                    )
+                    if summary := official_summary(api.get_request_json, docket, document):
+                        scope["officialSummary"] = summary
+                    if status := official_status(api.get_request_json, docket, document):
+                        scope["officialStatus"] = status
                 except BudgetExceeded:
                     break
-                if summary:
-                    scope["officialSummary"] = summary
         feed = refresh(
             api,
             db,
