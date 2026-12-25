@@ -136,10 +136,18 @@ def prepare_rows(
         point = position.get(representative)
         if point is not None:
             message["point"] = point
-    topics = [
-        {"id": topic.id, "keywords": topic.keywords, "color": COLORS[i % len(COLORS)]}
-        for i, topic in enumerate(result.topics.topics)
-    ]
+    # A substitute may have stood in for a group representative during fitting.
+    canonical = {
+        chosen: original for original, chosen in result.topics.representative_substitutions.items()
+    }
+    assigned = {message["representative"]: message.get("topic") for message in messages}
+    topics = []
+    for i, topic in enumerate(result.topics.topics):
+        entry = {"id": topic.id, "keywords": topic.keywords, "color": COLORS[i % len(COLORS)]}
+        nearest = (canonical.get(key, key) for key in topic.representative_ids)
+        if examples := [key for key in nearest if assigned.get(key) == topic.id][:3]:
+            entry["examples"] = examples
+        topics.append(entry)
     if not reconciled and (not result.duplicates.groups or len(topics) < 2):
         raise ValueError("Choose an example with repeated messages and at least two topics")
 

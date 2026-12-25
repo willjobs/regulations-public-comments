@@ -1,4 +1,5 @@
 import { formatCommentText } from './comment-text'
+import { topicLabels } from './topic-labels'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
 export type Category = 'date' | 'topic' | 'group' | 'parent' | 'organization' | 'attachment' | 'area'
@@ -91,12 +92,20 @@ export function countUnits(records: CommentRecord[], index: Map<string, Message>
   ).size
 }
 
+/** Choose a comment with text at random, avoiding the previous choice when there is another. */
+export function pickRandom(records: CommentRecord[], previous?: string, random = Math.random) {
+  const readable = records.filter((record) => record.text)
+  const others = readable.filter((record) => record.id !== previous)
+  const pool = others.length ? others : readable
+  return pool[Math.floor(random() * pool.length)]
+}
+
 export function percent(part: number, total: number) {
   return total ? Math.round((1000 * part) / total) / 10 : 0
 }
 
 export function topicLabel(dataset: Dataset, id: string) {
-  return dataset.topics.find((topic) => topic.id === id)?.keywords.join(' · ') ?? 'No clear topic'
+  return topicLabels(dataset.topics).get(id) ?? 'No clear topic'
 }
 
 export function clip(text: string, length = 140) {

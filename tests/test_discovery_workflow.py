@@ -1095,3 +1095,47 @@ def test_optional_snapshot_fields_are_validated_and_status_is_patched_in():
     assert entry["sha256"] == hashlib.sha256(updated).hexdigest()
     assert with_status((entry, updated), status) == (entry, updated)
     assert with_status((entry, raw), None) == (entry, raw)
+
+
+def test_snapshot_topics_record_their_nearest_representatives():
+    import pytest
+    from prepare_explorer_snapshot import prepare_rows
+
+    from regulations_public_comments.analytics import EmbeddingModel, Token
+
+    pytest.importorskip("sklearn")
+
+    class Provider:
+        model = EmbeddingModel("synthetic", "1" * 40, 2)
+        max_tokens = 256
+
+        def tokenize(self, text):
+            return [Token(1 if "creek" in text else 2, 0, len(text))]
+
+        def encode(self, batch):
+            # Two separated directions with a little spread, so each forms its own cluster.
+            return [
+                [1.0, index / 200] if 1 in ids else [index / 200, 1.0]
+                for index, ids in enumerate(batch)
+            ]
+
+    words = "spring summer autumn winter morning evening midday dusk dawn night".split()
+    rows = [
+        {"commentId": f"SYN-{index:02}", "comment": f"The {subject} matters in the {word}."}
+        for index, (subject, word) in enumerate(
+            (subject, word) for subject in ("creek", "prairie") for word in words
+        )
+    ]
+    dataset = prepare_rows(
+        "SYN-2025-0001-0001",
+        "A fictional document",
+        500,
+        rows,
+        Provider(),
+        reconciled=True,
+    )["dataset"]
+    assigned = {message["representative"]: message.get("topic") for message in dataset["messages"]}
+    assert dataset["topics"]
+    for topic in dataset["topics"]:
+        assert 1 <= len(topic["examples"]) <= 3
+        assert all(assigned[key] == topic["id"] for key in topic["examples"])

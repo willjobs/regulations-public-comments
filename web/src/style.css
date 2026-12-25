@@ -528,6 +528,40 @@ canvas {
   margin: 0.45rem 0;
   max-width: 74ch;
 }
+.record .original {
+  margin-top: 0;
+}
+.manual-copy {
+  width: 100%;
+  font: inherit;
+  font-size: 0.87rem;
+}
+mark {
+  background: #f6dd8b;
+  color: inherit;
+}
+.topic-excerpt {
+  max-width: none;
+  margin: 0;
+  padding: 0 0.72rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+button.rank-row:has(+ .topic-excerpt) {
+  border-bottom: 0;
+  padding-bottom: 0.35rem;
+}
+.topic-evidence {
+  margin: 0.1rem 0 0.7rem;
+  overflow-wrap: anywhere;
+}
+.surprise {
+  margin-block: 0.7rem;
+}
 .similar {
   padding-inline: 0.8rem;
   border-left: 2px solid var(--line);

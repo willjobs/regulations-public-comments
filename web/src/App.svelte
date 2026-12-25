@@ -10,6 +10,8 @@
   import DocketSummary from './DocketSummary.svelte'
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
+  import Variations from './Variations.svelte'
+  import { topicLabels } from './topic-labels'
   import { selectQuotes } from './quotes'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
@@ -25,6 +27,7 @@
     matches,
     mapAreaFilter,
     percent,
+    pickRandom,
     search,
     topicLabel,
     unassigned,
@@ -70,6 +73,9 @@
   let selection = $state<string>()
   let inspectedGroupId = $state<string>()
   let inspectedTopicId = $state<string>()
+  // The topic whose details are open under its row. Map and legend choices use the inspector.
+  let topicRow = $state<string>()
+  let surpriseId = $state<string>()
   let stickyHeight = $state(0)
   let distinct = $state(true)
   let query = $state('')
@@ -217,6 +223,7 @@
   )
   let searchUnavailable = $derived(!!query.trim() && mode !== effectiveMode)
   let smartMode = $derived(effectiveMode === 'smart')
+  let exactQuery = $derived(effectiveMode === 'exact' ? query.trim() : '')
   let unsupportedQuery = $derived(
     dataset?.origin === 'synthetic' &&
       smartMode &&
@@ -327,24 +334,40 @@
       current.units.add(message?.representative ?? record.id)
       counts.set(id, current)
     }
+    const labels = topicLabels(dataset?.topics ?? [])
     return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
       .map((topic) => {
         const current = counts.get(topic.id)
         return {
           ...topic,
+          label: labels.get(topic.id) ?? 'No clear topic',
           submissions: current?.submissions ?? 0,
           messages: current?.units.size ?? 0,
           count: (distinct ? current?.units.size : current?.submissions) ?? 0,
         }
       })
-      .sort((a, b) => b.count - a.count)
+      .sort((a, b) => Number(a.id === unassigned) - Number(b.id === unassigned) || b.count - a.count)
   })
   let topicSummary = $derived(rankedTopics.find((topic) => topic.id === activeTopic))
   let previewTopic = $derived(topicSummary?.count ? topicSummary : undefined)
   let topicPoints = $derived(
     (dataset?.messages ?? []).filter((message) => message.members.some((id) => topicBasisIds.has(id))),
   )
-  let previewExample = $derived(topicPoints.find((message) => message.topic === previewTopic?.id))
+  // The message that stands for each topic: its recorded example when selected, else the first.
+  let typicalMessages = $derived.by(() => {
+    const byRepresentative = new SvelteMap(topicPoints.map((message) => [message.representative, message]))
+    const typical = new SvelteMap<string, Message>()
+    for (const topic of dataset?.topics ?? []) {
+      const example = topic.examples?.find((id) => topicBasisIds.has(id) && byRepresentative.has(id))
+      if (example) typical.set(topic.id, byRepresentative.get(example)!)
+    }
+    for (const message of topicPoints) {
+      const id = message.topic ?? unassigned
+      if (!typical.has(id)) typical.set(id, message)
+    }
+    return typical
+  })
+  let previewExample = $derived(previewTopic && typicalMessages.get(previewTopic.id))
   let points = $derived(topicPoints.filter((message) => message.point))
   let plottedTopics = $derived.by(() => {
     const counts = new SvelteMap<string, number>()
@@ -385,6 +408,7 @@
   let quotes = $derived(
     view === 'Overview' && dataset ? selectQuotes(matched, dataset.messages, dataset.topics) : [],
   )
+  let surpriseRecord = $derived(surpriseId ? matched.find((record) => record.id === surpriseId) : undefined)
   let timelineBasis = $derived(dateFilter ? comparisonScope('date') : matched)
   let postedDay = $derived.by(() => {
     const date = filters.find((filter) => filter.category === 'date')
@@ -396,6 +420,10 @@
   let topicExamples = $derived(
     topicPoints
       .filter((message) => (message.topic ?? unassigned) === activeTopic)
+      .sort(
+        (a, b) =>
+          Number(b === typicalMessages.get(activeTopic!)) - Number(a === typicalMessages.get(activeTopic!)),
+      )
       .flatMap(
         (message) =>
           byId.get(message.representative) ??
@@ -977,7 +1005,20 @@
     choose('group', message.groupId!, `Group · ${commentExcerpt(excerpt, 40)}`)
   }
 
+  async function expandTopic(id: string, row: HTMLElement) {
+    const top = row.getBoundingClientRect().top
+    const closing = topicRow === id && activeTopic === id && !selection
+    inspectedTopicId = closing ? undefined : id
+    topicRow = closing ? undefined : id
+    selection = undefined
+    topicPage = 0
+    await tick()
+    // Closing another row's details must not carry this row away.
+    window.scrollBy(0, row.getBoundingClientRect().top - top)
+  }
+
   function inspectTopic(id: string) {
+    topicRow = undefined
     inspectedTopicId = id
     selection = undefined
     topicPage = 0
@@ -1010,6 +1051,10 @@
     closeAnalysis()
     closeAcquisition()
   })
+
+  function surprise() {
+    surpriseId = pickRandom(matched, surpriseId)?.id
+  }
 
   function showComments() {
     collapse = false
@@ -1091,6 +1136,7 @@
   }
 
   function inspect(message: Message) {
+    topicRow = undefined
     inspectedTopicId = message.topic ?? unassigned
     selection = message.representative
     topicPage = 0
@@ -1110,6 +1156,8 @@
     updatesAvailable = false
     pendingAnalysis = undefined
     expandedResult = ''
+    topicRow = undefined
+    surpriseId = undefined
     restoreIssue = ''
     timeline = { ...timelineDefaults }
     pendingLink = undefined
@@ -2763,7 +2811,7 @@
                             inspectTopic(item.id)
                           }}
                         >
-                          <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
+                          <i class="swatch" style:background={item.color}></i>{item.label}
                         </button>
                         <strong>{percent(item.count, topicTotal)}%</strong>
                       </li>
@@ -2930,6 +2978,7 @@
                     View group activity
                   </button>
                 </div>
+                <Variations members={groupSubmissions} representative={activeGroup.message.representative} />
                 <h3>Matching submissions ({activeGroup.count})</h3>
                 {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
                   <CommentCard {record} />
@@ -2978,14 +3027,18 @@
           </div>
           <div class="ranked">
             {#each rankedTopics as item (item.id)}
+              {const typical = $derived(typicalMessages.get(item.id))}
+              {const excerpt = $derived(typical && byId.get(typical.representative)?.text)}
+              {const open = $derived(topicRow === item.id && activeTopic === item.id && !selection)}
               <button
                 class="rank-row"
                 aria-pressed={activeTopic === item.id}
+                aria-expanded={open}
                 disabled={!item.count}
-                onclick={() => inspectTopic(item.id)}
+                onclick={(event) => void expandTopic(item.id, event.currentTarget)}
               >
                 <span>
-                  <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')}
+                  <i class="swatch" style:background={item.color}></i>{item.label}
                   <small class="topic-counts">
                     {item.submissions.toLocaleString()}
                     {item.submissions === 1 ? 'submission' : 'submissions'} · {item.messages.toLocaleString()}
@@ -2996,6 +3049,24 @@
                   <i style:width={`${percent(item.count, topicTotal)}%`} style:background={item.color}></i>
                 </span>
               </button>
+              {#if excerpt && item.count && item.id !== unassigned}
+                <p class="topic-excerpt">“{commentExcerpt(excerpt, 140)}”</p>
+              {/if}
+              {#if open && item.submissions}
+                <div class="topic-evidence panel">
+                  <button
+                    class="primary"
+                    onclick={() => {
+                      topic(item.id)
+                      showComments()
+                    }}
+                  >
+                    {#if query}View comments in this topic{:else}View {item.submissions}
+                      {sampled}matching comments{/if}
+                  </button>
+                  {@render topicDetail(item.id)}
+                </div>
+              {/if}
             {/each}
           </div>
           <div class="topic-layout">
@@ -3026,17 +3097,15 @@
                     aria-pressed={activeTopic === item.id}
                     onclick={() => inspectTopic(item.id)}
                   >
-                    <i class="swatch" style:background={item.color}></i>{item.keywords.join(' · ')} · {item.count}
+                    <i class="swatch" style:background={item.color}></i>{item.label} · {item.count}
                   </button>
                 {/each}
               </div>
             </div>
             <aside class="panel topic-inspector" aria-label="Topic inspector">
-              {#if previewTopic && !inspected}
+              {#if previewTopic && !inspected && topicRow !== previewTopic.id}
                 <h2 id="topic-evidence" tabindex="-1">
-                  <i class="swatch" style:background={previewTopic.color}></i>{previewTopic.keywords.join(
-                    ' · ',
-                  )}
+                  <i class="swatch" style:background={previewTopic.color}></i>{previewTopic.label}
                 </h2>
                 <p>
                   {previewTopic.submissions.toLocaleString()}
@@ -3108,45 +3177,9 @@
               {dataset.provenance.missingEmbeddings} distinct messages lacked embeddings in this dataset.
             </p>
           {/if}
-          {#if activeTopic && topicSummary?.submissions && !selection}
+          {#if activeTopic && topicSummary?.submissions && !selection && topicRow !== activeTopic}
             <h3>{topicLabel(dataset, activeTopic)}</h3>
-            <div class="controls evidence-actions">
-              {#if !selection}<button
-                  disabled={topicFilter === activeTopic}
-                  onclick={() => topic(activeTopic)}
-                >
-                  Filter by this topic
-                </button>{/if}
-
-              <button
-                class="link"
-                onclick={() => {
-                  topic(activeTopic)
-                  selectView('Timeline')
-                }}
-              >
-                View topic activity
-              </button>
-            </div>
-            <h3>Representative comments</h3>
-            {#each topicExamples.slice(topicPage * pageSize, (topicPage + 1) * pageSize) as record (record.id)}
-              {#if !topicBasisIds.has(record.id)}<p class="muted small">
-                  Example from outside the current selection.
-                </p>{/if}
-              <CommentCard {record} expanded />
-            {/each}
-            {#if topicExamples.length > pageSize}
-              <div class="controls pager">
-                <button disabled={!topicPage} onclick={() => topicPage--}>Previous</button><span>
-                  Page {topicPage + 1}
-                </span><button
-                  disabled={(topicPage + 1) * pageSize >= topicExamples.length}
-                  onclick={() => topicPage++}
-                >
-                  Next
-                </button>
-              </div>
-            {/if}
+            {@render topicDetail(activeTopic)}
           {/if}
         {/if}
       </section>
@@ -3267,8 +3300,18 @@
             </label>
           </div>
         </div>
-        {#if canExportSearch}
-          <button onclick={openExport}>Export {returned.length} search matches</button>
+        <div class="controls">
+          {#if canExportSearch}
+            <button onclick={openExport}>Export {returned.length} search matches</button>
+          {/if}
+          <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
+        </div>
+        {#if surpriseRecord}
+          <section class="panel surprise" aria-label="Random comment">
+            <h3>A random comment</h3>
+            {#key surpriseRecord.id}<CommentCard record={surpriseRecord} expanded />{/key}
+            <button class="link" onclick={() => (surpriseId = undefined)}>Close random comment</button>
+          </section>
         {/if}
         {#if !entryCount && !unsupportedQuery && !searchUnavailable && !searchBusy && !searchIssue}<p
             class="empty"
@@ -3278,7 +3321,12 @@
             {#if filters.length}<button class="link" onclick={() => clear()}>Remove filters</button>{/if}
           </p>{/if}
         {#each visibleEntries as members (members[0].id)}
-          <CommentCard record={members[0]} query={query.trim()} evidence={hitEvidence.get(members[0].id)} />
+          <CommentCard
+            record={members[0]}
+            query={query.trim()}
+            evidence={hitEvidence.get(members[0].id)}
+            highlightQuery={exactQuery}
+          />
           {#if members.length > 1}
             <details
               class="similar"
@@ -3297,7 +3345,12 @@
                 {const remainingPages = $derived(Math.ceil((members.length - 1) / pageSize))}
                 {const resultPage = $derived(Math.min(expandedResultPage, remainingPages - 1))}
                 {#each members.slice(1 + resultPage * pageSize, 1 + (resultPage + 1) * pageSize) as record (record.id)}
-                  <CommentCard {record} query={query.trim()} evidence={hitEvidence.get(record.id)} />
+                  <CommentCard
+                    {record}
+                    query={query.trim()}
+                    evidence={hitEvidence.get(record.id)}
+                    highlightQuery={exactQuery}
+                  />
                 {/each}
                 {#if remainingPages > 1}
                   <div class="controls pager">
@@ -3332,6 +3385,40 @@
     {/if}
   {/if}
 </main>
+{#snippet topicDetail(id: string)}
+  <div class="controls evidence-actions">
+    <button disabled={topicFilter === id} onclick={() => topic(id)}> Filter by this topic </button>
+    <button
+      class="link"
+      onclick={() => {
+        topic(id)
+        selectView('Timeline')
+      }}
+    >
+      View topic activity
+    </button>
+  </div>
+  <h3>Representative comments</h3>
+  {#each topicExamples.slice(topicPage * pageSize, (topicPage + 1) * pageSize) as record (record.id)}
+    {#if !topicBasisIds.has(record.id)}<p class="muted small">
+        Example from outside the current selection.
+      </p>{/if}
+    <CommentCard {record} expanded />
+  {/each}
+  {#if topicExamples.length > pageSize}
+    <div class="controls pager">
+      <button disabled={!topicPage} onclick={() => topicPage--}>Previous</button><span>
+        Page {topicPage + 1}
+      </span><button
+        disabled={(topicPage + 1) * pageSize >= topicExamples.length}
+        onclick={() => topicPage++}
+      >
+        Next
+      </button>
+    </div>
+  {/if}
+{/snippet}
+
 <footer>
   Public Comment Explorer <span>·</span>
   <a href="https://www.regulations.gov/">Official records on Regulations.gov</a>

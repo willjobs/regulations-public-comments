@@ -223,7 +223,7 @@ export function readSnapshot(value: unknown): Dataset {
   for (const topic of dataset.topics) {
     if (
       !object(topic) ||
-      !keys(topic, ['id', 'keywords', 'color']) ||
+      !keys(topic, ['id', 'keywords', 'color', 'examples']) ||
       !text(topic.id) ||
       topics.has(topic.id) ||
       !Array.isArray(topic.keywords) ||
@@ -264,6 +264,26 @@ export function readSnapshot(value: unknown): Dataset {
     if (message.point) hasPoints = true
   }
   if (eligible.size || usedTopics.size !== topics.size || !hasPoints) return invalid()
+
+  // Examples must be representatives that the snapshot assigns to the same topic.
+  const assigned = new Map(
+    (dataset.messages as { representative: string; topic?: string }[]).map((message) => [
+      message.representative,
+      message.topic,
+    ]),
+  )
+  for (const topic of dataset.topics as { id: string; examples?: unknown }[]) {
+    const examples = topic.examples
+    if (
+      examples !== undefined &&
+      (!Array.isArray(examples) ||
+        examples.length < 1 ||
+        examples.length > 3 ||
+        new Set(examples).size !== examples.length ||
+        !examples.every((example) => id(example) && assigned.get(example) === topic.id))
+    )
+      return invalid()
+  }
 
   return dataset as unknown as Dataset
 }

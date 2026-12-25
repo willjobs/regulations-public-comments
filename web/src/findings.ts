@@ -1,6 +1,7 @@
 import type { CommentRecord, Message, PostedCounts, Topic } from './contracts'
 import { postedNote, type SampleKind } from './coverage'
 import { commentExcerpt, percent, unassigned } from './selectors'
+import { topicLabels } from './topic-labels'
 
 type Evidence =
   | { kind: 'records' | 'groups' | 'topics' | 'attachments' | 'dates' }
@@ -217,14 +218,14 @@ export function summarizeFindings({
         byMessage.keys.length > 1
           ? ` ${byMessage.keys.length} categories tie for first when counting distinct messages (${distinctCount} each).`
           : distinctLeader
-            ? ` “${distinctLeader.keywords.join(' · ')}” leads by distinct messages (${distinctCount}).`
+            ? ` “${topicLabels(topics).get(distinctLeader.id)}” leads by distinct messages (${distinctCount}).`
             : ` The largest share of distinct messages has no clear topic (${distinctCount}).`
       candidates.push({
         id: 'topic-ranking',
         family: 'topics',
         score: 74,
         text:
-          `“${leading.keywords.join(' · ')}” leads by volume (${byVolume.max} of ${inline} ${submissions} with text).` +
+          `“${topicLabels(topics).get(leading.id)}” leads by volume (${byVolume.max} of ${inline} ${submissions} with text).` +
           distinctFinding,
         method:
           'Uses existing topic assignments, with one primary topic per message. Both totals include text with no clear topic.',
@@ -236,7 +237,7 @@ export function summarizeFindings({
         id: 'leading-topic',
         family: 'topics',
         score: 54,
-        text: `${percent(byVolume.max, inline)}% of ${submissions} with ${textLabel} have “${leading.keywords.join(' · ')}” as their primary topic (${byVolume.max} of ${inline}).`,
+        text: `${percent(byVolume.max, inline)}% of ${submissions} with ${textLabel} have “${topicLabels(topics).get(leading.id)}” as their primary topic (${byVolume.max} of ${inline}).`,
         method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
         evidence: { kind: 'topic', value: leading.id },
         action: `View ${plural(byVolume.max, `${sampled}submission`)} on this topic`,
