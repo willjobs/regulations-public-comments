@@ -73,7 +73,7 @@ def site(monkeypatch, tmp_path):
     root.mkdir()
     artifacts = []
 
-    def download(url, destination, limit):
+    def download(url, destination, limit, *, redirects=False):
         source = root / url.removeprefix(BASE)
         if root.joinpath("broken").exists():
             raise ValueError("synthetic server error")
@@ -135,6 +135,30 @@ def test_restore_stops_when_the_published_copy_cannot_be_trusted(site, tmp_path)
     with pytest.raises(ValueError, match="synthetic server error"):
         library_assets.restore(destination, BASE + "library/featured.zip")
     assert not destination.exists()
+
+
+def test_restore_starts_from_the_first_library_only_before_one_is_published(
+    site, tmp_path, monkeypatch
+):
+    root, artifacts = site
+    destination = tmp_path / "out" / "featured.zip"
+    seed = package(root / "seed.zip", asset(FIRST))
+    monkeypatch.setattr(library_assets, "SEED_URL", BASE + "seed.zip")
+    monkeypatch.setattr(library_assets, "SEED_SHA256", "0" * 64)
+    library_assets.restore(destination, BASE + "library/featured.zip")
+    assert not destination.exists()
+
+    digest = hashlib.sha256(seed.read_bytes()).hexdigest()
+    monkeypatch.setattr(library_assets, "SEED_SHA256", digest)
+    library_assets.restore(destination, BASE + "library/featured.zip")
+    assert documents(destination) == {FIRST}
+
+    package(root / "library/featured.zip", asset(SECOND))
+    library_assets.restore(destination, BASE + "library/featured.zip")
+    assert documents(destination) == {SECOND}
+    artifacts.append(artifact(package(tmp_path / "third.zip", asset(THIRD))))
+    library_assets.restore(destination, BASE + "library/featured.zip")
+    assert documents(destination) == {THIRD}
 
 
 def publish(root, *assets):

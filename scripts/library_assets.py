@@ -2,7 +2,8 @@
 
 The library workflow stores each package as an artifact, and every deployment also publishes
 it at `library/featured.zip`. The artifact gives earlier copies to fall back to, and the
-published copy lasts after the artifacts expire.
+published copy lasts after the artifacts expire. Before either exists, a package attached to a
+GitHub release provides the first library.
 """
 
 import argparse
@@ -44,6 +45,13 @@ WORKFLOW = "library.yml"
 EVENTS = {"schedule", "workflow_dispatch", "push"}
 PACKAGE = "featured.zip"
 PUBLISHED = "library/featured.zip"
+# The first library, built and reviewed before the workflow existed. The digest means a replaced
+# file is ignored.
+SEED_URL = (
+    "https://github.com/willjobs/regulations-public-comments/releases/download/"
+    "library-seed/featured.zip"
+)
+SEED_SHA256 = "82a852533571a096b7722cbf8992a23508079c69ec00c00c5fdae29dae2331d9"
 UNUSABLE = (
     OSError,
     KeyError,
@@ -59,8 +67,25 @@ def usable(path):
     return bool(load_package(path, **LIBRARY_LIMITS))
 
 
+def restore_seed(candidate):
+    """Fetch the first library. Without it the site builds normally and the library from nothing."""
+    try:
+        if not download(SEED_URL, candidate, MAX_LIBRARY_PACKAGE, redirects=True):
+            print("There is no first library to start from.")
+            return False
+        if hashlib.sha256(candidate.read_bytes()).hexdigest() != SEED_SHA256:
+            raise ValueError("Unexpected digest")
+        if not usable(candidate):
+            print("The first library has expired.")
+            return False
+    except UNUSABLE as error:
+        print(f"::warning::Skipping the first library ({type(error).__name__}).")
+        return False
+    return True
+
+
 def restore(destination, url):
-    """Write the newest usable library package, or nothing when none has been published."""
+    """Write the newest usable library package, or nothing when there is none."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         candidate = Path(temporary) / PACKAGE
@@ -86,6 +111,9 @@ def restore(destination, url):
         # An error here stops the deployment, so the published site stays as it is.
         if not download(url, candidate, MAX_LIBRARY_PACKAGE):
             print("No library has been published yet.")
+            if restore_seed(candidate):
+                candidate.replace(destination)
+                print("Restored the first library from its release.")
             return
         if not usable(candidate):
             print("::warning::The published library has expired.")

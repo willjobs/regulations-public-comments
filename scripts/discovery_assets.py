@@ -160,8 +160,8 @@ def verify_upload(directory, feed):
         raise ValueError("Discovery checkpoint holds data that must not be uploaded")
 
 
-def download(url, destination, limit):
-    """Fetch a file from the published site. Return False when it is not published."""
+def download(url, destination, limit, *, redirects=False):
+    """Fetch a published file. Return False when it is not published."""
     response = subprocess.check_output(
         [
             "curl",
@@ -169,6 +169,7 @@ def download(url, destination, limit):
             "--show-error",
             "--proto",
             "=https",
+            *(("--location", "--proto-redir", "=https") if redirects else ()),
             "--max-time",
             "60",
             "--max-filesize",

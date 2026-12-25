@@ -228,6 +228,12 @@ publishes the package at `library/featured.zip`, which is used when no artifact 
 deployment fails, leaving the site as it is, when the published copy cannot be read or is invalid.
 A site with no library builds normally.
 
+The first library was built outside GitHub Actions and reviewed. It is attached to the
+`library-seed` pre-release, so the first deployment can publish it and the first library run reuses
+it. It is used only when there is no artifact or published copy, and only when its digest matches
+`SEED_SHA256` in `scripts/library_assets.py`. If it is missing, changed or more than 45 days old, the
+first library run builds every docket.
+
 A listed document without a library entry keeps the analysis the site already publishes, for up
 to 45 days after its snapshot date. Before there is any library, every published analysis is kept.
 This holds existing `analyses/<id>/` links while the first build runs. The
