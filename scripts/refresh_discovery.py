@@ -44,12 +44,6 @@ MAX_SCOPE = 3000
 CURATED_SAMPLE = 500
 # Completed discovery corpora with at least this many comments also get a published analysis.
 FEATURED_MINIMUM = 50
-# Proposed rules with a deadline this close are counted to find documents worth analysing. Counts are
-# spread over several runs and reused, and the most commented documents join the candidates.
-DEADLINE_WINDOW = timedelta(days=21)
-COUNTS_PER_RUN = 60
-COUNT_REUSE = timedelta(days=5)
-POPULAR_LIMIT = 15
 # Requests held back so that those documents can get their agency summary and status.
 OFFICIAL_RESERVE = 40
 # Newly unavailable details that one run may replace, and how long before asking for one again.
@@ -197,60 +191,6 @@ def initial_candidates(api, today):
             if not by_agency[agency]:
                 del by_agency[agency]
     return list({item["id"]: item for item in balanced}.values())[:40]
-
-
-def popular_candidates(api, db, today):
-    """Return the most commented proposed rules whose comment period is closing or just closed.
-
-    The newest proposed rules rarely have comments yet. This costs one listing request and one
-    count request for each document not counted recently, nearest deadline first.
-    """
-    documents = f"{API_BASE}/documents"
-    comments = f"{API_BASE}/comments"
-    params = {
-        "filter[documentType]": "Proposed Rule",
-        "filter[commentEndDate][ge]": (today - DEADLINE_WINDOW).isoformat(),
-        "filter[commentEndDate][le]": (today + DEADLINE_WINDOW).isoformat(),
-        "sort": "commentEndDate",
-        "page[size]": 250,
-    }
-    rows = search_page(api.get_request_json(documents, params), documents, 1)["data"]
-    found = {}
-    for row in rows:
-        deadline = eastern_date(row["attributes"].get("commentEndDate"))
-        candidate = public_candidate(row)
-        if candidate and deadline and candidate["id"] not in CURATED_IDS:
-            found[candidate["id"]] = (
-                abs((deadline - today).days),
-                {**candidate, "foundBy": "comment deadline"},
-            )
-    now = datetime.now(UTC)
-    with db:
-        db.execute(
-            "DELETE FROM comment_totals WHERE checked < ?", ((now - COUNT_REUSE).isoformat(),)
-        )
-    totals = dict(db.execute("SELECT scope, total FROM comment_totals"))
-    uncounted = sorted(found.keys() - totals.keys(), key=lambda key: (found[key][0], key))
-    for key in uncounted[:COUNTS_PER_RUN]:
-        params = {"filter[commentOnId]": found[key][1]["objectId"], "page[size]": 5}
-        try:
-            totals[key] = search_page(api.get_request_json(comments, params), comments, 1)["total"]
-        except BudgetExceeded:
-            break
-        except requests.RequestException as error:
-            if is_rate_limit(error):
-                raise
-            continue
-        with db:
-            db.execute(
-                "INSERT OR REPLACE INTO comment_totals VALUES (?, ?, ?)",
-                (key, totals[key], now.isoformat()),
-            )
-    eligible = [
-        key for key in found if key in totals and FEATURED_MINIMUM <= totals[key] <= MAX_SCOPE
-    ]
-    eligible.sort(key=lambda key: (-totals[key], key))
-    return [found[key][1] for key in eligible[:POPULAR_LIMIT]]
 
 
 def comment_headers(api, params, limit=None):
@@ -411,9 +351,6 @@ def schema(db):
         );
         CREATE TABLE IF NOT EXISTS scope_progress (
             scope TEXT PRIMARY KEY, complete INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS comment_totals (
-            scope TEXT PRIMARY KEY, total INTEGER NOT NULL, checked TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS unavailable (
             scope TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, checked TEXT NOT NULL,
@@ -760,19 +697,15 @@ def refresh_curated(api, db):
     return featured
 
 
-def hash_sample(keys):
-    """Return the comment IDs with the smallest SHA-256 digests, a reproducible random sample."""
-    return heapq.nsmallest(
-        CURATED_SAMPLE, keys, key=lambda key: hashlib.sha256(key.encode()).digest()
-    )
-
-
 def featured_scope(entry, rows):
-    """Describe a collected document for the featured package, sampling one that is too large."""
+    """Describe a completed corpus for the featured package, sampling one that is too large."""
     scope = {name: entry[name] for name in ("id", "agency", "title", "total")}
     scope["listed"] = sorted(row["id"] for row in rows)
     if entry["total"] > CURATED_SAMPLE:
-        scope.update(sampleLimit=CURATED_SAMPLE, sample=sorted(hash_sample(scope["listed"])))
+        sample = heapq.nsmallest(
+            CURATED_SAMPLE, scope["listed"], key=lambda key: hashlib.sha256(key.encode()).digest()
+        )
+        scope.update(sampleLimit=CURATED_SAMPLE, sample=sorted(sample))
         if counts := posted_counts(rows):
             scope["postedCounts"] = counts
     return scope
@@ -802,17 +735,15 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     api.budget.limit = discovery_limit
     try:
         discovered = initial_candidates(api, today)
-        popular = popular_candidates(api, db, today)
     except (BudgetExceeded, requests.RequestException) as error:
         if is_rate_limit(error):
             total_limit = api.budget.used
         discovered = []
-        popular = []
         discovery_interrupted = True
     else:
         discovery_interrupted = False
     with db:
-        for candidate in discovered + popular:
+        for candidate in discovered:
             db.execute(
                 "INSERT OR REPLACE INTO scopes VALUES (?, ?, ?)",
                 (candidate["id"], json.dumps(candidate), today_iso),
@@ -847,12 +778,10 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     candidates = [
         json.loads(row[0])
         for row in db.execute(
-            f"""SELECT scopes.candidate FROM scopes LEFT JOIN attempts ON attempts.scope = scopes.id
+            """SELECT scopes.candidate FROM scopes LEFT JOIN attempts ON attempts.scope = scopes.id
             LEFT JOIN scope_progress ON scope_progress.scope = scopes.id
             ORDER BY (scopes.id IN (SELECT scope FROM records) AND COALESCE(scope_progress.complete, 0) = 0) DESC,
-            (scopes.id IN ({", ".join("?" for _ in popular)})) DESC,
-            attempts.attempted ASC, scopes.observed DESC, scopes.rowid ASC LIMIT 40""",
-            [candidate["id"] for candidate in popular],
+            attempts.attempted ASC, scopes.observed DESC, scopes.rowid ASC LIMIT 40"""
         )
     ]
     interrupted = discovery_interrupted
@@ -910,15 +839,13 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
         ),
         key=lambda entry: (
             not (0 < cached_counts.get(entry["id"], 0) < entry["total"]),
-            entry["total"] < FEATURED_MINIMUM,
             -(entry["recent"] or 0),
             entry["total"],
             entry["id"],
         ),
     )
     available_new = max(0, 20 - len(incomplete))
-    selected = selected[:20]
-    sampled = set()
+    selected = selected[:15]
     for entry in selected:
         scope = entry["id"]
         if scope not in existing:
@@ -958,40 +885,36 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
             )
         pending = [row for row in rows if cached.get(row["id"]) != revision(row)]
         reused += len(rows) - len(pending)
-        sample = set(hash_sample(ids))
-        needed = [row for row in pending if row["id"] in sample]
-        if not needed:
-            sampled.add(scope)
         if pending:
-            queue.append((entry, needed, [row for row in pending if row["id"] not in sample]))
+            queue.append((entry, iter(pending), len(pending)))
         else:
             entry["coverage"] = "complete"
 
-    # Finish the shortest backfill first, so that each run completes as many documents as it can.
-    # Every sample comes before the remaining comments of any larger document.
-    missed = set()
-    steps = [
-        *((entry, needed, True) for entry, needed, _ in sorted(queue, key=lambda q: len(q[1]))),
-        *((entry, rest, False) for entry, _, rest in sorted(queue, key=lambda q: len(q[2]))),
-    ]
-    try:
-        for entry, rows, is_sample in steps:
-            for row in rows:
-                try:
-                    saved = collect_one(api, db, entry["id"], row)
-                except requests.RequestException as error:
-                    if is_rate_limit(error):
-                        raise
-                    saved = False
-                if not saved:
-                    missed.add(entry["id"])
-            if entry["id"] not in missed:
-                if is_sample:
-                    sampled.add(entry["id"])
-                else:
-                    entry["coverage"] = "complete"
-    except (BudgetExceeded, requests.RequestException):
-        pass
+    # Round-robin details so a single backfill cannot consume all capacity.
+    outstanding = queue
+    while outstanding:
+        following = []
+        for entry, pending, count in outstanding:
+            row = next(pending, None)
+            if row is None:
+                continue
+            try:
+                saved = collect_one(api, db, entry["id"], row)
+            except BudgetExceeded:
+                outstanding = []
+                break
+            except requests.RequestException as error:
+                if is_rate_limit(error):
+                    break
+                saved = False
+            if count == 1 and saved:
+                entry["coverage"] = "complete"
+            else:
+                following.append((entry, pending, count - int(saved)))
+        else:
+            outstanding = following
+            continue
+        break
     print(f"Reused {reused} unchanged details from the checkpoint.")
     with db:
         for entry in selected:
@@ -1010,7 +933,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
             tuple(CURATED_IDS),
         ).fetchall()
         if not interrupted:
-            for scope, complete in stored_scopes[40:]:
+            for scope, complete in stored_scopes[20:]:
                 if complete:
                     for table in (
                         "records",
@@ -1024,7 +947,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
         found = [
             featured_scope(entry, listings[entry["id"]])
             for entry in selected
-            if entry["id"] in sampled and entry["total"] >= FEATURED_MINIMUM
+            if entry["coverage"] == "complete" and entry["total"] >= FEATURED_MINIMUM
         ]
         api.budget.limit = max(total_limit, api.budget.used)
         add_official_context(api, found)

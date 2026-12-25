@@ -85,18 +85,15 @@ including retries, and 1,500 seconds of collection and analysis. The workflow le
 upload and deploy. A code-only build restores the latest available verified feed.
 
 Recent docket highlights considers up to 40 source documents from recent proposed
-rules, recent submissions, proposed rules near their comment deadline, and retained candidates.
-For the third group, the refresh lists proposed rules whose deadline is within 21 days either
-side of today and counts their comments, at most 60 documents per run, reusing each count for
-five days. The 15 most commented with 50 to 3,000 comments join the candidates. Active ranks
+rules, recent submissions, and retained candidates. Active ranks
 by records posted in the latest seven completed UTC days. Emerging compares the
 preceding seven days and requires at least 25 recent records and an increase of 15.
 The 30-day daily count series is recalculated to reflect source corrections.
 
 Up to 12 analyses are published, from two sources. The first is any document in the discovery
-pool with 50 to 3,000 comments. Documents with more than 500 comments are shown as the same
-kind of random sample described below, and are ready once that sample has been collected. Each
-run finishes the shortest backfills first. An analysis stays available for up to 14 days
+pool with 50 to 3,000 comments whose comments have all been collected. These use details the
+refresh already downloads for its rankings. Documents with more than 500 comments are shown as
+the same kind of random sample described below. An analysis stays available for up to 14 days
 after its document was last confirmed.
 
 The second source is four large documents from 2026 dockets at APHIS, BLM, ICE,
