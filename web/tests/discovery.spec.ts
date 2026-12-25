@@ -246,10 +246,43 @@ test('every published analysis is an open card with a real link that works in a 
   // Only the lead snapshot is downloaded. Other cards use the manifest.
   expect(downloads).toHaveLength(1)
   expect(downloads[0]).toContain('/featured/first-')
+  await expect(page.getByRole('button', { name: /Show all/ })).toHaveCount(0)
   const popup = context.waitForEvent('page')
   await title.click({ modifiers: ['ControlOrMeta'] })
   await expect(await popup).toHaveURL(/data=snapshot&featured=second/)
   await expect(page).not.toHaveURL(/featured=second/)
+})
+
+test('the home page shows a few analyses first and opens the full list on request', async ({
+  page,
+  context,
+}) => {
+  await context.route('**/featured.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        datasets: Array.from({ length: 12 }, (_, i) => ({
+          id: `card-${i}`,
+          document: `SYN-2025-${1000 + i}-0001`,
+          title: `Synthetic analysis ${i}`,
+          agency: 'SYN',
+          date: '2025-05-01',
+          records: 3,
+          insight: 'A fictional insight.',
+          sha256: '0'.repeat(64),
+        })),
+      },
+    }),
+  )
+  await context.route('**/discovery.json', (route) => route.fulfill({ status: 404 }))
+  await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
+  await page.goto('./')
+  const cards = page.getByRole('list', { name: 'More published analyses' }).getByRole('listitem')
+  await expect(cards).toHaveCount(4)
+  await page.getByRole('button', { name: 'Show all 12 analyses' }).click()
+  await expect(cards).toHaveCount(11)
+  await page.getByRole('button', { name: 'Show fewer analyses' }).click()
+  await expect(cards).toHaveCount(4)
 })
 
 test('a topic search sends one request on submit and keeps local matches when the limit is reached', async ({

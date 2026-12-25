@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,11 +16,11 @@ from pathlib import Path
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
 from explorer_attachments import rows_with_attachment_text
 from prepare_explorer_snapshot import ROOT, prepare_rows
-from refresh_discovery import CURATED_IDS, DOCUMENT_ID, file_digest
+from refresh_discovery import DOCUMENT_ID, file_digest
 
 from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvider
 
-MAX_FEATURED = 5
+MAX_FEATURED = 12
 SITE_URL = "https://willjobs.com/regulations-public-comments/"
 MAX_AGE = timedelta(days=14)
 
@@ -159,7 +160,7 @@ def carried_assets(cached, built, listed, db):
     carried = []
     for entry, raw in cached:
         document = entry["document"]
-        if document in built or document not in CURATED_IDS:
+        if document in built:
             continue
         records = {record["id"] for record in json.loads(raw)["dataset"]["records"]}
         if document in listed and not records <= listed[document]:
@@ -260,7 +261,12 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                 break
             if len(key) > 64 or not DOCUMENT_ID.fullmatch(document):
                 continue
-            stored = list(rows_with_attachment_text(db, document))
+            sample = set(candidate["sample"]) if "sample" in candidate else None
+            stored = [
+                row
+                for row in rows_with_attachment_text(db, document)
+                if sample is None or row[0] in sample
+            ]
             if len(stored) != candidate.get("sampleLimit", candidate["total"]) or not all(
                 revision and re.fullmatch(r"[A-Z0-9-]+", identifier)
                 for identifier, revision, _ in stored
@@ -354,6 +360,16 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
             lambda asset: asset[0]["document"],
             lambda asset: asset[0]["agency"],
         )
+    # Leave out the last snapshots rather than write a package too large to restore.
+    size = 0
+    kept = []
+    for entry, raw in assets:
+        size += len(zlib.compress(raw)) + 2_000
+        if size > MAX_FEATURED_PACKAGE - 100_000:
+            print(f"Left out {entry['document']} to keep the featured package restorable.")
+            break
+        kept.append((entry, raw))
+    assets = kept
     temporary = destination.with_suffix(".tmp")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(

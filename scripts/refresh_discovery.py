@@ -42,6 +42,10 @@ PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
 CURATED_SAMPLE = 500
+# Completed discovery corpora with at least this many comments also get a published analysis.
+FEATURED_MINIMUM = 50
+# Requests held back so that those documents can get their agency summary and status.
+OFFICIAL_RESERVE = 40
 # Newly unavailable details that one run may replace, and how long before asking for one again.
 SUBSTITUTION_CAP = 10
 UNAVAILABLE_RETRY = timedelta(days=7)
@@ -644,7 +648,7 @@ def refresh_curated(api, db):
     )
     request_limit = api.budget.limit
     remaining = request_limit - api.budget.used
-    api.budget.limit = request_limit - min(50, remaining)
+    api.budget.limit = request_limit - remaining // 3
     try:
         for document, agency, title, object_id in candidates:
             gone = db.execute(
@@ -691,6 +695,36 @@ def refresh_curated(api, db):
         unavailable = db.execute("SELECT id FROM unavailable WHERE scope = ?", (scope["id"],))
         scope["listed"] = sorted(scope["listed"] - {key for (key,) in unavailable})
     return featured
+
+
+def featured_scope(entry, rows):
+    """Describe a completed corpus for the featured package, sampling one that is too large."""
+    scope = {name: entry[name] for name in ("id", "agency", "title", "total")}
+    scope["listed"] = sorted(row["id"] for row in rows)
+    if entry["total"] > CURATED_SAMPLE:
+        sample = heapq.nsmallest(
+            CURATED_SAMPLE, scope["listed"], key=lambda key: hashlib.sha256(key.encode()).digest()
+        )
+        scope.update(sampleLimit=CURATED_SAMPLE, sample=sorted(sample))
+        if counts := posted_counts(rows):
+            scope["postedCounts"] = counts
+    return scope
+
+
+def add_official_context(api, scopes):
+    """Look up the agency summary and docket status of documents that will be analysed."""
+    for scope in scopes:
+        if scope.get("incomplete"):
+            continue
+        document = scope["id"]
+        docket = document.rsplit("-", 1)[0]
+        try:
+            if summary := official_summary(api.get_request_json, docket, document):
+                scope["officialSummary"] = summary
+            if status := official_status(api.get_request_json, docket, document):
+                scope["officialStatus"] = status
+        except BudgetExceeded:
+            break
 
 
 def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featured_scopes=None):
@@ -784,6 +818,14 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
         entries.append(entry)
 
     api.budget.limit = total_limit
+    if featured_scopes is not None:
+        remaining = max(0, total_limit - api.budget.used)
+        api.budget.limit -= min(OFFICIAL_RESERVE, remaining // 4)
+    listings = {
+        entry["id"]: []
+        for entry in entries
+        if not entry["total"] and entry["id"] not in CURATED_IDS
+    }
     queue = []
     reused = 0
     cached_counts = dict(db.execute("SELECT scope, COUNT(*) FROM records GROUP BY scope"))
@@ -833,6 +875,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
             continue
         if len(rows) != entry["total"]:
             continue
+        listings[scope] = rows
         cached = dict(db.execute("SELECT id, revision FROM records WHERE scope = ?", (scope,)))
         ids = {row["id"] for row in rows}
         with db:
@@ -900,6 +943,21 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
                         "scope_progress",
                     ):
                         db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
+    if featured_scopes is not None:
+        found = [
+            featured_scope(entry, listings[entry["id"]])
+            for entry in selected
+            if entry["coverage"] == "complete" and entry["total"] >= FEATURED_MINIMUM
+        ]
+        api.budget.limit = max(total_limit, api.budget.used)
+        add_official_context(api, found)
+        ready = {scope["id"] for scope in found}
+        # Listed IDs let the package retire an earlier snapshot that shows a removed comment.
+        featured_scopes += found + [
+            {"id": key, "incomplete": True, "listed": sorted(row["id"] for row in rows)}
+            for key, rows in listings.items()
+            if key not in ready
+        ]
     attachment_deadline = min(api.budget.deadline - 60, time.monotonic() + 90)
     refresh_attachment_text(
         db,
@@ -1004,7 +1062,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--feed", type=Path, required=True)
-    parser.add_argument("--requests", type=int, default=600)
+    parser.add_argument("--requests", type=int, default=900)
     parser.add_argument("--seconds", type=int, default=1500)
     parser.add_argument("--model-dir", type=Path)
     parser.add_argument("--featured-scopes", type=Path)
@@ -1034,18 +1092,7 @@ def main():
         schema(db)
         if args.featured_scopes:
             featured_scopes = refresh_curated(api, db)
-            for scope in featured_scopes:
-                if scope.get("incomplete"):
-                    continue
-                document = scope["id"]
-                docket = document.rsplit("-", 1)[0]
-                try:
-                    if summary := official_summary(api.get_request_json, docket, document):
-                        scope["officialSummary"] = summary
-                    if status := official_status(api.get_request_json, docket, document):
-                        scope["officialStatus"] = status
-                except BudgetExceeded:
-                    break
+            add_official_context(api, featured_scopes)
         feed = refresh(
             api,
             db,
@@ -1053,7 +1100,7 @@ def main():
             args.model_dir,
             topic_days=args.topic_days,
             topic_change=args.topic_change,
-            featured_scopes=featured_scopes,
+            featured_scopes=featured_scopes if args.featured_scopes else None,
         )
         compact_checkpoint(db)
         if feed["incompleteRefresh"] and args.feed.is_file():

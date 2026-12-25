@@ -382,6 +382,10 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
 
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("DELETE FROM records WHERE id = 'SYN-0'")
+    # The fixture's own records are not listed any more, so its snapshot is retired.
+    scopes.write_text(
+        json.dumps([{"id": scope, "incomplete": True, "listed": ["SYN-1"]}]), encoding="utf-8"
+    )
     automatic_featured.prepare_package(database, scopes, None, prior, current)
     assert automatic_featured.load_package(current) == []
 
@@ -902,7 +906,7 @@ def test_curated_sample_reuses_details_without_ranking_it_as_complete(monkeypatc
 
     class Client:
         def __init__(self):
-            self.budget = SimpleNamespace(limit=550, used=0, deadline=time.monotonic() + 120)
+            self.budget = SimpleNamespace(limit=750, used=0, deadline=time.monotonic() + 120)
 
         def _fetch_detail(self, _collection, key, *_args, **_kwargs):
             if self.budget.used >= self.budget.limit:
@@ -1344,8 +1348,7 @@ def carrying(tmp_path, monkeypatch):
     import automatic_featured
     from refresh_discovery import schema
 
-    documents = [f"SYN{i}-2025-0001-0001" for i in range(6)]
-    monkeypatch.setattr(automatic_featured, "CURATED_IDS", frozenset(documents))
+    documents = [f"SYN{i}-2025-0001-0001" for i in range(13)]
     database, prior, current = (tmp_path / name for name in ("s.db", "prior.zip", "new.zip"))
     with closing(sqlite3.connect(database)) as db:
         schema(db)
@@ -1388,7 +1391,7 @@ def test_featured_package_carries_earlier_snapshot_while_listed(carrying, tmp_pa
     assert prepare(incomplete([])) == []
 
 
-def test_featured_package_drops_stale_withdrawn_and_removed_documents(carrying, monkeypatch):
+def test_featured_package_drops_stale_and_withdrawn_snapshots(carrying):
     import sqlite3
     from contextlib import closing
 
@@ -1413,8 +1416,6 @@ def test_featured_package_drops_stale_withdrawn_and_removed_documents(carrying, 
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("DELETE FROM records")
     assert len(prepare([])) == 1
-    monkeypatch.setattr(automatic_featured, "CURATED_IDS", frozenset())
-    assert prepare([]) == []
 
 
 def test_fresh_snapshots_take_places_before_carried_ones(carrying, monkeypatch):
@@ -1423,8 +1424,8 @@ def test_fresh_snapshots_take_places_before_carried_ones(carrying, monkeypatch):
     from contextlib import closing
 
     automatic_featured, documents, database, prior, current, prepare = carrying
-    synthetic_package(prior, documents[:5], verified=days_ago(2))
-    fresh = documents[5]
+    synthetic_package(prior, documents[:12], verified=days_ago(2))
+    fresh = documents[12]
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("INSERT INTO records VALUES (?, 'SYN-1', 'rev', '{}')", (fresh,))
 
@@ -1452,7 +1453,10 @@ def test_fresh_snapshots_take_places_before_carried_ones(carrying, monkeypatch):
     built = automatic_featured.load_package(current)
     assert len(built) == automatic_featured.MAX_FEATURED
     # Larger corpora still lead, and the fresh snapshot keeps its place despite being smallest.
-    assert [entry["document"] for entry, _ in built] == [*documents[:4], fresh]
+    assert [entry["document"] for entry, _ in built] == [
+        *sorted(documents[:11]),
+        fresh,
+    ]
     assert built[-1][0]["verifiedAt"] > built[0][0]["verifiedAt"]
 
     # A matching fingerprint verifies the entry again.
@@ -1462,3 +1466,146 @@ def test_fresh_snapshots_take_places_before_carried_ones(carrying, monkeypatch):
     again = {entry["document"]: entry for entry, _ in automatic_featured.load_package(current)}
     assert again[fresh]["verifiedAt"] > earlier
     assert again[documents[0]]["verifiedAt"] == built[0][0]["verifiedAt"]
+
+
+@pytest.mark.parametrize(("count", "sampled"), [(49, None), (60, False), (620, True)])
+def test_completed_discovery_corpora_are_offered_for_analysis(monkeypatch, count, sampled):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    import refresh_discovery as pipeline
+
+    rows = synthetic_headers(count)
+    scope = "SYN-2025-0001-0001"
+    candidate = {
+        "id": scope,
+        "objectId": "internal",
+        "scope": "document",
+        "title": "Synthetic",
+        "agency": "SYN",
+    }
+
+    class Client:
+        budget = SimpleNamespace(limit=1000, used=0, deadline=time.monotonic() + 120)
+
+        def _fetch_detail(self, _collection, key, *_args, **_kwargs):
+            self.budget.used += 1
+            return {"commentId": key}
+
+        def get_request_json(self, *_args, **_kwargs):
+            raise AssertionError("Lookups are replaced in this test")
+
+    monkeypatch.setattr(pipeline, "initial_candidates", lambda *_: [candidate])
+    recent = [{"attributes": {"postedDate": "2026-12-20T05:00:00Z"}}]
+    monkeypatch.setattr(pipeline, "activity_inventory", lambda *_: (count, recent))
+    monkeypatch.setattr(pipeline, "comment_headers", lambda *_: rows)
+    monkeypatch.setattr(pipeline, "official_summary", lambda *_: None)
+    status = {"documentType": "Proposed Rule"}
+    monkeypatch.setattr(pipeline, "official_status", lambda *_: status)
+    with closing(sqlite3.connect(":memory:")) as db:
+        scopes = []
+        pipeline.refresh(Client(), db, date(2026, 12, 21), None, featured_scopes=scopes)
+    [entry] = scopes
+    assert entry["listed"] == sorted(row["id"] for row in rows)
+    if sampled is None:
+        assert entry["incomplete"] is True
+        return
+    assert (entry["id"], entry["total"], entry["agency"]) == (scope, count, "SYN")
+    assert entry["officialStatus"] == status
+    assert ("sample" in entry) is sampled
+    if sampled:
+        assert entry["sampleLimit"] == 500
+        assert entry["sample"] == sorted(hash_order(rows)[:500])
+        assert sum(total for _, total in entry["postedCounts"]) == count
+
+
+def test_interrupted_discovery_corpus_is_listed_but_not_offered(monkeypatch):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    import refresh_discovery as pipeline
+
+    rows = synthetic_headers(60)
+    candidates = [
+        {
+            "id": f"SYN-2025-000{i}-0001",
+            "objectId": str(i),
+            "scope": "document",
+            "title": "Synthetic",
+            "agency": "SYN",
+        }
+        for i in range(2)
+    ]
+
+    class Client:
+        budget = SimpleNamespace(limit=40, used=0, deadline=time.monotonic() + 120)
+
+        def _fetch_detail(self, _collection, key, *_args, **_kwargs):
+            if self.budget.used >= self.budget.limit:
+                raise pipeline.BudgetExceeded
+            self.budget.used += 1
+            return {"commentId": key}
+
+    monkeypatch.setattr(pipeline, "initial_candidates", lambda *_: candidates)
+    # The second document no longer has any comments.
+    monkeypatch.setattr(
+        pipeline,
+        "activity_inventory",
+        lambda _api, item, _today: (60 if item["objectId"] == "0" else 0, None),
+    )
+    monkeypatch.setattr(pipeline, "comment_headers", lambda *_: rows)
+    with closing(sqlite3.connect(":memory:")) as db:
+        scopes = []
+        client = Client()
+        pipeline.refresh(client, db, date(2026, 12, 21), None, featured_scopes=scopes)
+        # A quarter of the remaining requests are held back for official lookups.
+        assert client.budget.used == 30
+    listed = {entry["id"]: (entry["incomplete"], len(entry["listed"])) for entry in scopes}
+    assert listed == {candidates[0]["id"]: (True, 60), candidates[1]["id"]: (True, 0)}
+
+
+def test_featured_package_analyses_only_the_sampled_rows(carrying, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    automatic_featured, documents, database, prior, current, _ = carrying
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executemany(
+            "INSERT INTO records VALUES (?, ?, 'rev', ?)",
+            [(documents[0], f"SYN-{i}", json.dumps({"commentId": f"SYN-{i}"})) for i in range(5)],
+        )
+    seen = []
+
+    def prepare_rows(_document, _title, limit, rows, *_args, **kwargs):
+        seen.append((limit, [row["commentId"] for row in rows], kwargs["source_total"]))
+        raise ValueError("Enough for this test")
+
+    monkeypatch.setattr(automatic_featured, "MiniLMProvider", lambda _: object())
+    monkeypatch.setattr(automatic_featured, "prepare_rows", prepare_rows)
+    scopes = database.parent / "scopes.json"
+    candidate = {
+        "id": documents[0],
+        "agency": "SYN",
+        "title": "Synthetic",
+        "total": 5,
+        "sampleLimit": 2,
+        "sample": ["SYN-1", "SYN-3"],
+        "listed": [f"SYN-{i}" for i in range(5)],
+    }
+    scopes.write_text(json.dumps([candidate]), encoding="utf-8")
+    automatic_featured.prepare_package(database, scopes, database.parent, prior, current)
+    assert seen == [(2, ["SYN-1", "SYN-3"], 5)]
+
+
+def test_featured_package_stays_within_the_restore_limit(carrying, monkeypatch):
+    automatic_featured, documents, _, prior, current, prepare = carrying
+    synthetic_package(prior, documents[:3], verified=days_ago(1))
+    assert len(prepare([])) == 3
+    monkeypatch.setattr(automatic_featured, "MAX_FEATURED_PACKAGE", 106_000)
+    assert len(prepare([])) == 2
+    assert current.stat().st_size < 106_000

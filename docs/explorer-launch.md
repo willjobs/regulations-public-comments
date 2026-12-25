@@ -80,7 +80,7 @@ The harness recorded zero main-thread tasks of at least 50 ms while its worker r
 The Pages workflow refreshes discovery daily at 13:24 UTC. To refresh immediately, dispatch
 **Documentation and Explorer Pages** on `master` with **Refresh the Regulations.gov discovery
 feed** enabled. Configure the repository secret `REGULATIONS_GOV_API_KEY`.
-`EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 600 requests,
+`EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS` default to 900 requests,
 including retries, and 1,500 seconds of collection and analysis. The workflow leaves time for
 upload and deploy. A code-only build restores the latest available verified feed.
 
@@ -90,7 +90,13 @@ by records posted in the latest seven completed UTC days. Emerging compares the
 preceding seven days and requires at least 25 recent records and an increase of 15.
 The 30-day daily count series is recalculated to reflect source corrections.
 
-Featured analysis checks four source documents from 2026 dockets at APHIS, BLM, ICE,
+Up to 12 analyses are published, from two sources. The first is any document in the discovery
+pool with 50 to 3,000 comments whose comments have all been collected. These use details the
+refresh already downloads for its rankings. Documents with more than 500 comments are shown as
+the same kind of random sample described below. An analysis stays available for up to 14 days
+after its document was last confirmed.
+
+The second source is four large documents from 2026 dockets at APHIS, BLM, ICE,
 and NOAA. Each document had at least 5,000 posted comments when selected. Each run lists
 every comment header on a document and takes the 500 whose comment IDs have the smallest
 SHA-256 digests. This is a uniform random sample that stays mostly the same as comments
@@ -100,6 +106,11 @@ reuses details whose API revisions match and resumes unfinished samples from the
 Large-document samples are excluded from the corpus-wide repeat and diversity rankings.
 Snapshots made before this method took the first comments from five posting-date windows.
 The site labels them and draws no date conclusions from them.
+
+The large documents can use up to two thirds of each run's requests, which leaves the rest for
+discovery. The refresh also holds back up to 40 requests for the agency summary and docket status
+of newly analysed documents. The whole budget stays under the API's limit of 1,000 requests an
+hour, so leave an hour between runs.
 
 Request cost per run is about one list request for every 250 comments on each featured
 document (roughly 135 for the four documents at 33,359 comments), one count request and
@@ -146,7 +157,7 @@ other view keep their full query string.
 
 ### Automatic featured analyses
 
-The daily workflow prepares featured analyses for the curated documents using the
+The daily workflow prepares featured analyses for these documents using the
 existing `REGULATIONS_GOV_API_KEY` repository secret. Each snapshot identifies the
 sample size and the full document count. Where the API provides them, it also records the
 agency's summary, the comment deadline and any later rule in the docket. Exact daily posted
@@ -192,8 +203,8 @@ unchanged snapshots and any matching passage vectors. When a new snapshot cannot
 example while a sample is being backfilled or when a listing does not match, the earlier one stays on
 the site with its own snapshot date. An earlier snapshot is kept for at most 14 days after it was last
 prepared or confirmed unchanged. It is dropped sooner if a successful listing no longer includes one of
-its comments, if the checkpoint marks one withdrawn, or if the document falls below 5,000 comments or
-leaves the curated list. New snapshots take places before kept ones. Code-only deployments can
+its comments, if the checkpoint marks one withdrawn, or if one of the four large documents falls below
+5,000 comments. New snapshots take places before kept ones. Code-only deployments can
 reuse a verified package for up to 14 days. The Pages build checks each snapshot hash
 and metadata before staging. New snapshots appear as backfills complete. A run
 with no eligible snapshots leaves the discovery feed and example available.
@@ -216,7 +227,7 @@ CSV or JSON of the records currently loaded.
 The first refresh with this method removes checkpointed details that are outside the new
 sample. A new snapshot is published only when all of its sampled details are present, so
 each featured analysis keeps showing its earlier snapshot until the backfill finishes,
-subject to the limits above. At the default 600-request budget, expect at least four or five
+subject to the limits above. At the default 900-request budget, expect at least four or five
 runs. Daily runs finish well inside 14 days. To shorten the wait, dispatch the refresh
 manually, leaving at least an hour between runs to stay within the API's hourly limit.
 Earlier snapshots are labelled as older samples and draw no date conclusions. Unchanged

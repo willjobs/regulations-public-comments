@@ -38,6 +38,9 @@
   // An older sample has no chart, so its text takes the whole card.
   let legacyLead = $derived(sampleKind(lead) === 'legacy-sample')
   let featuredLead = $derived(featured[0])
+  const firstCards = 4
+  let allCards = $state(false)
+  let cards = $derived(featured.slice(1, allCards ? undefined : 1 + firstCards))
   let leadQuote = $derived(lead ? selectQuotes(lead.records, lead.messages, lead.topics)[0] : undefined)
   let feedPending = $state(true)
   let featuredPending = $state(true)
@@ -167,7 +170,7 @@
   </section>
   {#if featured.length > 1}
     <ul class="analysis-cards" aria-label="More published analyses">
-      {#each featured.slice(1) as item (item.id)}
+      {#each cards as item (item.id)}
         <li>
           <h3>
             <a href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>{item.title}</a>
@@ -180,6 +183,13 @@
         </li>
       {/each}
     </ul>
+    {#if featured.length > 1 + firstCards}
+      <p>
+        <button aria-expanded={allCards} onclick={() => (allCards = !allCards)}>
+          {allCards ? 'Show fewer analyses' : `Show all ${featured.length} analyses`}
+        </button>
+      </p>
+    {/if}
   {/if}
 {/if}
 {#if featuredError}<p class="muted small" role="status">Some featured data could not be loaded.</p>{/if}
