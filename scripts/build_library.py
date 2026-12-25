@@ -34,9 +34,11 @@ from automatic_featured import (
 )
 from discovery_assets import MAX_SNAPSHOT
 from library_text import (
+    SIGNATURE_MASK,
     analysis_text,
     has_contact,
     has_signature,
+    hide_signature,
     is_placeholder,
     shared_wording,
 )
@@ -69,7 +71,7 @@ DOCKETS = ROOT / "library/dockets.json"
 # entry or the archive listing changes. Editing the code or uv.lock alone rebuilds nothing, so
 # bump this with any change to what the analysis or the screening of comments puts out,
 # including one that comes from a dependency upgrade. A rebuild of every docket takes hours.
-LIBRARY_ANALYSIS_VERSION = "library-analysis-1"
+LIBRARY_ANALYSIS_VERSION = "library-analysis-2"
 MAX_LIBRARY_ENTRIES = 60
 MAX_LIBRARY_MANIFEST = 256_000
 MAX_LIBRARY_PACKAGE = 60_000_000
@@ -98,6 +100,12 @@ MAX_GROUPS = 20
 DISTINCT_PER_CLUSTER_STEP = 2000
 # How many members of a group are tried for a copy that does not end in a name.
 UNSIGNED_SEARCH = 200
+# What the dataset description says about text that the analysis leaves out.
+ATTACHMENT_NOTE = "Attachment text is not analyzed."
+SIGNATURE_NOTE = (
+    "Signatures are removed where the code recognized them. The official record linked from "
+    "each comment has the full text."
+)
 MIN_CLUSTER_SIZE = 5
 MIN_SAMPLES = 3
 TOPIC_COLORS = (*COLORS, "#a3324f", "#3f7d3a", "#6b5b2e", "#2b5f9e", "#8a4b7a", "#4f5d66")
@@ -337,6 +345,14 @@ def clip(text, limit):
     return text[: limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
 
 
+def shown_text(text, limit):
+    """A quotation as the library shows it, without a signature and within the limit."""
+    masked = hide_signature(text)
+    if len(masked) > limit:
+        masked = masked.removesuffix(SIGNATURE_MASK).rstrip()
+    return clip(masked, limit)
+
+
 @dataclass(frozen=True)
 class Topic:
     id: str
@@ -449,7 +465,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
         return value.isoformat() if value else None
 
     def quoted(comment_id, limit, **extra):
-        return {"id": comment_id, "text": clip(public[comment_id].text, limit), **extra}
+        return {"id": comment_id, "text": shown_text(public[comment_id].text, limit), **extra}
 
     def quotable(comment_id):
         """The message itself or a member of its group that has no contact details."""
@@ -474,7 +490,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
         if key := quotable(group.representative_id):
             return quoted(key, 2000, **({"posted": posted(key)} if posted(key) else {}))
         if text := shared_wording([by_id[key].text for key in group.record_ids]):
-            return {"sharedWording": True, "text": clip(text, 2000)}
+            return {"sharedWording": True, "text": shown_text(text, 2000)}
         return None
 
     full_topics = [
@@ -491,7 +507,11 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
 
     def build_records(limit):
         sample = heapq.nsmallest(limit, public, key=sample_order)
-        return [explorer_record(public[key], docket, document) for key in sorted(sample)]
+        records = [explorer_record(public[key], docket, document) for key in sorted(sample)]
+        for record in records:
+            if "text" in record:
+                record["text"] = hide_signature(record["text"])
+        return records
 
     records = build_records(CURATED_SAMPLE)
 
@@ -592,7 +612,8 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
                 )
                 + f"{excluded:,} comments with apparent contact details or postal addresses are "
                 "counted but not shown. They were compared with those details and signatures "
-                "removed. Withdrawn comments are not counted. Attachment text is not analyzed."
+                "removed. Withdrawn comments are not counted. "
+                f"{ATTACHMENT_NOTE} {SIGNATURE_NOTE}"
             ),
             "snapshot": today,
             "source": f"https://www.regulations.gov/document/{document}",

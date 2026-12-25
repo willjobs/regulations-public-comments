@@ -278,6 +278,203 @@ def strip_signature(text):
     return kept if _WORD.search(kept) else text
 
 
+# What the library shows in place of a signature. The analysis never sees it.
+SIGNATURE_MASK = "[signature removed]"
+# Longer than the analysis rule's sign-offs, since titles and organizations follow names.
+_DISPLAY_CLOSING = re.compile(
+    r"(?i)(?<![\w'’])(?:sincerely(?: yours)?|respectfully(?: submitted| yours)?|"
+    r"yours (?:truly|sincerely|faithfully)|(?:(?:best|kind|kindest|warm|warmest) )?regards|"
+    r"best wishes|all the best|with (?:gratitude|respect|appreciation)|best(?=[ \t]*[,\n])|cheers|"
+    r"(?:thank you|thanks)(?: (?:very|so) much)?(?: for [a-z ,'’]{1,80})?)"
+    r"(?![\w'’])"
+)
+_FORMAL = re.compile(r"(?i)sincerely|respectfully|yours|regards")
+_CONNECTORS = frozenset("of and for the at de del van von der den la le da di du y".split())
+# Words of slogans, appeals and salutations, which are written in capitals but are not names.
+_NOT_NAME = frozenset(
+    "act again amen america bless dear defend end enough forever free god help honor land lands "
+    "leave let listen listening madam maga make matter matters now oppose period please preserve "
+    "president proposal protect public reading rule save secretary administrator commissioner "
+    "shame sir stop support think time consideration water wild wildlife withdraw yes keep no "
+    "vote reject ban do".split()
+)
+_ENTITY = re.compile(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_STATE_END = re.compile(
+    rf"(?P<comma>,)?[ \t\n]+(?:(?:{_CODES})|(?i:{_STATE_NAMES}))"
+    r"(?P<zip>[ \t]+\d{5}(?:-\d{4})?)?(?P<stop>\.)?\Z"
+)
+_SHORT = re.compile(
+    r"(?:\b(?:[A-Za-z]|Mr|Mrs|Ms|Dr|Prof|Rev|St|Mt|Ft|Jr|Sr|Ph\.D|M\.D|Inc|Co))\.\Z"
+)
+_SENTENCE = re.compile(r"[.!?…][\"”')\]]*[ \t]+")
+_RECORD_ID = re.compile(r"\b[A-Z]{2,10}[-_]\S{0,40}\d{4}")
+_STOPPED = (".", "!", "?", "…", '"', "”", ")")
+
+
+def _replace_mapped(pattern, replacement, text, offsets):
+    """Substitute in text, keeping the position in the original of every character."""
+    parts, kept, end = [], [], 0
+    for match in pattern.finditer(text):
+        value = replacement(match)
+        parts += (text[end : match.start()], value)
+        kept += offsets[end : match.start()]
+        kept += [offsets[match.start()]] * len(value)
+        end = match.end()
+    parts.append(text[end:])
+    kept += offsets[end:]
+    return "".join(parts), kept
+
+
+def _readable(text):
+    """The text as `clean_markup` reads it, with where each character came from."""
+    offsets = list(range(len(text)))
+    for pattern, replacement in (
+        (_BREAK, lambda _: "\n"),
+        (_TAG, lambda _: " "),
+        (_ENTITY, lambda match: html.unescape(match[0])),
+        (_BREAK, lambda _: "\n"),
+        (_TAG, lambda _: " "),
+    ):
+        text, offsets = _replace_mapped(pattern, replacement, text, offsets)
+    return text.replace("\xa0", " ").replace("\r", "\n"), offsets
+
+
+def _name_like(text, *, lower=False):
+    """Whether text could be only names, titles, organizations and places."""
+    words = _WORD.findall(text)
+    if not 0 < len(words) <= SIGNATURE_WORDS or "?" in text:
+        return False
+    if lower and len(words) <= 4 and all(word.islower() for word in words):
+        return not any(word in _PROSE or word in _NOT_NAME for word in words)
+    for index, word in enumerate(words):
+        folded = word.casefold()
+        if word in _STATES or word[0].isdigit() or (len(word) == 1 and word.isupper()):
+            continue
+        if folded in _CONNECTORS and 0 < index < len(words) - 1:
+            continue
+        if not word[0].isupper() or folded in _PROSE or folded in _NOT_NAME:
+            return False
+    return True
+
+
+def _after_closing(window):
+    """Where the name starts after the last closing that only a signature follows."""
+    for match in reversed(list(_DISPLAY_CLOSING.finditer(window))):
+        before = window[: match.start()].rstrip(" \t")
+        formal = bool(_FORMAL.search(match[0]))
+        # A closing starts a sentence or line, except that a formal one may follow a comma.
+        if before and not before.endswith((*_STOPPED, "\n", ",", ";", ":", "-", "–", "—")):
+            continue
+        rest = window[match.end() :]
+        tail = rest.lstrip(" \t\n,.!:;-–—~*_")
+        separator = rest[: len(rest) - len(tail)]
+        if not tail or not (separator.strip(" \t") or "\n" in separator):
+            continue
+        name = tail.rstrip(" \t\n,*_")
+        own_line = "\n" in separator
+        if not formal:
+            # "Thank you, Secretary" and "Thank you. Wolves Matter." are not signatures.
+            if not own_line and name.endswith((".", "!")) and not _SHORT.search(name):
+                continue
+            if len(name) <= 5 and name.isupper():
+                continue
+        # Closing words alone name nobody.
+        if not _WORD.search(_DISPLAY_CLOSING.sub(" ", name)):
+            continue
+        if _name_like(name.rstrip("."), lower=formal):
+            return len(window) - len(tail)
+    return None
+
+
+def _unsigned_start(window, whole):
+    """Where an unannounced signature starts: a name and place, or a name on its own line."""
+    end = len(window.rstrip(" \t\n,"))
+    window = window[:end]
+    if not window or window.isupper():
+        return None
+    breaks = [match.start() + 1 for match in re.finditer("\n", window)]
+    start = breaks[-1] if breaks else 0
+    for match in _SENTENCE.finditer(window, start):
+        if not _SHORT.search(window[: match.start() + 1][-8:]):
+            start = match.end()
+    if not _name_like(window[start:].rstrip(".")):
+        return None
+    # Earlier lines of the block, such as a name or title, have no closing punctuation.
+    if not window[:start].rstrip(" \t").endswith(_STOPPED):
+        for previous in reversed([0, *breaks]):
+            if previous >= start:
+                continue
+            line = window[previous:start].strip()
+            if line and (
+                line.endswith((".", "!", "?", ":")) or not _name_like(line) or line[0] in "-•*"
+            ):
+                break
+            start = previous
+    while start < end and window[start] in " \t\n":
+        start += 1
+    block, before = window[start:], window[:start].rstrip()
+    if before and not before.endswith(_STOPPED):
+        return None
+    if not before and not whole:
+        return None
+    words = [word for word in _WORD.findall(block) if word.casefold() not in _CONNECTORS]
+    lines = [line for line in block.split("\n") if line.strip()]
+    if (place := _STATE_END.search(block)) and _WORD.search(block[: place.start()]):
+        named = len(_WORD.findall(block[: place.start()]))
+        if not place["comma"] and not place["zip"] and named < 3:
+            return None
+        # "Bend, Oregon." on its own may end a thought rather than sign a letter.
+        if place["stop"] and len(lines) < 2 and named < 3:
+            return None
+        return start
+    own_line = before and "\n" in window[len(before) : start]
+    if (
+        own_line
+        and 2 <= len(words) <= 4
+        and not block.endswith((".", "!"))
+        and not _RECORD_ID.search(block)
+    ):
+        # A word that the comment also writes in lower case is unlikely to be a name.
+        common = {word for word in _WORD.findall(before) if word.islower()}
+        if not any(word.casefold() in common for word in words):
+            return start
+    return None
+
+
+def hide_signature(text):
+    """Return text as the library shows it, with a trailing signature replaced.
+
+    Only the signature is cut, so the text before it is exactly as submitted. A closing such
+    as "Sincerely," stays. Text in which no signature is recognized is returned unchanged.
+    This works on one text at a time, such as inline text or the text of an attachment.
+    """
+    readable, offsets = _readable(text)
+    readable = readable.rstrip()
+    offset = max(0, len(readable) - SIGNATURE_WINDOW)
+    window = readable[offset:]
+    start = _after_closing(window)
+    if start is None and (dash := _DASH_NAME.search(window.rstrip())):
+        found = dash[0].lstrip(".!? \t-–—~")
+        if _name_like(found.rstrip(".")):
+            start = len(window.rstrip()) - len(found)
+    if start is None:
+        start = _unsigned_start(window, offset == 0)
+    if start is None:
+        return text
+    end = offsets[offset + start]
+    # Drop the tags and spaces that led up to the signature.
+    while end:
+        if text[end - 1].isspace():
+            end -= 1
+        elif text[end - 1] == ">" and _TAG.fullmatch(text, max(0, text.rfind("<", 0, end)), end):
+            end = text.rfind("<", 0, end)
+        elif text.endswith("&nbsp;", 0, end):
+            end -= 6
+        else:
+            break
+    return f"{text[:end]}\n{SIGNATURE_MASK}" if end else SIGNATURE_MASK
+
+
 def _mask_addresses(text):
     """Mask street addresses and boxes, keeping those of the agencies."""
     agency = [match.span() for match in _AGENCY_ADDRESS.finditer(text)]

@@ -612,3 +612,90 @@ def test_keywords_never_straddle_a_boundary_or_repeat_a_word():
     assert not {"rely river", "protect economies"} & set(first)
     assert sum(word.startswith("trib") for term in first for word in term.split()) <= 1
     assert 3 <= len(first) <= 4
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " Sincerely, Zelda Quimby, Faketon, Illinois",
+        " Zelda Quimby Faketon, IL",
+        "\nZelda Quimby\nFaketon, VT",
+        "<br/><br/>Thank you,<br/>Zelda Quimby",
+        "&lt;br/&gt;Sincerely,&lt;br/&gt;Zelda Quimby&lt;br/&gt;Director&lt;br/&gt;Friends of Nowhere",
+        " SINCERELY, ZELDA QUIMBY",
+        " sincerely, zelda quimby",
+        " -Zelda Quimby",
+        "\nZelda Quimby",
+        " Thank you for your consideration.\nZelda Quimby",
+    ],
+)
+def test_published_text_ends_with_a_mark_where_a_signature_was(tail):
+    shown = library_text.hide_signature(BODY + tail)
+    assert shown.startswith(BODY) and shown.endswith("\n[signature removed]")
+    assert "quimby" not in shown.casefold()
+    # The same holds for a text that is read alone, such as an attachment.
+    assert library_text.hide_signature(shown) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        BODY,
+        "I live in Faketon, Oregon.",
+        f"{BODY} I live in Faketon, Oregon.",
+        f"{BODY} We camp near Faketon, Utah",
+        f"{BODY} Thank you. Stop Mining",
+        f"{BODY} Thank you. Wolves Matter.",
+        f"{BODY}\nSave Our River",
+        f"{BODY}\nThank you",
+        f"{BODY} Thank you for your time. Sincerely,",
+        f"{BODY} Sincerely, I hope you listen.",
+        f"{BODY} Thank you, Secretary Quimby",
+        f"{BODY}\nSYN-2025-0001 Docket Entry",
+        "Our demands are:\nClean Air\nClean Rivers",
+        "Keep Faketon Wild",
+    ],
+)
+def test_body_text_is_never_taken_for_a_signature(text):
+    assert library_text.hide_signature(text) == text
+
+
+def test_a_comment_that_is_only_a_signature_keeps_only_the_mark():
+    assert library_text.hide_signature("Zelda Quimby, Faketon, IL") == "[signature removed]"
+    assert (
+        library_text.hide_signature("Sincerely, Zelda Quimby") == "Sincerely,\n[signature removed]"
+    )
+
+
+def test_signature_search_stays_fast_on_long_input():
+    started = time.monotonic()
+    for unit in (
+        "\n",
+        "A ",
+        "a. ",
+        "Sincerely, ",
+        ", CA ",
+        "<",
+        "<br/>",
+        "thanks for ",
+        "A\n",
+        " ",
+    ):
+        library_text.hide_signature(unit * 30_000)
+    assert time.monotonic() - started < 10
+
+
+def test_every_published_text_hides_signatures_and_the_analysis_text_is_unchanged():
+    text = themed_text("orchard", 1) * 2
+    signature = " Sincerely, Zelda Quimby"
+    rows = [
+        build_library.slim_row(
+            json.dumps(resource("SYN-2025-0001", 1000 + n, text + signature)).encode()
+        )
+        for n in range(6)
+    ]
+    snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
+    published = json.dumps(snapshot)
+    assert "Quimby" not in published and "[signature removed]" in published
+    assert "Signatures are removed" in snapshot["dataset"]["description"]
+    assert library_text.analysis_text(text + signature) == text.strip()
