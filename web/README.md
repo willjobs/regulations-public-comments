@@ -1,6 +1,6 @@
 # Public Comment Explorer
 
-Explore one Regulations.gov docket, document, or local dataset in a static Svelte workspace. The four views share filters and link back to original submissions. A key-free example opens with precomputed groups and topics. Local builds use a fictional drinking-water collection by default. See the [launch guide](../docs/explorer-launch.md) for the public snapshot, deployment, and verification.
+Explore one Regulations.gov docket, document, or local dataset in a static Svelte workspace. The five views share filters and link back to original submissions. A key-free example opens with precomputed groups and topics. Local builds use a fictional drinking-water collection by default. See the [launch guide](../docs/explorer-launch.md) for the public snapshot, deployment, and verification.
 
 ## Build and test
 
@@ -28,7 +28,7 @@ To reproduce the 10,000-record JSON import and export check with the analysis ru
 
 ## Explore an example
 
-The Explorer is the Pages home page. Use **Documentation** in the header to open the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
+The Explorer is the Pages home page. Use **About** in the header to open the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
 
 Open the key-free example and start in **Overview** to see submission volume and repeated wording over time. In **Repeated messages**, select a group to compare its representative text with its submissions. Use **Topics** to browse the map or topic list, and **Comments** to search the available text, open official links, or export records. Filters follow you between views and can be cleared individually or together.
 
@@ -41,7 +41,7 @@ The scheduled refresh fetches mirrored public attachment files and combines extr
 
 The Explorer checks saved collections at most once every 24 hours using comment counts and modification dates available from Regulations.gov. **Updates available** indicates that the check found a change. **Refresh data** uses a personal API key and replaces the saved collection after the download succeeds. Local file imports remain available through Back and Forward in the same tab. Reopen the file to restore an import after a reload.
 
-- The first-visit guide opens automatically and can be reopened from **How it works**. To browse by topic, search Regulations.gov and paste a docket or document URL into Explorer. The homepage lists selected highlights. Published snapshots show their document scope and source total when available.
+- The guide opens only when requested, from **New to public comments?** or **How it works**. The home page box accepts a topic, ID or URL. See [Finding a docket](../docs/explorer-launch.md#opening-a-discussion). Published snapshots show their document scope and source total when available.
 - Opening a docket or document resolves its official reference. **Preview a few comments** loads up to four records and uses at most eight collection requests without a personal key. A preview can end before four records are loaded. Use **Collect comments** with a personal key to choose a larger limit and an optional posted-date cutoff. The app shows the loaded count and the API-reported public record count for a document when available.
 - Get a personal key from GSA and validate it in the API connection controls. The key stays in memory unless you opt into remembering it on this device. A remembered key is stored by this browser origin and cleared when you disconnect. Changing or disconnecting the key pauses active collection so it can resume with the current connection. Collection requests send the key as a header to the official API, with redirects and cookies disabled. [GSA API registration](https://open.gsa.gov/api/regulationsgov/)
 - Paused or interrupted collections can resume in the current tab. If the API rate-limits a request, retry when the API is available. If comment details are unavailable, the app reports how many were skipped. Opt into **Keep collection progress on this device** to keep one IndexedDB checkpoint across reloads. If saving fails, resume is available in the current tab and can retry the save. The worker rediscovers documents and headers and reuses saved details, including earlier copies of records that disappear on restart. This can consume additional API requests and reflects a changing docket. **Clear saved collection** removes the persisted rows, checkpoint, and cached embeddings. The saved key has separate controls.
@@ -68,10 +68,15 @@ individually on demand and the loader verifies the manifest checksum before open
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
 for feed generation, automatic snapshots and artifact recovery.
 
-Featured analyses open on Overview. A ranked discussion with a published snapshot opens directly to Comments without an API
-key. Other ranked discussions link to Regulations.gov. **Get latest comments for this document** is a
-separate personal-key action inside an open snapshot. The home page offers the synthetic
-example when discovery and featured analyses are unavailable or empty.
+Every published analysis is listed on the home page and its title is a link that also works in a new tab.
+Highlight rows always open inside Explorer and say when there is no analysis yet. **Get latest comments for
+this document**, under **About this dataset**, is a separate personal-key action. The home page offers the
+synthetic example when discovery and featured analyses are unavailable or empty.
+
+Overview quotes comments that mention personal experience, chosen by a fixed rule in the browser
+(`src/quotes.ts`). Topic names are derived from topic keywords (`src/topic-labels.ts`). Neither uses a
+language model, and neither describes opinion. An open wording group reports identical submissions and
+the differences among the rest. **Copy quote with citation** and **Surprise me** are available for comments.
 
 In Topics, open **Map tools**, choose **Select area**, and drag a rectangle. **View selected
 comments** opens every submission represented by those points, within your other active

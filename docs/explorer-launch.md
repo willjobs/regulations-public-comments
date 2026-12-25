@@ -91,17 +91,22 @@ preceding seven days and requires at least 25 recent records and an increase of 
 The 30-day daily count series is recalculated to reflect source corrections.
 
 Featured analysis checks four source documents from 2026 dockets at APHIS, BLM, ICE,
-and NOAA. Each document had at least 5,000 posted comments when selected. It targets
-500 records per document across up to five posting-date windows. It fills spare slots from the oldest remaining records when
-some windows have too few comments. Published totals can be lower after withdrawal
-and contact filtering. Discovery reuses details whose API revisions match, finishes
-one sample at a time, and resumes unfinished samples from the checkpoint. Large-document
-samples are excluded from the corpus-wide repeat and diversity rankings.
+and NOAA. Each document had at least 5,000 posted comments when selected. Each run lists
+every comment header on a document and takes the 500 whose comment IDs have the smallest
+SHA-256 digests. This is a uniform random sample that stays mostly the same as comments
+arrive. A document whose listing does not match its published total is skipped for that run.
+Published totals can be lower than 500 after withdrawal and contact filtering. Discovery
+reuses details whose API revisions match and resumes unfinished samples from the checkpoint.
+Large-document samples are excluded from the corpus-wide repeat and diversity rankings.
+Snapshots made before this method took the first comments from five posting-date windows.
+The site labels them and draws no date conclusions from them.
 
-An initial run can collect one sample within the 600-request budget if API access and
-runtime allow. Four cold samples take 2,000 detail requests plus listings and retries,
-so allow at least four daily runs at the default budget. Routine refreshes reuse unchanged
-records. A full detail backfill of the selected documents would require 33,359 requests.
+Request cost per run is about one list request for every 250 comments on each featured
+document (roughly 135 for the four documents at 33,359 comments), one count request and
+up to two status requests per document, the agency summary lookup, and one detail request
+for each sampled comment that is new or changed. A cold sample needs about 500 detail
+requests. A sampled comment whose detail stays unavailable keeps that document's sample
+incomplete and unpublished.
 
 Repeated messages divides the number of records in verified repeat groups, including
 representatives, by all records with analyzable comment or attachment text. The minimum is 100 analyzable
@@ -114,23 +119,35 @@ claim about opinion or submitter diversity.
 
 ### Opening a discussion
 
-On a first visit, the Explorer opens a short guide. Use **How it works** to reopen it.
-To find a topic, search Regulations.gov and paste a docket or document URL into the
-Explorer. You can explicitly preview up to four comments without a personal key.
-The preview can stop earlier if it reaches its request limit.
+The guide opens only when requested, from **New to public comments?** or **How it works**.
 
-Featured analyses open on Overview. Ranked discussions with a published snapshot open on Comments.
-The snapshot loads precomputed analytics without an API key or browser collection.
-Other ranked discussions are listed separately with links to Regulations.gov.
-**Get latest comments for this document** is a separate action on an open snapshot that uses a
-personal key to fetch current records. The homepage shows the synthetic example
-when real discovery and featured entries are unavailable. Existing example links still work.
+The home page box accepts a topic, a docket or document ID, or a Regulations.gov URL. IDs and URLs open
+directly. Words are matched in the browser against published analyses and the discovery feed as they are
+typed. Submitting sends one request to the official `/v4/documents` search for proposed rules, rules and
+notices, with 25 results grouped to one per docket. The key travels in the `X-Api-Key` header: the
+visitor's own key, or `DEMO_KEY`, whose small shared allowance is easily used up. Results are cached for
+the visit. Typing, browsing and opening snapshots send no Regulations.gov request. You can explicitly
+preview up to four comments of an unpublished document without a personal key. The preview can stop
+earlier if it reaches its request limit.
+
+Featured analyses and highlight rows with a published snapshot open on Overview from precomputed
+analytics, without an API key or browser collection. Other highlight rows open the document lookup inside
+Explorer. **Get latest comments for this document**, under **About this dataset**, uses a personal key to
+fetch current records. The home page shows the synthetic example when real discovery and featured entries
+are unavailable. Existing links still work.
+
+The Share dialog gives `analyses/<id>/` for an unchanged Overview of a featured snapshot. That static
+page carries the analysis title and description for link previews and forwards to the app. Links to any
+other view keep their full query string.
 
 ### Automatic featured analyses
 
 The daily workflow prepares featured analyses for the curated documents using the
 existing `REGULATIONS_GOV_API_KEY` repository secret. Each snapshot identifies the
-sample size and the full document count. Preparation applies the existing withdrawal
+sample size and the full document count. Where the API provides them, it also records the
+agency's summary, the comment deadline and any later rule in the docket. Exact daily posted
+counts for the whole document are included. Posting dates show when the agency published
+comments, not when people submitted them. Preparation applies the existing withdrawal
 and email/phone pattern filters, omits submitter fields and attachment URLs, and
 publishes snapshots with analyzable text and a usable PCA map. The filters are partial.
 Published comment and attachment text can contain personal information, and older
@@ -174,16 +191,27 @@ and metadata before staging. Eligible snapshots appear as backfills complete. A 
 with no eligible snapshots leaves the discovery feed and example available.
 
 No per-snapshot review, file hosting, or Actions variable is needed for automatic
-featured analyses. The legacy `EXPLORER_FEATURED_SNAPSHOTS` variable remains a fallback
+featured analyses, and only these have `analyses/<id>/` preview pages. The legacy
+`EXPLORER_FEATURED_SNAPSHOTS` variable remains a fallback
 when the workflow has no automatic package. The separate single-example configuration
 still works.
 
-**Explore analysis** opens precomputed views without a key. **Get latest comments for this document**
+**Explore the analysis** opens precomputed views without a key. **Get latest comments for this document**
 opens collection for the same document, requires the visitor’s personal key, and attempts
 the full public inventory up to the browser’s 100,000-record limit. The collection starts
 from the source because featured snapshots can omit records. Local progress can
 be kept and resumed using the existing collection controls. Use **Download comments** for
 CSV or JSON of the records currently loaded.
+
+### Rolling out random sampling
+
+The first refresh with this method removes checkpointed details that are outside the new
+sample. A featured analysis is published only when all of its sampled details are present,
+so **featured analyses can disappear from the site until each sample is backfilled**. At the
+default 600-request budget, expect at least four or five runs. To shorten the gap, dispatch
+the refresh manually, leaving at least an hour between runs to stay within the API's hourly
+limit. Unchanged snapshots are reused, so topic examples appear only in snapshots prepared
+after this change.
 
 ### Recovery
 
