@@ -16,6 +16,11 @@ test('discovery opens a verified featured analysis and keeps it available when p
   fixture.dataset.records[0].text = 'A resident&#39;s view &sect; 110.<br/><br/>It&rsquo;s important.'
   fixture.dataset.title =
     'Additional Reconsideration Standards of Performance for New, Reconstructed, and Modified Sources and Emissions Guidelines for Existing Sources: Oil and Natural Gas Sector Climate Review'
+  const docketUrl = fixture.dataset.source.replace('/document/', '/docket/').replace(/-\d+$/, '')
+  fixture.dataset.officialSummary = {
+    text: 'The agency proposes new monitoring requirements.',
+    url: docketUrl,
+  }
   const bytes = Buffer.from(JSON.stringify(fixture))
   const snapshot = readSnapshot(JSON.parse(bytes.toString()))
   const checksum = createHash('sha256').update(bytes).digest('hex')
@@ -82,6 +87,9 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: 'Recent activity', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
   await page.getByRole('button', { name: /Explore docket/ }).click()
+  const summary = page.getByRole('complementary', { name: 'Docket summary' })
+  await expect(summary).toContainText('The agency proposes new monitoring requirements.')
+  await expect(summary.getByRole('link')).toHaveAttribute('href', docketUrl)
   await expect(page.getByRole('button', { name: /^(?:Overview|Summary)$/ })).toHaveAttribute(
     'aria-current',
     'page',

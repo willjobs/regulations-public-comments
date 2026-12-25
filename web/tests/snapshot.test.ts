@@ -14,6 +14,16 @@ describe('public snapshot contract', () => {
     expect(readSnapshot(candidate)).toEqual(candidate.dataset)
   })
 
+  test('accepts official docket context and rejects an unrelated source link', () => {
+    const candidate = fixture()
+    const url = candidate.dataset.source.replace('/document/', '/docket/').replace(/-\d+$/, '')
+    const summary = { text: 'The agency seeks comments on water monitoring.', url }
+    Object.assign(candidate.dataset, { officialSummary: summary })
+    expect(readSnapshot(candidate).officialSummary).toEqual(summary)
+    summary.url = 'https://www.regulations.gov/docket/SYN-2025-9999'
+    expect(() => readSnapshot(candidate)).toThrow(/Invalid Explorer snapshot/)
+  })
+
   test('exposes a structured source total and supports legacy featured descriptions', () => {
     const snapshot = fixture()
     const sampleSize = snapshot.dataset.provenance.recordLimit

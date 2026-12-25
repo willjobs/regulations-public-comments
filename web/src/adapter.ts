@@ -189,6 +189,7 @@ export function collectionDataset(
     ]
       .filter(Boolean)
       .join(' · '),
+    officialSummary: source.officialSummary,
     records: rows.map(normalizeRow),
     origin: 'live',
     checkpointId: request.persist ? request.id : undefined,

@@ -7,6 +7,7 @@
   import type { Collection, CommentRecord, Dataset, Message, Source, Stage } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
+  import DocketSummary from './DocketSummary.svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
@@ -873,6 +874,42 @@
     }
   })
 
+  function trackMobileToolbarScroll(toolbar: HTMLElement) {
+    const mobile = window.matchMedia('(max-width: 650px)')
+    const expandedNearTop = 72
+    const scrollThreshold = 12
+    let turningPoint = Math.max(0, window.scrollY)
+    let compact = false
+
+    function update() {
+      const y = Math.max(0, window.scrollY)
+      // Measure from the last change in direction so small scroll reversals do not flicker.
+      turningPoint = compact ? Math.max(turningPoint, y) : Math.min(turningPoint, y)
+      const next =
+        y > expandedNearTop &&
+        (compact ? turningPoint - y < scrollThreshold : y - turningPoint >= scrollThreshold)
+      if (next === compact) return
+      compact = next
+      turningPoint = y
+      toolbar.classList.toggle('is-compact', compact)
+    }
+
+    function syncViewport() {
+      window.removeEventListener('scroll', update)
+      compact = false
+      turningPoint = Math.max(0, window.scrollY)
+      toolbar.classList.remove('is-compact')
+      if (mobile.matches) window.addEventListener('scroll', update, { passive: true })
+    }
+
+    mobile.addEventListener('change', syncViewport)
+    syncViewport()
+    return () => {
+      mobile.removeEventListener('change', syncViewport)
+      window.removeEventListener('scroll', update)
+    }
+  }
+
   function openInstructions(opener?: HTMLElement) {
     instructionsOpener = opener
     instructionsDialog.showModal()
@@ -1214,7 +1251,7 @@
 
   async function prepareFullDocument(url: string) {
     if (dataset) {
-      source = adapter.resolve(url)
+      source = { ...adapter.resolve(url), officialSummary: dataset.officialSummary }
       scope = 'document'
       latestScope = true
       limit = 100000
@@ -1847,8 +1884,11 @@
       result, and paste its docket or document URL into Explorer.
     </li>
     <li>
-      <strong>Preview or collect.</strong> Preview up to {demoLimit} comments without a key. Connect your own free
-      Regulations.gov API key to collect more.
+      <strong>Preview or collect.</strong> Preview up to {demoLimit} comments without a key. Connect your own
+      <a href="https://open.gsa.gov/api/regulationsgov/#getting-started" target="_blank" rel="noopener">
+        free Regulations.gov API key
+      </a>
+      to collect more.
     </li>
     <li>
       <strong>Explore a snapshot.</strong> Published analyses cover the comments shown in their sample counts. You
@@ -1999,6 +2039,7 @@
         <div class="resolved">
           <h3>{source.title}</h3>
           <p><a href={source.url}>Open official {source.kind}</a></p>
+          {#if source.officialSummary}<DocketSummary summary={source.officialSummary} />{/if}
           {#if !hasPersonalKey}<p class="muted">
               {canPreview
                 ? `Preview up to ${previewLimit} comments without a key. The request limit may give you fewer.`
@@ -2197,6 +2238,7 @@
             </a>
           </p>
         {/if}
+        {#if dataset.officialSummary}<DocketSummary summary={dataset.officialSummary} />{/if}
         <p class="provenance">
           <span class="provenance-dot" aria-hidden="true"></span>
           {dataset.origin === 'synthetic'
@@ -2272,7 +2314,7 @@
 
     <div class="view-switch" bind:offsetHeight={stickyHeight}>
       <div class="workspace-toolbar">
-        <nav class="analysis-tabs" aria-label="Analysis views">
+        <nav class="analysis-tabs" aria-label="Analysis views" {@attach trackMobileToolbarScroll}>
           {#each views as name, i (name)}
             <button aria-current={view === name ? 'page' : undefined} onclick={() => selectView(name)}>
               <span class="desktop-view-name">

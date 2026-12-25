@@ -23,6 +23,7 @@ from explorer_attachments import (
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._config import API_BASE
 from regulations_public_comments._errors import PaginationError
+from regulations_public_comments._official_summary import official_summary
 from regulations_public_comments._pagination import iter_header_pages
 from regulations_public_comments._validation import search_page
 from regulations_public_comments.analytics import comments_from_rows, group_similar_comments
@@ -68,14 +69,17 @@ class BudgetSession(requests.Session):
         self.deadline = time.monotonic() + seconds
         self.collection_deadline = self.deadline - min(150, seconds / 4)
         self.used = 0
+        self.rate_limited = False
 
     def get(self, url, **kwargs):
         remaining = self.collection_deadline - time.monotonic()
-        if self.used >= self.limit or remaining < 2:
+        if self.rate_limited or self.used >= self.limit or remaining < 2:
             raise BudgetExceeded
         self.used += 1
         timeout = min(8, remaining / 2)
-        return super().get(url, **{**kwargs, "timeout": (timeout, timeout)})
+        response = super().get(url, **{**kwargs, "timeout": (timeout, timeout)})
+        self.rate_limited = response.status_code == 429
+        return response
 
 
 class DiscoveryClient(CommentsDownloader):
@@ -900,6 +904,16 @@ def main():
         schema(db)
         if args.featured_scopes:
             featured_scopes = refresh_curated(api, db)
+            for scope in featured_scopes:
+                document = scope["id"]
+                try:
+                    summary = official_summary(
+                        api.get_request_json, document.rsplit("-", 1)[0], document
+                    )
+                except BudgetExceeded:
+                    break
+                if summary:
+                    scope["officialSummary"] = summary
         feed = refresh(
             api,
             db,

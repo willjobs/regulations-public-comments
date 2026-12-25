@@ -142,6 +142,8 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
                     cache=vectors,
                     cancelled=lambda: time.monotonic() >= deadline,
                 )
+                if summary := candidate.get("officialSummary"):
+                    snapshot["dataset"]["officialSummary"] = summary
                 raw = encode(snapshot)
             except AnalysisCancelled:
                 continue
