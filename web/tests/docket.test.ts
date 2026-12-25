@@ -76,6 +76,39 @@ describe('quote selection', () => {
       expect(quotable(sentence), sentence).toBe(false)
   })
 
+  test('leaves out towns, street addresses and ages, keeping states and regions', () => {
+    for (const sentence of [
+      'I live outside Exampleville, UT and my family grazes cattle on the allotment there.',
+      'I live in Sample Springs, Colorado and depend on the grazing schedule every spring.',
+      'As a rancher near St. Example, New Mexico, I plan our turnout around this schedule.',
+      'As a resident of New York, New York, I want the grazing schedule to stay public.',
+      'As a hunter living in Washington, D.C. I still travel west to follow the elk herds.',
+      'I live at 1425 North Juniper Ridge Road and the allotment starts at our back fence.',
+      'My family ranches from 88 County Road 12, where the allotment meets our hay meadow.',
+      'My family gets mail at P.O. Box 41 and has grazed this allotment for many decades.',
+      'I live in Example UT 84532 and walk the allotment fence line most spring evenings.',
+      'As a rancher who is 72 years old, I need to know the grazing schedule before spring.',
+      'I have lived beside this creek for all of my 72 years and watched it slowly change.',
+      'I am 34 and my family has grazed cattle on this allotment since before I could ride.',
+      'I\u2019m now 68, and I have hunted the breaks below this allotment for most of my life.',
+      'My family moved here at age 12 and I have watched the spring turnout ever since then.',
+      'As a retired teacher in my seventies, I still walk the allotment trail every spring.',
+      'I have hunted here since I was a seventy-two-year-old newcomer with plenty of time.',
+    ])
+      expect(quotable(sentence), sentence).toBe(false)
+    for (const sentence of [
+      'I live in Wyoming and depend on the grazing schedule being known before spring turnout.',
+      'My family has ranched in northern Colorado and the schedule shapes our whole spring.',
+      'As a hunter in Montana, Idaho and Wyoming, I follow the grazing schedule every spring.',
+      'As a rancher in Idaho, Montana would be my second choice if this schedule ever changed.',
+      'I have lived here for 30 years and the spring turnout schedule has always been public.',
+      'My family has grazed 140 head on this allotment over all of the 12 seasons we had it.',
+      'I am 100% sure that my family needs the grazing schedule before the spring turnout.',
+      'I am twenty miles from the allotment and my family checks the schedule every spring.',
+    ])
+      expect(quotable(sentence), sentence).toBe(true)
+  })
+
   test('rotates topics, prefers examples and skips groups, attachments and near-duplicates', () => {
     const sentence = (subject: string) =>
       `As a teacher, I take my students to study the ${subject} beside our town every spring.`

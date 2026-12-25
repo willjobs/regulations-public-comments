@@ -30,6 +30,52 @@ const excluded = [
 
 const abbreviation = /\b(?:Mr|Mrs|Ms|Dr|St|Mt|Sen|Rep|Gov|No|Co|Inc|vs|e\.g|i\.e|U\.S|[A-HJ-Z])\.$/
 
+// Quotes are promoted automatically, so leave out sentences that say where someone lives or how old
+// they are. A state or region on its own is kept.
+const states =
+  'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming'
+const codes =
+  'AL|AK|AZ|AR|CA|CO|CT|DC|D\\.C\\.|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY'
+const placeName = /(?<![\p{L}])(?:\p{Lu}[\p{L}'.-]* ){0,3}\p{Lu}[\p{L}'.-]*$/u
+const stateOnly = new RegExp(`^(?:${states})$`)
+
+/** Whether a capitalised place is followed by its state, as opposed to a list of states. */
+function namesTown(sentence: string) {
+  for (const match of sentence.matchAll(new RegExp(`, (?:${states})(?!\\p{L})`, 'gu'))) {
+    const place = placeName
+      .exec(sentence.slice(0, match.index))?.[0]
+      .replace(/^(?:(?:In|And|But|So|From|Across|Throughout|Both|Like|Near|Yet|For) )+/, '')
+    // "New York, New York" is a town although its name is also a state.
+    if (place && (!stateOnly.test(place) || match[0] === `, ${place}`)) return true
+  }
+  return false
+}
+
+const units = 'one|two|three|four|five|six|seven|eight|nine'
+const tens = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety'
+const number = `(?:\\d{1,3}|(?:${tens})(?:[- ](?:${units}))?|${units}|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen)`
+const adultNumber = `(?:\\d{2,3}|(?:${tens})(?:[- ](?:${units}))?)`
+const measure = '(?!\\d|%|[.,]\\d| ?(?:percent|miles?|minutes?|hours?|feet|foot|acres?|yards?)\\b)'
+
+const personal = [
+  // "Moab, UT", a state with a ZIP code, street addresses and post office boxes.
+  new RegExp(`\\p{Ll}\\.?, (?:${codes})(?!\\p{L})`, 'u'),
+  new RegExp(`\\b(?:${codes}|${states}) \\d{5}\\b`),
+  /\b\d{1,6} (?:(?:[NSEW]\.?|North|South|East|West) )?(?:(?:\p{Lu}[\p{L}'.-]*|\d+(?:st|nd|rd|th)) ){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Boulevard|Blvd|Way|Circle|Place|Trail|Terrace)(?![\p{L}])/u,
+  /\b\d{1,6} (?:[NSEW]\.? )?(?:County Road|CR|Highway|Hwy|State Route|Route) \d+/,
+  /\bP\.? ?O\.? Box \d/i,
+  // Stated ages.
+  new RegExp(`\\b${number}[- ](?:years?|yrs?)[- ](?:old|young|of age)\\b`, 'i'),
+  new RegExp(`\\ball (?:of )?my ${number} years\\b`, 'i'),
+  new RegExp(`\\bmy ${number} years (?:on (?:this )?(?:earth|the planet)|of life)\\b`, 'i'),
+  new RegExp(
+    `\\b(?:I am|I'm|I turned|I just turned)(?: now| almost| nearly)? ${adultNumber}\\b${measure}`,
+    'i',
+  ),
+  new RegExp(`\\b(?:at age|aged|age of|at the age of) ${number}\\b`, 'i'),
+  /\bin my (?:late |early |mid[- ])?(?:\d0'?s|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)\b/i,
+]
+
 function sentences(text: string) {
   const result: string[] = []
   for (const line of text.split(/\n+/)) {
@@ -51,6 +97,7 @@ export function quotable(sentence: string) {
   if (!/^["'“‘]?\p{Lu}/u.test(sentence) || !/[.!?]["'”’)]?$/.test(sentence)) return false
   const plain = sentence.replaceAll('’', "'")
   if (!experience.test(plain) || excluded.some((pattern) => pattern.test(plain))) return false
+  if (namesTown(plain) || personal.some((pattern) => pattern.test(plain))) return false
   const letters = sentence.match(/\p{L}/gu)?.length ?? 0
   return (sentence.match(/\p{Lu}/gu)?.length ?? 0) <= letters / 2
 }
