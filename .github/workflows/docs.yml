@@ -52,7 +52,7 @@ jobs:
       - name: Refresh discovery
         env:
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
-          REQUEST_BUDGET: ${{ vars.EXPLORER_DISCOVERY_REQUESTS || '900' }}
+          REQUEST_BUDGET: ${{ vars.EXPLORER_DISCOVERY_REQUESTS || '600' }}
           TIME_BUDGET: ${{ vars.EXPLORER_DISCOVERY_SECONDS || '1500' }}
           TOPIC_DAYS: ${{ vars.EXPLORER_TOPIC_DAYS || '7' }}
           TOPIC_CHANGE: ${{ vars.EXPLORER_TOPIC_CHANGE || '0.10' }}

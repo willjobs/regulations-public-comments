@@ -112,16 +112,13 @@ export async function loadDiscovery(signal: AbortSignal): Promise<Feed | undefin
   return value
 }
 
-// Matches MAX_FEATURED in scripts/automatic_featured.py.
-const maxFeatured = 12
-
 export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
   const value = await readJson('featured.json', signal)
   if (value === undefined) return []
   if (
     value?.schemaVersion !== 1 ||
     !Array.isArray(value.datasets) ||
-    value.datasets.length > maxFeatured ||
+    value.datasets.length > 5 ||
     value.datasets.some(
       (row: Featured) =>
         !row ||
