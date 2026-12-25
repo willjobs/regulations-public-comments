@@ -89,6 +89,20 @@ describe('wording differences', () => {
     ])
   })
 
+  test('treats closings, names, places and postcodes as a signature, but not longer additions', () => {
+    const signed = (ending: string) =>
+      compareWording([record('1', base), record('2', base), record('3', `${base} ${ending}`)]).differences
+    for (const ending of [
+      'Thank you, Jordan Sample, Example City, UT 84532',
+      'Best, Casey Q. Example',
+      '- J.Sample, 84532-1234.',
+      '— Sam O’Sample.',
+    ])
+      expect(signed(ending), ending).toEqual([])
+    for (const ending of ['Please act now.', 'One Two Three Four Five Six Seven Eight Nine'])
+      expect(signed(ending), ending).toHaveLength(1)
+  })
+
   test('keeps a change of substance, clips long text and reports a cap', () => {
     const result = compareWording([
       record('1', 'I support the schedule.'),

@@ -6,9 +6,30 @@ export const maxVariationMembers = 500
 
 export type Difference = { removed: string; added: string; count: number }
 
-// A closing and a few capitalised words, places or postcodes.
-const signature =
-  /^[\s,.~–—-]*(?:(?:[Ss]incerely|[Rr]egards|[Rr]espectfully|[Tt]hank [Yy]ou|[Tt]hanks|[Bb]est|[Yy]ours [Tt]ruly|[Ss]igned)[\s,.!:–—-]*)?(?:(?:\p{Lu}[\p{L}.'’-]*|\d{5}(?:-\d{4})?)(?:[\s,.]+|$)){0,8}$/u
+// A signature is short, so longer text is never one. This also bounds the work on public input.
+const maxSignatureLength = 200
+const closing =
+  /^(?:[Ss]incerely|[Rr]egards|[Rr]espectfully|[Tt]hank [Yy]ou|[Tt]hanks|[Bb]est|[Yy]ours [Tt]ruly|[Ss]igned)(?!\p{L})/u
+const capitalised = /^\p{Lu}[\p{L}.'’-]*$/u
+const postcode = /^\d{5}(?:-\d{4})?$/
+
+/** An optional closing followed by at most eight capitalised words, places or postcodes. */
+function isSignature(text: string) {
+  if (text.length > maxSignatureLength) return false
+  let rest = text.replace(/^[\s,.~–—-]+/, '')
+  const greeting = closing.exec(rest)
+  // Only a closing may be followed by a colon or exclamation mark.
+  if (greeting) rest = rest.slice(greeting[0].length).replace(/^[\s,.!:–—-]+/, '')
+  const words = rest
+    // A period may join a word ("J.Smith") but always separates a following postcode.
+    .split(/[\s,]+|\.(?=\d{5})/)
+    .map((word) => word.replace(/^\.+/, ''))
+    .filter(Boolean)
+  return (
+    words.length <= 8 &&
+    words.every((word) => capitalised.test(word) || postcode.test(word.replace(/\.+$/, '')))
+  )
+}
 
 const boundary = (text: string, at: number) =>
   at === 0 || at === text.length || text[at - 1] === ' ' || text[at] === ' '
@@ -43,7 +64,7 @@ export function compareWording(members: CommentRecord[], representative?: string
   for (const [text, count] of counts) {
     if (text === base) continue
     const { removed, added, rest } = difference(base, text)
-    if (signature.test(removed) && signature.test(added) && signature.test(rest)) continue
+    if (isSignature(removed) && isSignature(added) && isSignature(rest)) continue
     const key = JSON.stringify([removed, added])
     const known = differences.get(key)
     if (known) known.count += count
