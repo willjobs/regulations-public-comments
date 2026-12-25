@@ -1,3 +1,4 @@
+import { palette } from './colors'
 import type { CommentRecord, Dataset, Message, Topic } from './contracts'
 import { WorkerClient } from './worker/client'
 import { withoutSignatureMark } from './comment-text'
@@ -39,8 +40,6 @@ type Topics = {
   missing_embedding_ids: string[]
 }
 
-const colors = ['#286753', '#9b5229', '#475f92', '#795090', '#997019', '#337085']
-
 export function groupMessages(records: CommentRecord[], groups: Groups['groups']): Message[] {
   const grouped = new Set(groups.flatMap((group) => group.record_ids))
   return [
@@ -81,7 +80,7 @@ function withTopics(dataset: Dataset, result: Topics): Dataset {
       point:
         position.get(message.representative) ?? message.members.map((id) => position.get(id)).find(Boolean),
     })),
-    topics: result.topics.map((topic, i) => ({ ...topic, color: colors[i % colors.length] })),
+    topics: result.topics.map((topic, i) => ({ ...topic, color: palette[i % palette.length] })),
     projection: points.length ? (result.projection.method === 'umap' ? 'UMAP' : 'PCA') : undefined,
     provenance: {
       ...dataset.provenance,

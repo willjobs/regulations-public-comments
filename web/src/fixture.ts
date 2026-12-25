@@ -1,3 +1,4 @@
+import { palette } from './colors'
 import type { CommentRecord, Dataset, Message } from './contracts'
 
 const texts = [
@@ -95,9 +96,9 @@ export const example: Dataset = {
   records,
   messages,
   topics: [
-    { id: 'notice', keywords: ['rate increases', 'advance notice', 'bill assistance'], color: '#286753' },
-    { id: 'access', keywords: ['translations', 'paper notices', 'interpretation'], color: '#9b5229' },
-    { id: 'reporting', keywords: ['small utilities', 'shared reporting', 'staff time'], color: '#475f92' },
+    { id: 'notice', keywords: ['rate increases', 'advance notice', 'bill assistance'], color: palette[0] },
+    { id: 'access', keywords: ['translations', 'paper notices', 'interpretation'], color: palette[1] },
+    { id: 'reporting', keywords: ['small utilities', 'shared reporting', 'staff time'], color: palette[2] },
   ],
   smartQueries: {
     'bill assistance': ['SAMPLE-006', 'SAMPLE-036', 'SAMPLE-031', 'SAMPLE-001'],

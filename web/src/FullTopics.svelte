@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { neutral } from './colors'
   import { tick } from 'svelte'
   import type { FullAnalysis, Topic } from './contracts'
   import { comments, fullCommentRecord, fullTopicLabels, share, unassignedLabel } from './full'
@@ -32,13 +33,13 @@
       .map((topic) => ({
         ...topic,
         label: labels.get(topic.id)!,
-        color: topics.find((item) => item.id === topic.id)?.color ?? '#788781',
+        color: topics.find((item) => item.id === topic.id)?.color ?? neutral,
       }))
       .sort((a, b) => (distinct ? b.messages - a.messages : b.submissions - a.submissions)),
     {
       id: unassigned,
       label: unassignedLabel(full),
-      color: '#788781',
+      color: neutral,
       ...full.unassigned,
       examples: undefined,
     },

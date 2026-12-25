@@ -1,3 +1,4 @@
+import { recolorTopics } from './colors'
 import { readSnapshot, snapshotFilename } from './snapshot'
 import { documentPattern, official } from './references'
 
@@ -136,7 +137,7 @@ export async function loadPublishedSnapshot(item?: Featured, signal?: AbortSigna
       loaded.title !== item.title)
   )
     throw new Error('Invalid featured snapshot metadata')
-  return loaded
+  return recolorTopics(loaded)
 }
 
 /** The rows worth showing: quiet recent-activity rows drop out unless that would empty the list. */

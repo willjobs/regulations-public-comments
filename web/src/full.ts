@@ -101,7 +101,7 @@ function wording(full: FullAnalysis, context: string[]): Finding {
           largest.length === 1 ? 'one text' : `one of ${largest.length} texts`
         }.`
       : mostlyDistinctive
-        ? `${number(distinctive)} of ${comments(full.analyzed)} don't closely match any other.`
+        ? `${number(distinctive)} of ${comments(full.analyzed)} don’t closely match any other.`
         : full.repeated
           ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
           : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,

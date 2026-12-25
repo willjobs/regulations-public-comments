@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { neutral } from './colors'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
@@ -363,7 +364,7 @@
       counts.set(id, current)
     }
     const labels = topicLabels(dataset?.topics ?? [])
-    return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: '#788781' }]
+    return [...(dataset?.topics ?? []), { id: unassigned, keywords: ['No clear topic'], color: neutral }]
       .map((topic) => {
         const current = counts.get(topic.id)
         return {
@@ -2981,7 +2982,7 @@
                           <i
                             class="swatch"
                             style:background={dataset.topics.find((topic) => topic.id === item.id)?.color ??
-                              '#788781'}
+                              neutral}
                           ></i>{fullLabels?.get(item.id)}
                         </button>
                         <strong>

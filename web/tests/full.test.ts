@@ -142,6 +142,6 @@ test('a mostly individual set of comments leads with that, without a repeated te
     repeated: 40,
     groups: [{ ...full.groups[0], count: 20 }],
   })
-  expect(wording.text).toBe("960 of 1,000 comments don't closely match any other.")
+  expect(wording.text).toBe('960 of 1,000 comments don’t closely match any other.')
   expect(wording.excerpt).toBeUndefined()
 })

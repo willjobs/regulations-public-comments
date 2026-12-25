@@ -11,7 +11,7 @@
 </script>
 
 <section class="panel quote-card" aria-labelledby="quote-heading">
-  <h2 id="quote-heading">In commenters' words</h2>
+  <h2 id="quote-heading">In commenters’ words</h2>
   <blockquote aria-live="polite">“{current.text}”</blockquote>
   <div class="controls">
     {#if record}
@@ -41,9 +41,9 @@
   blockquote {
     margin: 0 0 0.6rem;
     max-width: 62ch;
-    font-family: Georgia, serif;
-    font-size: 1.15rem;
-    font-style: italic;
+    font-family: var(--serif);
+    font-size: clamp(1.15rem, 2vw, 1.4rem);
+    line-height: 1.45;
   }
   p {
     margin: 0.5rem 0 0;
