@@ -6,6 +6,9 @@ on:
     paths:
       - library/dockets.json
       - scripts/build_library.py
+      - scripts/explorer_attachments.py
+      - scripts/library_attachments.py
+      - scripts/library_docx.py
       - scripts/library_text.py
       - scripts/library_topics.py
       - scripts/refresh_library.py
@@ -47,6 +50,10 @@ jobs:
         run: uv run --no-sync python scripts/library_assets.py restore "$RUNNER_TEMP/library/featured.zip"
       - name: Prepare pinned embedding model
         run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
+      - name: Install attachment text extractors
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils antiword unrtf
       - name: Refresh the library
         # Ends before the job limit so that the upload still runs. The script stops itself first,
         # after --minutes, so that it can report what it deferred.

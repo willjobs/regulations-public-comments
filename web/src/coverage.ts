@@ -1,4 +1,4 @@
-import type { Dataset } from './contracts'
+import type { Dataset, FullAnalysis } from './contracts'
 
 export function snapshotSourceTotal(dataset?: Dataset): number | undefined {
   if (dataset?.origin !== 'snapshot') return
@@ -44,3 +44,13 @@ export function publishedCoverage(loaded: number, total?: number): string {
 }
 
 export const attachmentsOutside = 'Attachment contents are outside this analysis.'
+
+/** What an analysis of every comment did with attachments. */
+export function attachmentNote(full: Pick<FullAnalysis, 'attachmentText'>): string {
+  if (!full.attachmentText) return attachmentsOutside
+  const { files, unreadable } = full.attachmentText
+  const included = `Includes text from ${files.toLocaleString('en-US')} ${files === 1 ? 'attachment' : 'attachments'}`
+  return unreadable
+    ? `${included}; ${unreadable.toLocaleString('en-US')} could not be read, such as scanned images.`
+    : `${included}.`
+}

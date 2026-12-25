@@ -113,6 +113,16 @@ class FakeS3:
             raise requests.ConnectionError("synthetic failure")
         return self.files[key]
 
+    def save(self, url, path, limit, *, truncate=False):
+        key = unquote(url.removeprefix(f"{build_library.MIRROR}/"))
+        self.fetched.append(key)
+        if key in self.broken:
+            raise requests.ConnectionError("synthetic failure")
+        data = self.files[key]
+        if len(data) > limit and not truncate:
+            raise ValueError("Oversized archive response")
+        path.write_bytes(data[:limit])
+
 
 def no_sleep(_):
     pass

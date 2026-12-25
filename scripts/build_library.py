@@ -1,8 +1,9 @@
 """Build the pre-computed library of featured analyses from the public Mirrulations archive.
 
-Every published comment on a document is analyzed. The published snapshot holds a uniform
-random sample of comments plus exact numbers over all of them. Comments with contact details or
-addresses are counted but never quoted, listed or linked.
+Every published comment on a document is analyzed, using its submitted text and then the text of
+its attachments. The published snapshot holds a uniform random sample of comments plus exact
+numbers over all of them. Comments whose submitted text has contact details or addresses are
+counted but never quoted, listed or linked. Such details in attachment text are masked.
 """
 
 import argparse
@@ -16,13 +17,14 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
+import library_attachments
 import requests
 from automatic_featured import (
     agency_first,
@@ -36,11 +38,16 @@ from discovery_assets import MAX_SNAPSHOT
 from library_text import (
     SIGNATURE_MASK,
     analysis_text,
+    attachment_analysis_text,
+    body_start,
     has_contact,
     has_signature,
     hide_signature,
     is_placeholder,
+    mask_attachment,
     shared_wording,
+    shown_attachments,
+    without_repeats,
 )
 from library_topics import LIBRARY_TOPIC_VERSION, SEED, cluster_messages, topic_keywords
 from prepare_explorer_snapshot import (
@@ -71,7 +78,7 @@ DOCKETS = ROOT / "library/dockets.json"
 # entry or the archive listing changes. Editing the code or uv.lock alone rebuilds nothing, so
 # bump this with any change to what the analysis or the screening of comments puts out,
 # including one that comes from a dependency upgrade. A rebuild of every docket takes hours.
-LIBRARY_ANALYSIS_VERSION = "library-analysis-2"
+LIBRARY_ANALYSIS_VERSION = "library-analysis-3"
 MAX_LIBRARY_ENTRIES = 60
 MAX_LIBRARY_MANIFEST = 256_000
 MAX_LIBRARY_PACKAGE = 60_000_000
@@ -102,6 +109,13 @@ DISTINCT_PER_CLUSTER_STEP = 2000
 UNSIGNED_SEARCH = 200
 # What the dataset description says about text that the analysis leaves out.
 ATTACHMENT_NOTE = "Attachment text is not analyzed."
+# How much of one comment's attachments is embedded, which keeps the cost of long documents
+# bounded. Grouping reads all of it.
+EMBEDDED_ATTACHMENT_CHARS = 8000
+# Keywords are read from this much of one comment, which bounds memory.
+KEYWORD_CHARS = 20_000
+# Attachment text shown for one comment, lowered in turn while a snapshot is too large.
+SHOWN_ATTACHMENT_CHARS = (6000, 3000, 1500)
 SIGNATURE_NOTE = (
     "Signatures are removed where the code recognized them. The official record linked from "
     "each comment has the full text."
@@ -152,10 +166,37 @@ class Mirror:
         # Sessions stay behind when the reader is passed to a worker process.
         return type(self), ()
 
-    def get(self, url, params=None, limit=MAX_COMMENT_BYTES):
+    def _session(self):
         if not hasattr(self._local, "session"):
             self._local.session = requests.Session()
-        with self._local.session.get(url, params=params, timeout=(10, 30), stream=True) as response:
+        return self._local.session
+
+    def save(self, url, path, limit, *, truncate=False, seconds=300):
+        """Stream one archive object to a file, refusing other hosts and redirects."""
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.netloc != urlsplit(MIRROR).netloc:
+            raise ValueError("Not an archive address")
+        deadline = time.monotonic() + seconds
+        with self._session().get(
+            url, timeout=(10, 30), stream=True, allow_redirects=False
+        ) as response:
+            if response.status_code != 200:
+                raise ValueError(f"The archive answered {response.status_code}")
+            left = limit
+            with path.open("wb") as output:
+                for chunk in response.iter_content(131072):
+                    if len(chunk) > left:
+                        if not truncate:
+                            raise ValueError("Oversized archive response")
+                        output.write(chunk[:left])
+                        return
+                    if time.monotonic() >= deadline:
+                        raise ValueError("The download took too long")
+                    output.write(chunk)
+                    left -= len(chunk)
+
+    def get(self, url, params=None, limit=MAX_COMMENT_BYTES):
+        with self._session().get(url, params=params, timeout=(10, 30), stream=True) as response:
             response.raise_for_status()
             body = bytearray()
             for chunk in response.iter_content(65536):
@@ -207,7 +248,7 @@ def comment_prefix(entry):
     return f"raw-data/{folder}/{docket}/text-{docket}/comments/"
 
 
-def list_comments(mirror, prefix, *, sleep=time.sleep):
+def list_keys(mirror, prefix, *, sleep=time.sleep):
     keys, token, seen = [], None, set()
     while True:
         params = {"list-type": "2", "prefix": prefix}
@@ -219,10 +260,7 @@ def list_comments(mirror, prefix, *, sleep=time.sleep):
             ),
             sleep,
         )
-        for item in page:
-            name = item[0].removeprefix(prefix)
-            if item[0].startswith(prefix) and name.endswith(".json") and "/" not in name:
-                keys.append(item)
+        keys += [item for item in page if item[0].startswith(prefix)]
         if len(keys) > MAX_KEYS:
             raise ValueError("Archive listing is larger than expected")
         if not token:
@@ -230,6 +268,38 @@ def list_comments(mirror, prefix, *, sleep=time.sleep):
         if token in seen:
             raise ValueError("Archive listing repeats a continuation token")
         seen.add(token)
+
+
+def list_comments(mirror, prefix, *, sleep=time.sleep):
+    return [
+        item
+        for item in list_keys(mirror, prefix, sleep=sleep)
+        if item[0].endswith(".json") and "/" not in item[0].removeprefix(prefix)
+    ]
+
+
+def list_inputs(mirror, entry, *, sleep=time.sleep):
+    """List the comment files of a docket, then its attachments and their extracted text."""
+    prefix = comment_prefix(entry)
+    listing = list_comments(mirror, prefix, sleep=sleep)
+    if listing:
+        for other in library_attachments.prefixes(prefix):
+            listing += list_keys(mirror, other, sleep=sleep)
+    return listing
+
+
+def public_slots(files):
+    """The numbers of the attachments that a record lists and does not restrict."""
+    slots = set()
+    for item in files:
+        attributes = item.get("attributes") or {}
+        if attributes.get("restrictReasonType"):
+            continue
+        for variant in attributes.get("fileFormats") or ():
+            name = str(variant.get("fileUrl") or "").rsplit("/", 1)[-1]
+            if match := re.fullmatch(r"attachment_(\d{1,3})\.\w{1,5}", name):
+                slots.add(int(match[1]))
+    return sorted(slots)
 
 
 def slim_row(raw):
@@ -259,6 +329,7 @@ def slim_row(raw):
     linked = (data.get("relationships") or {}).get("attachments", {}).get("data")
     if isinstance(files, list):
         row["attachmentCount"] = len(files)
+        row["attachmentSlots"] = public_slots(files)
     elif isinstance(linked, list):
         row["attachmentCount"] = len(linked)
     return row
@@ -362,18 +433,51 @@ class Topic:
     record_ids: tuple[str, ...]
 
 
-def analyze(rows, provider, *, cache=None):
+def combine(rows, attachments):
+    """Prepare the text of each comment for analysis, and its attachments for display.
+
+    `attachments` maps comment IDs to the extracted text of each attachment. Returns the text
+    to compare for each comment, the shorter text to embed where that differs, and the masked
+    attachments of each comment that add to its submitted text.
+    """
+    texts, embedded, masked = {}, {}, {}
+    for row in rows:
+        key = row["commentId"]
+        inline = row.get("comment") or ""
+        text = analysis_text(inline)
+        parts = []
+        if extracted := attachments.get(key):
+            shown = [mask_attachment(part) for part in without_repeats(inline, extracted)]
+            found = [(part, words) for part in shown if (words := attachment_analysis_text(part))]
+            if found:
+                masked[key] = [part for part, _ in found]
+                parts = [words for _, words in found]
+        if parts:
+            # "See attached" says nothing once the attachment has been read.
+            own = "" if is_placeholder(text) else text
+            joined = "\n".join(parts)
+            text = "\n".join(filter(None, (own, joined)))
+            if len(joined) > EMBEDDED_ATTACHMENT_CHARS:
+                short = joined[:EMBEDDED_ATTACHMENT_CHARS].rsplit(" ", 1)[0]
+                embedded[key] = "\n".join(filter(None, (own, short)))
+        texts[key] = text
+    return texts, embedded, masked
+
+
+def analyze(rows, provider, *, cache=None, attachments=None):
     """Group all comments as cleaned text, then model topics on the distinct messages."""
     timings = {}
-    comments = explorer_comments(
-        [{**row, "comment": analysis_text(row.get("comment") or "")} for row in rows]
-    )
+    started = time.monotonic()
+    texts, embedded, masked = combine(rows, attachments or {})
+    timings["masking"] = time.monotonic() - started
+    comments = explorer_comments([{**row, "comment": texts[row["commentId"]]} for row in rows])
     # A comment that only points to a file has nothing to compare, group or model.
     attached = {row["commentId"] for row in rows if row.get("attachmentCount")}
     attachment_only = {
         comment.id
         for comment in comments
-        if (is_placeholder(comment.text) if has_text(comment) else comment.id in attached)
+        if comment.id not in masked
+        and (is_placeholder(comment.text) if has_text(comment) else comment.id in attached)
     }
     compared = tuple(comment for comment in comments if comment.id not in attachment_only)
     started = time.monotonic()
@@ -389,7 +493,11 @@ def analyze(rows, provider, *, cache=None):
     if not distinct:
         raise ValueError("No comment has usable text")
     started = time.monotonic()
-    embeddings = embed_comments(distinct, provider, cache=cache)
+    embeddings = embed_comments(
+        tuple(replace(c, text=embedded[c.id]) if c.id in embedded else c for c in distinct),
+        provider,
+        cache=cache,
+    )
     vectors = embeddings.vectors_by_record()
     timings["embedding"] = time.monotonic() - started
     started = time.monotonic()
@@ -400,7 +508,9 @@ def analyze(rows, provider, *, cache=None):
         min_cluster_size=min_cluster_size,
         min_samples=MIN_SAMPLES,
     )
-    labels = topic_keywords([comment.text for comment in fitted], clusters, stop_words=STOP_WORDS)
+    labels = topic_keywords(
+        [comment.text[:KEYWORD_CHARS] for comment in fitted], clusters, stop_words=STOP_WORDS
+    )
     members = {group.representative_id: group.record_ids for group in duplicates.groups}
     topics = []
     for indices, keywords in zip(clusters, labels, strict=True):
@@ -426,6 +536,7 @@ def analyze(rows, provider, *, cache=None):
         "topics": topics,
         "min_cluster_size": min_cluster_size,
         "attachment_only": attachment_only,
+        "masked": masked,
     }, timings
 
 
@@ -433,7 +544,25 @@ def sample_order(comment_id):
     return hashlib.sha256(comment_id.encode()).digest()
 
 
-def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
+def compose(inline, masked, limit, *, quoting=False):
+    """The submitted text followed by the attachment text that may be shown.
+
+    Returns None when no attachment text can be added. A quotation starts an attachment at the
+    substance of its letter.
+    """
+    shown = [part for part in masked if not has_contact(part)]
+    if quoting:
+        shown = [body_start(part) for part in shown]
+    if not shown:
+        return None
+    block = shown_attachments(shown, limit)
+    # A last check of exactly what would be published.
+    if has_contact(block):
+        return None
+    return "\n\n".join(filter(None, (hide_signature(inline) if inline.strip() else "", block)))
+
+
+def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=None):
     """Analyze the deduplicated comments of one document and describe them in a snapshot."""
     document = entry["document"]
     docket = document.rsplit("-", 1)[0]
@@ -443,7 +572,9 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
     screened = [row for row in published if not has_contact(str(row.get("comment") or ""))]
     if not screened:
         raise ValueError("No publishable comments")
-    analysis, timings = analyze(published, provider, cache=cache)
+    analysis, timings = analyze(
+        published, provider, cache=cache, attachments=attachments.texts if attachments else None
+    )
     comments, duplicates = analysis["comments"], analysis["duplicates"]
     distinct, embeddings, vectors = (
         analysis["distinct"],
@@ -452,6 +583,15 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
     )
     by_id = {comment.id: comment for comment in comments}
     public = {comment.id: comment for comment in explorer_comments(screened)}
+    # The attachments of comments that may be shown, each with its submitted text.
+    masked = analysis["masked"]
+    inline = {key: public[key].text or "" for key in public if key in masked}
+    quotes = {}
+    for key, text in inline.items():
+        if (full := compose(text, masked[key], SHOWN_ATTACHMENT_CHARS[0])) is not None:
+            quoting = compose(text, masked[key], SHOWN_ATTACHMENT_CHARS[0], quoting=True)
+            quotes[key] = quoting or full
+            public[key] = replace(public[key], text=full)
     attachment_only = analysis["attachment_only"]
     analyzed = sum(has_text(c) and c.id not in attachment_only for c in comments)
 
@@ -465,7 +605,8 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
         return value.isoformat() if value else None
 
     def quoted(comment_id, limit, **extra):
-        return {"id": comment_id, "text": shown_text(public[comment_id].text, limit), **extra}
+        text = quotes.get(comment_id, public[comment_id].text)
+        return {"id": comment_id, "text": shown_text(text, limit), **extra}
 
     def quotable(comment_id):
         """The message itself or a member of its group that has no contact details."""
@@ -505,15 +646,24 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
     ]
     largest_groups = [(group, representative(group)) for group in duplicates.groups[:MAX_GROUPS]]
 
-    def build_records(limit):
+    def build_records(limit, attachment_chars):
         sample = heapq.nsmallest(limit, public, key=sample_order)
-        records = [explorer_record(public[key], docket, document) for key in sorted(sample)]
+        chosen = []
+        for key in sorted(sample):
+            comment = public[key]
+            if key in quotes and attachment_chars != SHOWN_ATTACHMENT_CHARS[0]:
+                comment = replace(comment, text=compose(inline[key], masked[key], attachment_chars))
+            chosen.append(comment)
+        records = [
+            explorer_record(comment, docket, document, frozenset(quotes)) for comment in chosen
+        ]
         for record in records:
-            if "text" in record:
+            if "text" in record and record["id"] not in quotes:
                 record["text"] = hide_signature(record["text"])
         return records
 
-    records = build_records(CURATED_SAMPLE)
+    shown_chars = SHOWN_ATTACHMENT_CHARS[0]
+    records = build_records(CURATED_SAMPLE, shown_chars)
 
     def vector_of(comment_id):
         group_id = duplicates.assignments.get(comment_id)
@@ -582,6 +732,14 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
     submissions = sum(len(topic.record_ids) for topic in kept)
     messages_in_topics = sum(len(topic.distinct_message_ids) for topic in kept)
 
+    attachment_text = None
+    if attachments and attachments.found:
+        attachment_text = {
+            "submissions": len(masked),
+            "files": sum(map(len, masked.values())),
+            "unreadable": sum(attachments.unreadable.values()),
+        }
+
     def snapshot(records):
         messages, topic_entries, projection = describe(records)
         shown_ids = {record["id"] for record in records}
@@ -597,14 +755,33 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
             groups.append(item)
         limit = len(records) if len(public) > len(records) else min(CURATED_SAMPLE, total)
         counts = posted_counts([{"attributes": row} for row in published])
+        included = sum(bool(record.get("attachmentTextIncluded")) for record in records)
+        if attachments and attachments.found:
+            compared_text = (
+                f"{analyzed:,} comments, using their submitted text and the text of their "
+                f"attachments. Includes text from {attachment_text['files']:,} attachments; "
+                f"{attachment_text['unreadable']:,} could not be read, such as scanned images. "
+                "Comments that are only an attachment that could not be read "
+                f"({len(attachment_only):,}) are not compared. "
+            )
+            notes = (
+                "Contact details and addresses in attachment text are masked, and signatures are "
+                "removed where the code recognized them. The official record linked from each "
+                "comment has the full text and files."
+            )
+        else:
+            compared_text = (
+                f"{analyzed:,} comments with inline text. Comments that are only an attachment "
+                f"({len(attachment_only):,}) are not compared. "
+            )
+            notes = f"{ATTACHMENT_NOTE} {SIGNATURE_NOTE}"
         dataset = {
             "origin": "snapshot",
             "title": entry["title"],
             "description": (
                 f"{total:,} published comments on {document}, collected from the Mirrulations "
                 f"archive on {today}. Repeated wording and topics were computed over "
-                f"{analyzed:,} comments with inline text. Comments that are only an attachment "
-                f"({len(attachment_only):,}) are not compared. "
+                + compared_text
                 + (
                     f"The records shown here are {len(records):,} comments chosen at random. "
                     if len(records) < len(public)
@@ -612,8 +789,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
                 )
                 + f"{excluded:,} comments with apparent contact details or postal addresses are "
                 "counted but not shown. They were compared with those details and signatures "
-                "removed. Withdrawn comments are not counted. "
-                f"{ATTACHMENT_NOTE} {SIGNATURE_NOTE}"
+                "removed. Withdrawn comments are not counted. " + notes
             ),
             "snapshot": today,
             "source": f"https://www.regulations.gov/document/{document}",
@@ -637,6 +813,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
                 "passageCount": len(embeddings.passages),
                 "projectionSeed": projection.settings.seed,
                 "topicSeed": SEED,
+                **({"attachmentTextRecords": included} if included else {}),
             },
             "fullAnalysis": {
                 "comments": total,
@@ -646,6 +823,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
                 "groupCount": len(duplicates.groups),
                 "countedOnly": excluded,
                 "attachmentOnly": {"submissions": len(attachment_only)},
+                **({"attachmentText": attachment_text} if attachment_text else {}),
                 "groups": groups,
                 "topics": full_topics,
                 "unassigned": {
@@ -669,9 +847,15 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
 
     started = time.monotonic()
     result = snapshot(records)
-    # Very long comments can exceed the size limit. A smaller sample is still uniform.
+    # Very long comments can exceed the size limit. Less attachment text is shown first, and
+    # then a smaller sample, which is still uniform.
+    for shown_chars in SHOWN_ATTACHMENT_CHARS[1:] if quotes else ():
+        if len(encode(result)) <= MAX_SNAPSHOT:
+            break
+        records = build_records(len(records), shown_chars)
+        result = snapshot(records)
     while len(encode(result)) > MAX_SNAPSHOT and len(records) > 1:
-        records = build_records(len(records) * 4 // 5 or 1)
+        records = build_records(len(records) * 4 // 5 or 1, shown_chars)
         result = snapshot(records)
     if len(encode(result)) > MAX_SNAPSHOT:
         raise ValueError("Snapshot exceeds the size limit")
@@ -697,7 +881,13 @@ def insight_for(dataset):
 
 def input_fingerprint(entry, listing):
     """Identify what a stored analysis was built from."""
-    versions = [LIBRARY_ANALYSIS_VERSION, LIBRARY_TOPIC_VERSION, DUPLICATE_VERSION, MINILM_REVISION]
+    versions = [
+        LIBRARY_ANALYSIS_VERSION,
+        LIBRARY_TOPIC_VERSION,
+        DUPLICATE_VERSION,
+        MINILM_REVISION,
+        library_attachments.EXTRACTION_VERSION,
+    ]
     return hashlib.sha256(encode([versions, entry, listing])).hexdigest()
 
 
@@ -723,18 +913,40 @@ def build_entry(
     timings = {}
     started = time.monotonic()
     if listing is None:
-        listing = list_comments(mirror, comment_prefix(entry), sleep=sleep)
-    if not listing:
+        listing = list_inputs(mirror, entry, sleep=sleep)
+    prefix = comment_prefix(entry)
+    comment_files = [item for item in listing if item[0].startswith(prefix)]
+    if not comment_files:
         raise ValueError("The archive lists no comments")
     timings["listing"] = time.monotonic() - started
     fingerprint = input_fingerprint(entry, listing)
     if previous and previous[0].get("inputFingerprint") == fingerprint:
         return reused(previous), {**timings, "reused": True}
     started = time.monotonic()
-    rows, failed = download_comments(mirror, listing, cache=cache, threads=threads, sleep=sleep)
+    rows, failed = download_comments(
+        mirror, comment_files, cache=cache, threads=threads, sleep=sleep
+    )
     timings["download"] = time.monotonic() - started
     rows = document_comments(rows, document)
-    snapshot, analysis = build_snapshot(entry, rows, provider(), failed=failed)
+    started = time.monotonic()
+    attachments = library_attachments.collect(
+        mirror,
+        prefix,
+        listing,
+        {row["commentId"]: row.get("attachmentSlots") for row in rows if not withdrawn(row)},
+        cache=cache,
+        sleep=sleep,
+    )
+    timings["attachments"] = time.monotonic() - started
+    if attachments.found:
+        print(
+            f"{document}: {attachments.found:,} attachments, {attachments.derived:,} read from "
+            f"the archive's text, {attachments.extracted:,} extracted here, unreadable "
+            f"{dict(sorted(attachments.unreadable.items()))}"
+        )
+    snapshot, analysis = build_snapshot(
+        entry, rows, provider(), failed=failed, attachments=attachments
+    )
     dataset = snapshot["dataset"]
     raw = encode(snapshot)
     asset = (
@@ -743,7 +955,7 @@ def build_entry(
     )
     full = dataset["fullAnalysis"]
     print(
-        f"{document}: {len(listing):,} files, {full['comments']:,} published, "
+        f"{document}: {len(comment_files):,} files, {full['comments']:,} published, "
         f"{full['analyzed']:,} analyzed, {full['distinct']:,} distinct, "
         f"{full['groupCount']:,} groups, {full['analysisSettings']['topicsFound']} topics found, "
         f"{failed} failed, {len(raw):,} bytes. {asset[0]['insight']}"
@@ -821,13 +1033,17 @@ def main():
     parser.add_argument("--dockets", type=Path, default=DOCKETS)
     parser.add_argument("--only", action="append", default=[], help="Build this document only")
     parser.add_argument("--model-dir", required=True, type=Path)
-    parser.add_argument("--cache", type=Path, help="Directory for raw comment files")
+    parser.add_argument(
+        "--cache", type=Path, help="Directory for raw comment files and extracted text"
+    )
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     for path in (args.output, args.cache):
         if path and path.resolve().is_relative_to(ROOT):
             if not path.resolve().is_relative_to(ROOT / "build"):
                 parser.error("Write outside the checkout or under its ignored build directory")
+    if tools := library_attachments.missing_tools():
+        parser.error(f"Install the tools that read attachments: {', '.join(tools)}")
     providers = []
 
     def provider():

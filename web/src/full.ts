@@ -31,11 +31,14 @@ export function dateRange(first?: string, last?: string) {
 export function excludedNote(full: FullAnalysis) {
   const attachments = full.attachmentOnly?.submissions ?? 0
   const blank = Math.max(0, full.comments - full.analyzed - attachments)
+  const read = Boolean(full.attachmentText)
+  const unread = read ? ' that could not be read' : ''
+  const kind = read ? 'text' : 'inline text'
   const parts = [
-    attachments && `${comments(attachments)} ${attachments === 1 ? 'is' : 'are'} only an attachment`,
-    blank && `${comments(blank)} ${blank === 1 ? 'has' : 'have'} no inline text`,
+    attachments && `${comments(attachments)} ${attachments === 1 ? 'is' : 'are'} only an attachment${unread}`,
+    blank && `${comments(blank)} ${blank === 1 ? 'has' : 'have'} no ${kind}`,
   ].filter(Boolean)
-  if (!parts.length) return 'Every comment had inline text to compare.'
+  if (!parts.length) return `Every comment had ${kind} to compare.`
   return `${parts.join(' and ')}, so ${attachments + blank === 1 ? 'it is' : 'they are'} not compared.`
 }
 
@@ -98,7 +101,9 @@ function wording(full: FullAnalysis, context: string[]): Finding {
       : full.repeated
         ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
         : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,
-    method: `Compares the inline text of every comment. ${number(full.analyzed)} of ${comments(
+    method: `Compares the ${
+      full.attachmentText ? 'submitted and attachment' : 'inline'
+    } text of every comment. ${number(full.analyzed)} of ${comments(
       full.comments,
     )} were compared. ${excludedNote(full)}`,
     evidence: full.groups.length ? { kind: 'groups' } : { kind: 'records' },

@@ -24,7 +24,13 @@
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
   import { summarizeFindings, type Finding } from './findings'
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
-  import { publishedCoverage, sampleKind, snapshotSourceTotal, attachmentsOutside } from './coverage'
+  import {
+    publishedCoverage,
+    sampleKind,
+    snapshotSourceTotal,
+    attachmentNote,
+    attachmentsOutside,
+  } from './coverage'
   import {
     countUnits,
     groupResults,
@@ -2463,6 +2469,7 @@
                     details or a postal address.
                   </li>{/if}
                 {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
+                {#if full.attachmentText}<li>{attachmentNote(full)}</li>{/if}
                 {#if full.failed}<li>
                     {full.failed.toLocaleString()} archive files could not be read and are not counted.
                   </li>{/if}
@@ -3096,7 +3103,7 @@
               {/if}
               <p class="muted small">
                 {#if whole}
-                  {excludedNote(whole)} {attachmentsOutside}
+                  {excludedNote(whole)} {attachmentNote(whole)}
                 {:else}
                   {matched.length - inline} without eligible {textLabel} · {attachmentTotal}
                   {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. {includesAttachmentText

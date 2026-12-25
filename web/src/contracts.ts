@@ -82,7 +82,10 @@ export interface FullAnalysis {
   groupCount: number
   /** Comments counted but not loaded because their text contains contact details. */
   countedOnly?: number
+  /** Comments that are only an attachment with no text that could be read. */
   attachmentOnly?: { submissions: number }
+  /** Attachments whose text was analyzed, and those that could not be read. */
+  attachmentText?: { submissions: number; files: number; unreadable: number }
   groups: FullGroup[]
   topics: FullTopic[]
   unassigned: { submissions: number; messages: number }
@@ -115,7 +118,11 @@ export interface Dataset {
 }
 
 export function includesAttachmentText(dataset?: Dataset | null): boolean {
-  return Boolean(dataset?.provenance?.attachmentTextRecords || dataset?.provenance?.attachmentTextPossible)
+  return Boolean(
+    dataset?.fullAnalysis?.attachmentText?.submissions ||
+    dataset?.provenance?.attachmentTextRecords ||
+    dataset?.provenance?.attachmentTextPossible,
+  )
 }
 
 export interface Source {

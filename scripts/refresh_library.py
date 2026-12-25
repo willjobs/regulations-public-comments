@@ -22,6 +22,7 @@ from multiprocessing.connection import wait
 from pathlib import Path
 
 import build_library
+import library_attachments
 from automatic_featured import (
     encode,
     load_package,
@@ -73,12 +74,23 @@ def build_order(dockets, assets, sizes):
     return sorted(dockets, key=priority)
 
 
-def estimated_seconds(files):
+def estimated_seconds(comments, attachments=0):
     """A generous guess at building a docket on one thread.
 
-    Embedding grows with the number of comments and clustering with its square.
+    Embedding grows with the number of comments and the length of their attachments, and
+    clustering with the square of the number of comments.
     """
-    return 60 + 0.05 * files + 2e-7 * files**2
+    return 60 + 0.1 * comments + 4e-7 * comments**2 + 0.5 * attachments
+
+
+def listed_seconds(docket, files):
+    """The estimate for a docket from its listing of comments, attachments and archive text."""
+    prefix = build_library.comment_prefix(docket)
+    raw = library_attachments.prefixes(prefix)[0]
+    comments = sum(item[0].startswith(prefix) for item in files)
+    # Several formats of one attachment are read once.
+    attachments = {item[0].rsplit(".", 1)[0] for item in files if item[0].startswith(raw)}
+    return estimated_seconds(comments, len(attachments))
 
 
 def available_memory():
@@ -106,7 +118,7 @@ def list_dockets(mirror, dockets):
 
     def listing(docket):
         try:
-            return build_library.list_comments(mirror, build_library.comment_prefix(docket))
+            return build_library.list_inputs(mirror, docket)
         except Exception as error:
             print(f"Could not list {docket['document']} ({type(error).__name__}).")
             return None
@@ -234,8 +246,14 @@ def refresh(
     done, failed, deferred = [], [], []
     assets = published(package)
     listings = list_dockets(mirror, dockets) if mirror else {}
-    sizes = {document: entry.get("sourceTotal", 0) for document, (entry, _) in assets.items()} | {
-        document: len(files) for document, files in listings.items()
+    # The expected seconds for each docket, which also ranks dockets by size.
+    sizes = {
+        document: estimated_seconds(entry.get("sourceTotal", 0))
+        for document, (entry, _) in assets.items()
+    } | {
+        docket["document"]: listed_seconds(docket, listings[docket["document"]])
+        for docket in dockets
+        if docket["document"] in listings
     }
     queue = build_order(dockets, assets, sizes)
     running = {}
@@ -288,7 +306,7 @@ def refresh(
             if (
                 seconds is not None
                 and elapsed >= START_WINDOW * seconds
-                and elapsed + estimated_seconds(sizes.get(document, 0)) > seconds
+                and elapsed + sizes.get(document, estimated_seconds(0)) > seconds
             ):
                 deferred.append(document)
                 continue
@@ -352,6 +370,8 @@ def main():
     package = args.package.resolve()
     if package.is_relative_to(ROOT) and not package.is_relative_to(ROOT / "build"):
         parser.error("Write outside the checkout or under its ignored build directory")
+    if tools := library_attachments.missing_tools():
+        parser.error(f"Install the tools that read attachments: {', '.join(tools)}")
     jobs = worker_count() if args.jobs is None else args.jobs
     if jobs < 1:
         parser.error("Use at least one process")

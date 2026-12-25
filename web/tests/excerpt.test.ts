@@ -62,3 +62,17 @@ test('never quotes or searches the mark left by a removed signature', () => {
   expect(search(dataset, [record], 'exact', 'signature removed')).toEqual([])
   expect(search(dataset, [record], 'exact', 'wetlands')).toEqual([record])
 })
+
+describe('excerpts of comments with attachment text', () => {
+  test('pass over a note that a file is attached, headings and marks', () => {
+    const text = `See attached file(s)\n\n[Attachment text]\n[contact block removed]\n\nDear Director:\n${body}\n[signature removed]`
+    expect(excerpt(text, context)).toBe(body)
+    expect(exampleSentence(text, context)).toBe(body)
+  })
+
+  test('keep submitted text that says more than that', () => {
+    const own = 'We oppose closing the imaginary orchard to our growers.'
+    const text = `${own}\n\n[Attachment 1 text]\n${body}`
+    expect(excerpt(text, context, 200)).toBe(`${own} ${body}`)
+  })
+})

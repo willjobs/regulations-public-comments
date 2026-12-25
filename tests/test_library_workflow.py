@@ -423,3 +423,16 @@ def test_artifacts_come_only_from_completed_master_runs_of_the_workflow(monkeypa
         "explorer-library-v1", "library.yml", library_assets.EVENTS, 100
     )
     assert [run for _, run in found] == [1]
+
+
+def test_the_estimate_grows_with_each_attachment_once():
+    docket = DOCKETS[0]
+    prefix = build_library.comment_prefix(docket)
+    raw, derived = refresh_library.library_attachments.prefixes(prefix)
+    files = [
+        (f"{prefix}{FIRST}.json", "1", "a", ""),
+        (f"{raw}{FIRST}_attachment_1.pdf", "1", "a", ""),
+        (f"{raw}{FIRST}_attachment_1.docx", "1", "a", ""),
+        (f"{derived}pypdf/{FIRST}_attachment_1_extracted.txt", "1", "a", ""),
+    ]
+    assert refresh_library.listed_seconds(docket, files) == refresh_library.estimated_seconds(1, 1)

@@ -3,7 +3,7 @@
  * restatement of the rule, so a quote starts at the first sentence of substance. Only the excerpt
  * is chosen this way: the comment itself is always shown in full.
  */
-import { formatCommentText, withoutSignatureMark } from './comment-text'
+import { attachmentHeading, formatCommentText, withoutSignatureMark } from './comment-text'
 import type { Dataset } from './contracts'
 import { clip } from './selectors'
 
@@ -83,9 +83,19 @@ function substantive(sentence: string, context: Set<string>) {
   return repeated < (stance.test(sentence) ? 0.8 : 0.6) * content.length
 }
 
+/** The words to quote from. A short note that a file is attached gives way to the file's text. */
+function quotableText(text: string) {
+  const heading = attachmentHeading.exec(text)
+  if (heading) {
+    const note = text.slice(0, heading.index)
+    if (/attach|enclos/i.test(note) && wordsOf(note).length <= 25) text = text.slice(heading.index)
+  }
+  return withoutSignatureMark(formatCommentText(text)).trim()
+}
+
 /** The text from its first sentence of substance, on one line. */
 export function fromSubstance(text: string, context: string[]) {
-  const readable = withoutSignatureMark(formatCommentText(text)).trim()
+  const readable = quotableText(text)
   const known = new Set(context.flatMap(wordsOf))
   let chosen = readable
   for (const { start, value } of sentences(readable)) {
@@ -105,7 +115,7 @@ export function excerpt(text: string, context: string[], length = 140) {
 
 /** One sentence of substance, to illustrate a topic. */
 export function exampleSentence(text: string, context: string[], length = 180) {
-  const readable = withoutSignatureMark(formatCommentText(text)).trim()
+  const readable = quotableText(text)
   const known = new Set(context.flatMap(wordsOf))
   const all = sentences(readable).map(({ value }) => value.slice(salutation.exec(value)?.[0].length ?? 0))
   const chosen = all.find((value) => substantive(value, known)) ?? all[0] ?? ''

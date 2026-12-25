@@ -177,6 +177,7 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
       'groupCount',
       'countedOnly',
       'attachmentOnly',
+      'attachmentText',
       'groups',
       'topics',
       'unassigned',
@@ -189,7 +190,7 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
   )
     return false
   const { comments, analyzed, distinct, repeated, groupCount, groups, topics, unassigned } = value
-  const { attachmentOnly, analysisSettings } = value
+  const { attachmentOnly, attachmentText, analysisSettings } = value
   if (
     !integer(comments, records.size, Number.MAX_SAFE_INTEGER) ||
     comments !== source.sourceTotal ||
@@ -203,6 +204,14 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
         object(attachmentOnly) &&
         keys(attachmentOnly, ['submissions']) &&
         integer(attachmentOnly.submissions, 0, comments - analyzed)
+      )) ||
+    (attachmentText !== undefined &&
+      !(
+        object(attachmentText) &&
+        keys(attachmentText, ['submissions', 'files', 'unreadable']) &&
+        integer(attachmentText.submissions, 0, comments) &&
+        integer(attachmentText.files, attachmentText.submissions as number, Number.MAX_SAFE_INTEGER) &&
+        integer(attachmentText.unreadable, 0, Number.MAX_SAFE_INTEGER)
       )) ||
     value.source !== 'Mirrulations' ||
     !date(value.collected) ||

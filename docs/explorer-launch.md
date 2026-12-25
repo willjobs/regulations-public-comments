@@ -181,7 +181,8 @@ holds up to 60 entries.
 
 **Explorer library** runs on Saturdays at 02:17 UTC, on demand, and when `library/dockets.json` or
 the library scripts change on `master`. It restores the published package and runs
-`scripts/refresh_library.py`.
+`scripts/refresh_library.py`. The workflow installs `poppler-utils`, `antiword` and `unrtf`, which
+read attachments.
 
 - A new or changed docket is built from the archive. An unchanged one is reused, which renews
   its age without changing its collection date.
@@ -203,15 +204,17 @@ the library scripts change on `master`. It restores the published package and ru
 - A docket that fails keeps its earlier entry. The run summary lists failed dockets. The refresh
   step is stopped after 320 minutes and the job after 350. What was saved is kept.
 
-A stored analysis is reused while the docket's entry and archive listing are unchanged, along
-with the library analysis, topic, duplicate and embedding model versions. Code and dependency
+A stored analysis is reused while the docket's entry and archive listings (comments, attachments
+and the archive's extracted text) are unchanged, along with the library analysis, extraction,
+topic, duplicate and embedding model versions. Code and dependency
 changes alone rebuild nothing. Bump `LIBRARY_ANALYSIS_VERSION` in `scripts/build_library.py`
 with any change to what the analysis or the screening of comments puts out, including one that a
 dependency upgrade brings. To rebuild without a version change, dispatch the workflow with
 **Ignore the stored library**.
 
-A first build of the 15 listed dockets, about 300,000 comments, is estimated at one to one and a half hours
-on a four-CPU runner. A run that reuses every docket takes minutes.
+A first build of the 15 listed dockets, about 300,000 comments with 10,000 attachments, is estimated at
+one and a half to two hours on a four-CPU runner. Embedding the attachment text takes most of the added
+time, and downloading takes little. A run that reuses every docket takes minutes.
 
 An entry expires 45 days after it was last confirmed against the archive, so a docket that keeps
 failing eventually leaves the site.
@@ -247,21 +250,63 @@ uv run --no-sync python scripts/build_library.py build/library/featured.zip \
   --model-dir build/explorer-model
 ```
 
+Install `poppler-utils`, `antiword` and `unrtf` first. The builder stops if one is missing.
 Use `--only DOCUMENT_ID` to build chosen documents, `--prior` to reuse a package stored
-elsewhere (the output path is the default) and `--cache` to keep downloaded comment files.
-Raw comments are written nowhere else.
+elsewhere (the output path is the default) and `--cache` to keep downloaded comment files and
+extracted attachment text. The cached text is not masked, so keep that directory private and
+outside version control. Raw comments are written nowhere else.
 
 The builder deduplicates comments by ID, keeps those on the document and applies the withdrawal
 filter. Every remaining comment is counted: repeated wording, topics and dates are computed over
-a cleaned copy of its text, with HTML remnants, email addresses, phone numbers and the trailing
-signature removed. Embeddings cover one representative of each group and every ungrouped comment.
+a cleaned copy of its submitted text and then of its attachments, with HTML remnants, email
+addresses, phone numbers and the trailing signature removed. Embeddings cover one representative
+of each group and every ungrouped comment.
+
+### Attachments
+
+For each attachment that a comment's record lists without a restriction, the builder takes the
+first usable text of:
+
+1. the text that the archive already extracted from a PDF
+   (`derived-data/.../extracted_txt/comments_extracted_text/`)
+2. the file itself, in the order DOCX, plain text, RTF, PDF and DOC
+   (`raw-data/.../comments_attachments/`), including numbered duplicate copies
+
+Archive text that has lost its line breaks is used only when the file itself gives nothing better,
+since signatures and letterheads are found by their lines.
+
+Images, spreadsheets, slides and scans have no text here, since nothing runs OCR. Text is
+rejected when it is only a few words or looks garbled, has page numbers and repeated headers
+removed, and is cut at 40,000 characters. Up to 20 attachments of a comment are read. What an
+attachment repeats from the submitted text is not added again. A comment that only says "see
+attached" is then analyzed as its attachment, and `fullAnalysis.attachmentOnly` counts only those
+with no readable text. `fullAnalysis.attachmentText` gives the comments and files whose text was
+used and the attachments that could not be read.
+
+Grouping compares all of the text. Topic keywords use the first 20,000 characters of a comment,
+and embeddings the submitted text plus the first 8,000 characters of its attachments.
+
+Files are treated as hostile input. They come only from the archive's host over HTTPS without
+redirects, are limited to 25 MiB, are written to a temporary directory and deleted after use, and
+are read by a separate process with a 30-second limit, a 160 kB output limit and, on Linux, limits
+on memory, processor time and file size. A file that cannot be read is counted and skipped. A
+docket is rejected when more than 1% of its attachments (and more than three) cannot be downloaded.
 
 ### What is published about comments with contact details
 
-A comment with an apparent email address or phone number is counted but never quoted, listed or
-linked. `fullAnalysis.countedOnly` says how many there are. The snapshot records are a random
-sample of up to 500 of the other comments, shown with their submitted text apart from recognized
-signatures.
+A comment whose submitted text has an apparent email address, phone number or postal address is
+counted but never quoted, listed or linked, along with its attachments.
+`fullAnalysis.countedOnly` says how many there are. The snapshot records are a random sample of up
+to 500 of the other comments, shown with their submitted text apart from recognized signatures,
+followed by their attachment text.
+
+Contact details in attachment text do not hide a comment. They are replaced with `[email]`,
+`[phone number]`, `[address]` (street, post office box, and city, state and ZIP code) or
+`[ID number]`, a letterhead's contact block with `[contact block removed]`, and recognized
+signatures with `[signature removed]`. Addresses of rulemaking agencies stay. Attachment text that
+still matches the contact screen is analyzed but not shown. Up to 6,000 characters of it are shown
+for each comment, or 3,000 or 1,500 when a snapshot would exceed 5 MB, followed by a note that it
+continues in the official record.
 
 - A group's `representative` is `{"id", "text", "posted"}` from a member without contact details.
   A group with no such member gets `{"sharedWording": true, "text"}`: the longest run of whole
@@ -291,7 +336,7 @@ non-US postal code.
 
 ### Topics
 
-Comments of at most 25 words that only point to an attached file are left out of topic modeling
+Comments of at most 25 words that only point to an attached file with no readable text are left out of topic modeling
 and counted in `fullAnalysis.attachmentOnly.submissions`. HDBSCAN clusters the other distinct
 messages. A cluster holding more than 40% of them is divided with k-means, taking the number of
 parts (2 to 8) with the best cosine silhouette, and is left whole if no silhouette reaches 0.1.
@@ -306,7 +351,10 @@ members of each group.
 
 Limitations:
 
-- Only inline comment text is analyzed. Attachments are not read.
+- Scanned pages and images are not read. Tables, footnotes, headers and text boxes in attachments
+  can be lost or out of order.
+- Names, places and other personal details in the body of an attachment stay, and the masking
+  rules miss some forms of addresses and signatures.
 - The contact screen looks for email addresses and North American phone number formats. Other
   forms, such as "name at example dot com" or digits without separators, are not detected.
 - Comments without contact details are published as submitted apart from recognized signatures,
@@ -316,7 +364,7 @@ Limitations:
 - The archive can lag behind Regulations.gov. Comments it marks withdrawn are dropped, and the
   workflow does not check for later withdrawals.
 
-A docket is rejected if more than 0.1% of its archive files cannot be read. A failed docket
+A docket is rejected if more than 0.1% of its comment files cannot be read. A failed docket
 keeps its previous entry. A package holds up to 60 analyses and its entries expire 45 days after they were
 last confirmed. `scripts/library_assets.py stage PACKAGE web/public` stages one the way the workflow
 does.

@@ -117,7 +117,9 @@
 {#if full.attachmentOnly?.submissions}
   <p class="muted small">
     {comments(full.attachmentOnly.submissions)}
-    {full.attachmentOnly.submissions === 1 ? 'is' : 'are'} only an attachment. Attachment text is not analyzed,
+    {full.attachmentOnly.submissions === 1 ? 'is' : 'are'} only an attachment{full.attachmentText
+      ? ' that could not be read,'
+      : '. Attachment text is not analyzed,'}
     so {full.attachmentOnly.submissions === 1 ? 'it has' : 'they have'} no topic.
   </p>
 {/if}

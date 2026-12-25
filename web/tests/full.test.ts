@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import type { FullAnalysis } from '../src/contracts'
+import { includesAttachmentText, type FullAnalysis } from '../src/contracts'
+import { attachmentNote } from '../src/coverage'
 import {
   excludedNote,
   fullCoverage,
@@ -95,6 +96,27 @@ describe('full analysis contract', () => {
     expect(excludedNote({ ...full, analyzed: 6452, attachmentOnly: { submissions: 0 } })).toBe(
       'Every comment had inline text to compare.',
     )
+  })
+
+  test('accepts attachment numbers and words them', () => {
+    const candidate = changed((full) => (full.attachmentText = { submissions: 40, files: 41, unreadable: 7 }))
+    const snapshot = readSnapshot(candidate)
+    const full = snapshot.fullAnalysis as FullAnalysis
+    expect(includesAttachmentText(snapshot)).toBe(true)
+    expect(attachmentNote(full)).toBe(
+      'Includes text from 41 attachments; 7 could not be read, such as scanned images.',
+    )
+    expect(attachmentNote({ attachmentText: { submissions: 1, files: 1, unreadable: 0 } })).toBe(
+      'Includes text from 1 attachment.',
+    )
+    expect(attachmentNote({})).toBe('Attachment contents are outside this analysis.')
+    expect(excludedNote(full)).toBe(
+      '300 comments are only an attachment that could not be read and 152 comments have no text, so they are not compared.',
+    )
+    expect(fullFindings(full)[0].method).toContain('submitted and attachment text')
+    expect(() =>
+      readSnapshot(changed((full) => (full.attachmentText = { submissions: 5, files: 4, unreadable: 0 }))),
+    ).toThrow(/Invalid Explorer snapshot/)
   })
 
   test('names topics by their keywords and counts comments by default', () => {

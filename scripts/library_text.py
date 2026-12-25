@@ -550,3 +550,265 @@ def shared_wording(texts):
     if len(best) < SHARED_CHARACTERS or has_contact(best):
         return None
     return best
+
+
+# What the library shows around the text of attachments. The web app knows these too.
+LETTERHEAD_MASK = "[contact block removed]"
+ID_MASK = "[ID number]"
+ATTACHMENT_HEADING = "[Attachment text]"
+CONTINUES_MASK = "[Text continues in the official record]"
+_ATTACHMENT_MARKS = re.compile(
+    "|".join(map(re.escape, (LETTERHEAD_MASK, SIGNATURE_MASK, ID_MASK, CONTINUES_MASK)))
+)
+_DASHES = re.compile(r"(?<=\d)[\u2010-\u2015\u2212](?=\d)")
+_INTERNATIONAL_PHONE = re.compile(
+    r"(?<![\w.])\+\d{1,3}[ .-]{0,2}(?:\(\d{1,4}\)|\d{1,4})(?:[ .-]{1,2}\d{2,8}){1,4}(?!\w)"
+)
+# PDF layouts often space out a phone number's separators, or use a dash or a bullet.
+_SPACED_PHONE = re.compile(
+    r"(?<![\w.,/$-])(?:\(\d{3}\)|\d{3})[ \t]{0,3}[-.\u2010-\u2015\u2022\u00b7 ][ \t]{0,3}"
+    r"\d{3}[ \t]{0,3}[-.\u2010-\u2015\u2022\u00b7 ][ \t]{0,3}\d{4}(?![\w-]|[.,]\d)"
+)
+_LABELLED_PHONE = re.compile(
+    r"(?i)(\b(?:phone|tel|telephone|fax|cell|mobile|direct|voice)\b[.:]?[ \t]{0,3})"
+    r"\+?\(?\d[\d() .-]{5,18}\d(?!\w)"
+)
+_ID_NUMBER = re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")
+# A state and ZIP code, with up to three words of the city before them.
+_CITY_STATE_ZIP = re.compile(
+    r"(?:(?<![\w.])(?:[A-Z][A-Za-z.'’-]{0,24}[ \t]){0,2}[A-Z][A-Za-z.'’-]{0,24},?[ \t\n]{1,3})?"
+    rf"(?P<state_zip>{_STATE_ZIP.pattern})"
+)
+_UNIT = re.compile(
+    r"(\[address\])(?:,?[ \t]{0,3}(?i:suite|ste\.?|apt\.?|unit|floor|room|#)"
+    r"[ \t]{0,2}[\w-]{1,8}(?!\w))+"
+)
+_ADDRESS_RUN = re.compile(r"\[address\](?:[ \t,.;|•·–-]{0,8}\n?[ \t]{0,8}\[address\])+")
+_WEBSITE = re.compile(r"(?i)\b(?:https?://|www\.)[^\s]{1,200}")
+_HEADING_LINE = re.compile(r"(?i)\s*(?:re|subject|docket|rin|dear|to whom|attn|attention)\b")
+_DATE_LINE = re.compile(
+    r"(?im)^[ \t]*(?:(?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December)[ \t]{1,3}\d{1,2},?[ \t]{1,3}\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|"
+    r"\d{1,2}[ \t](?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December)[ \t]\d{4})[ \t]*$"
+)
+_CLOSING_LINE = re.compile(
+    r"(?i)(?:^|.{0,120}?[.!,][ \t]{0,3})(?:sincerely(?: yours)?|respectfully(?: submitted| yours)?|"
+    r"yours (?:truly|sincerely|faithfully)|(?:(?:best|kind|warm) )?regards|with (?:gratitude|"
+    r"respect|appreciation)|thank you|thanks)[ \t]{0,3}[,.!]?$"
+)
+_PRONOUNS = re.compile(r"(?i)\(?\b(?:she|he|they)(?:/(?:her|him|them|hers|his|theirs))+\b\)?")
+_LAST_CLOSING = re.compile(
+    r"(?i)\b(?:sincerely(?: yours)?|respectfully(?: submitted| yours)?|(?:best|kind|warm) regards|"
+    r"regards),(?=\s)"
+)
+_TYPED_SIGNATURE = re.compile(r"(?m)^[ \t]{0,4}/s/.{0,80}$")
+SIGNATURE_LINES = 12
+# The words one line of a signature may hold, when several signers share it.
+SIGNATURE_LINE_WORDS = 18
+HEAD_LINES = 30
+
+
+def _mask_places(text):
+    """Mask city, state and ZIP code, keeping the addresses of the agencies."""
+    agency = [match.span() for match in _AGENCY_ADDRESS.finditer(text)]
+
+    def mask(match):
+        # The words before the state may belong to an agency address that is not itself one.
+        first, last = match.span("state_zip")
+        kept = any(first < end and start < last for start, end in agency)
+        return match[0] if kept else ADDRESS_MASK
+
+    return _CITY_STATE_ZIP.sub(mask, text)
+
+
+def _mask_details(text):
+    text = _DASHES.sub("-", text)
+    text = mask_attachment_contacts(text)
+    text = _HIDDEN_EMAIL.sub(EMAIL_MASK, text)
+    text = _BARE_PHONE.sub(PHONE_MASK, text)
+    text = _SPACED_PHONE.sub(PHONE_MASK, text)
+    text = _INTERNATIONAL_PHONE.sub(PHONE_MASK, text)
+    text = _LABELLED_PHONE.sub(lambda match: match[1] + PHONE_MASK, text)
+    text = _ID_NUMBER.sub(ID_MASK, text)
+    text = _mask_places(_mask_addresses(text))
+    return _ADDRESS_RUN.sub(ADDRESS_MASK, _UNIT.sub(r"\1", text))
+
+
+def _is_prose(line):
+    words = _WORD.findall(line)
+    return len(words) >= 8 and sum(word.casefold() in _PROSE for word in words) >= 2
+
+
+def _block_line(line, words=10):
+    """Whether a line could belong to a letterhead or signature block."""
+    bare = _ATTACHMENT_MARKS.sub(" ", _MASKS.sub(" ", _WEBSITE.sub(" ", line)))
+    bare = _PRONOUNS.sub(" ", bare)
+    found = _WORD.findall(bare)
+    if len(found) > words or "?" in line or _HEADING_LINE.match(line):
+        return False
+    lower = sum(word[0].islower() and word.casefold() not in _CONNECTORS for word in found)
+    return lower <= 2 and not any(
+        word.casefold() in _PROSE and word.casefold() not in _CONNECTORS and word not in _STATES
+        for word in found
+    )
+
+
+def _mask_letterhead(lines):
+    """Replace the contact block that heads a letter, keeping its subject and salutation."""
+    end = next(
+        (
+            index
+            for index, line in enumerate(lines[:HEAD_LINES])
+            if _is_prose(line) or line.lower().startswith("dear ")
+        ),
+        min(len(lines), HEAD_LINES),
+    )
+    contacts = [
+        index
+        for index in range(end)
+        if _MASKS.search(lines[index]) and not _HEADING_LINE.match(lines[index])
+    ]
+    if not contacts:
+        return lines
+    first, last = contacts[0], contacts[-1]
+    # The name and title above an address are part of the block.
+    while first and lines[first - 1] and _block_line(lines[first - 1], 8):
+        first -= 1
+    while last + 1 < end and (_MASKS.search(lines[last + 1]) or _WEBSITE.search(lines[last + 1])):
+        last += 1
+    block = lines[first : last + 1]
+    kept = [line for line in block if line and (_HEADING_LINE.match(line) or _is_prose(line))]
+    return [*lines[:first], LETTERHEAD_MASK, *kept, *lines[last + 1 :]]
+
+
+def _mask_signature_blocks(lines):
+    """Replace the names that follow a closing anywhere, and a contact block at the end."""
+    result, index = [], 0
+    while index < len(lines):
+        line = lines[index]
+        result.append(line)
+        index += 1
+        if len(line) > 160 or not _CLOSING_LINE.match(line):
+            continue
+        end, named = index, 0
+        while end < len(lines) and named < SIGNATURE_LINES:
+            following = lines[end]
+            if following:
+                if not _block_line(following, SIGNATURE_LINE_WORDS) or (
+                    following.endswith((".", "!")) and not _SHORT.search(following)
+                ):
+                    break
+                named += 1
+            end += 1
+        if named:
+            result.append(SIGNATURE_MASK)
+            index = end
+    # A block at the very end that holds a contact detail needs no closing.
+    start, contact = len(result), False
+    while start:
+        line = result[start - 1]
+        if line and not (_block_line(line) and not line.endswith(".")) and not _MASKS.search(line):
+            break
+        if _is_prose(line):
+            break
+        contact = contact or bool(_MASKS.search(line))
+        start -= 1
+    if contact and any(result[:start]):
+        result[start:] = [SIGNATURE_MASK]
+    return result
+
+
+def _cut_last_signature(text):
+    """Remove what follows the closing that ends a letter, when it is mostly names and titles.
+
+    This catches letters whose lines were lost, where a signature cannot be told by its lines.
+    """
+    closings = list(_LAST_CLOSING.finditer(text, max(0, len(text) - SIGNATURE_WINDOW)))
+    if not closings:
+        return text
+    end = closings[-1].end()
+    bare = _ATTACHMENT_MARKS.sub(" ", _MASKS.sub(" ", _WEBSITE.sub(" ", text[end:])))
+    words = _WORD.findall(_PRONOUNS.sub(" ", bare))
+    capitals = sum(not word[0].islower() for word in words)
+    if not words or len(words) > SIGNATURE_WORDS or "?" in bare or capitals < 0.7 * len(words):
+        return text
+    return f"{text[:end]}\n{SIGNATURE_MASK}"
+
+
+def mask_attachment(text):
+    """Return attachment text as the library may show it.
+
+    Email addresses, phone and identity numbers, street addresses, post office boxes and city,
+    state and ZIP code are masked, and the contact block of a letterhead and recognized
+    signatures are removed. The rules miss some forms, and names elsewhere in the text stay.
+    """
+    lines = _mask_details(text).split("\n")
+    lines = _mask_signature_blocks(_mask_letterhead(lines))
+    masked = _TYPED_SIGNATURE.sub(SIGNATURE_MASK, "\n".join(lines)).strip()
+    masked = _cut_last_signature(hide_signature(masked))
+    return re.sub(r"\n{3,}", "\n\n", masked)
+
+
+def attachment_analysis_text(masked):
+    """The words of a masked attachment that are compared, grouped and modeled."""
+    return analysis_text(_DATE_LINE.sub("", _ATTACHMENT_MARKS.sub(" ", masked)))
+
+
+_SHINGLE = 5
+
+
+def _shingles(text):
+    words = [word.casefold() for word in _WORD.findall(text)]
+    return {tuple(words[i : i + _SHINGLE]) for i in range(len(words) - _SHINGLE + 1)}
+
+
+def without_repeats(inline, attachments):
+    """Drop what an attachment repeats from the submitted text or an earlier attachment."""
+    seen = _shingles(clean_markup(inline))
+    kept = []
+    for text in attachments:
+        found = _shingles(text)
+        if found and len(found & seen) >= 0.8 * len(found):
+            continue
+        if found & seen:
+            lines = []
+            for line in text.split("\n"):
+                part = _shingles(line)
+                if len(part) < 4 or len(part & seen) < 0.9 * len(part):
+                    lines.append(line)
+            text = "\n".join(lines).strip()
+        if text:
+            kept.append(text)
+            seen |= found
+    return kept
+
+
+def shown_attachments(attachments, limit):
+    """Join masked attachment texts for display within `limit` characters of them."""
+    parts, left = [], limit
+    for number, text in enumerate(attachments, 1):
+        heading = ATTACHMENT_HEADING
+        if len(attachments) > 1:
+            heading = f"[Attachment {number} text]"
+        if len(text) > left:
+            cut = text[:left].rsplit(" ", 1)[0].rstrip() if left >= 200 else ""
+            # A mask that was cut in two is left out.
+            cut = re.sub(r"\[[^\]\n]{0,30}\Z", "", cut).rstrip()
+            parts.append(f"{heading}\n{cut}\n{CONTINUES_MASK}" if cut else CONTINUES_MASK)
+            break
+        parts.append(f"{heading}\n{text}")
+        left -= len(text)
+    return "\n\n".join(parts)
+
+
+def body_start(masked):
+    """Attachment text without the headings of a letter, for quoting its substance."""
+    lines = masked.split("\n")
+    for index, line in enumerate(lines[:60]):
+        if line.lower().startswith(("dear ", "to whom")) and index + 1 < len(lines):
+            return "\n".join(lines[index + 1 :]).strip() or masked
+    for index, line in enumerate(lines[:60]):
+        if _is_prose(line) and not _HEADING_LINE.match(line):
+            return "\n".join(lines[index:]).strip()
+    return masked

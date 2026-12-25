@@ -35,7 +35,7 @@ Open the key-free example and start in **Overview** to see submission volume and
 Use **Share** in the dataset header to copy a link to the current view, filters, chart settings, and search. Recipients can open a matching saved collection or download the records from Regulations.gov. The Explorer flags record differences that may affect linked selections. To share the records themselves, download JSON and send the file for the recipient to import.
 
 Published snapshots show their source, collection date and coverage under **About this dataset**.
-The daily discovery refresh fetches mirrored public attachment files and combines extracted attachment text with the submitted text for its rankings. Use the [attachment download examples](../docs/examples.md#how-do-i-download-comment-attachments) to save the files yourself. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
+Featured analyses join the text of public attachments to the submitted text and say how many attachments could not be read, such as scanned images. See [attachments in the library](../docs/explorer-launch.md#attachments). Use the [attachment download examples](../docs/examples.md#how-do-i-download-comment-attachments) to save the files yourself. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
 
 ## Data and recovery
 
