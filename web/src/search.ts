@@ -3,7 +3,7 @@ import type { Discussion, Featured } from './discovery'
 import { docketPattern, documentPattern, official } from './references'
 
 export const searchPageSize = 25
-export const maxTermLength = 200
+const maxTermLength = 200
 
 /** Text the app should open directly rather than search for: a URL or something shaped like an ID. */
 export function isReference(input: string) {

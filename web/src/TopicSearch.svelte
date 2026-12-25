@@ -127,9 +127,14 @@
 
 {#snippet details(item: DocumentResult | undefined)}
   {#if item}
-    · {item.type}{#if item.posted}
-      · Posted {formatDay(item.posted)}{/if}{#if item.commentEnd}
-      · Comment deadline {formatDay(item.commentEnd)}{/if}
+    {[
+      '',
+      item.type,
+      item.posted && `Posted ${formatDay(item.posted)}`,
+      item.commentEnd && `Comment deadline ${formatDay(item.commentEnd)}`,
+    ]
+      .filter((part) => part !== undefined)
+      .join(' · ')}
   {/if}
 {/snippet}
 
@@ -204,6 +209,8 @@
 
 <style>
   .topic-search {
+    max-width: 48rem;
+    margin: 0.75rem auto 0;
     text-align: start;
     overflow-wrap: anywhere;
   }
@@ -218,6 +225,8 @@
   }
   .result-title {
     display: inline-block;
+    min-height: 0;
+    padding: 0.2rem 0;
     text-align: start;
     font-weight: 650;
   }

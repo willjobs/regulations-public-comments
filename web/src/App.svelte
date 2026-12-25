@@ -11,7 +11,7 @@
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
   import TopicSearch from './TopicSearch.svelte'
-  import { isReference, maxTermLength, normalizeTerm } from './search'
+  import { isReference, normalizeTerm } from './search'
   import Variations from './Variations.svelte'
   import { topicLabels } from './topic-labels'
   import { selectQuotes } from './quotes'
@@ -2087,8 +2087,7 @@
           <input
             id="docket-reference"
             bind:value={input}
-            placeholder="Try “grazing”, or paste a docket ID or URL"
-            maxlength={isReference(input) ? undefined : maxTermLength}
+            placeholder="Try “grazing” or paste a URL"
             oninput={() => {
               if (latestScope || pendingLink) {
                 limit = 500
@@ -3015,7 +3014,8 @@
                       showComments()
                     }}
                   >
-                    {#if query}View comments in this group{:else}View {activeGroup.count} matching comments{/if}
+                    {#if query}View comments in this group{:else}View {activeGroup.count}
+                      {sampled}matching comments{/if}
                   </button>
                   <button
                     class="link"
