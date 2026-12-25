@@ -316,9 +316,10 @@ def test_insight_does_not_claim_more_than_wording_matches():
         == "5,900 of 6,452 analyzed comments closely match one of 3 texts."
     )
     assert (
-        insight([5, 4], 9)
-        == "9 of 6,452 analyzed comments closely match at least one other comment."
+        insight([5, 4], 2000)
+        == "2,000 of 6,452 analyzed comments closely match at least one other comment."
     )
+    assert insight([5, 4], 9) == "6,443 of 6,452 analyzed comments don't closely match any other."
     assert insight([], 0) == "6,452 comments analyzed, with no closely matching wording found."
 
 

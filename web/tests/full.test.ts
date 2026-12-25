@@ -133,3 +133,15 @@ describe('full analysis contract', () => {
     expect(readSelection(params, dataset).distinct).toBe(true)
   })
 })
+
+test('a mostly individual set of comments leads with that, without a repeated text', () => {
+  const full = readSnapshot(fullSnapshot()).fullAnalysis!
+  const [wording] = fullFindings({
+    ...full,
+    analyzed: 1000,
+    repeated: 40,
+    groups: [{ ...full.groups[0], count: 20 }],
+  })
+  expect(wording.text).toBe("960 of 1,000 comments don't closely match any other.")
+  expect(wording.excerpt).toBeUndefined()
+})

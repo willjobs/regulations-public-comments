@@ -378,7 +378,7 @@
                   style:height={`${showShare ? percent(count, bin.total) : (100 * count) / axis}%`}
                 ></span>
               {/each}
-              {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && i + 1 < bins.length - Math.ceil(bins.length / 8) && i % Math.ceil(bins.length / 5) === 0)}
+              {#if i === 0 || i === bins.length - 1 || (bins.length > 4 && bins.length - 1 - i >= Math.ceil(bins.length / 5) && i % Math.ceil(bins.length / 5) === 0)}
                 <small aria-hidden="true">{dateLabel(bin.start)}</small>
               {/if}
             </button>

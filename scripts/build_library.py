@@ -871,6 +871,9 @@ def insight_for(dataset):
     if analyzed >= 20 and sum(largest) >= 0.25 * analyzed:
         texts = "one text" if len(largest) == 1 else f"one of {len(largest)} texts"
         return f"{sum(largest):,} of {analyzed:,} analyzed comments closely match {texts}."
+    distinctive = analyzed - full["repeated"]
+    if full["repeated"] and analyzed >= 20 and distinctive >= 0.75 * analyzed:
+        return f"{distinctive:,} of {analyzed:,} analyzed comments don't closely match any other."
     if full["repeated"]:
         return (
             f"{full['repeated']:,} of {analyzed:,} analyzed comments closely match "

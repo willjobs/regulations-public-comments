@@ -89,6 +89,8 @@ function wording(full: FullAnalysis, context: string[]): Finding {
     .map((group) => group.count)
   const matching = largest.reduce((sum, count) => sum + count, 0)
   const leading = full.analyzed >= 20 && matching >= 0.25 * full.analyzed
+  const distinctive = full.analyzed - full.repeated
+  const mostlyDistinctive = full.repeated > 0 && full.analyzed >= 20 && distinctive >= 0.75 * full.analyzed
   const first = full.groups[0]
   return {
     id: 'full-wording',
@@ -98,9 +100,11 @@ function wording(full: FullAnalysis, context: string[]): Finding {
       ? `${number(matching)} of ${comments(full.analyzed)} closely match ${
           largest.length === 1 ? 'one text' : `one of ${largest.length} texts`
         }.`
-      : full.repeated
-        ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
-        : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,
+      : mostlyDistinctive
+        ? `${number(distinctive)} of ${comments(full.analyzed)} don't closely match any other.`
+        : full.repeated
+          ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
+          : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,
     method: `Compares the ${
       full.attachmentText ? 'submitted and attachment' : 'inline'
     } text of every comment. ${number(full.analyzed)} of ${comments(
@@ -108,7 +112,11 @@ function wording(full: FullAnalysis, context: string[]): Finding {
     )} were compared. ${excludedNote(full)}`,
     evidence: full.groups.length ? { kind: 'groups' } : { kind: 'records' },
     action: full.groups.length ? 'See the largest groups' : 'Read comments',
-    excerpt: first?.representative ? excerpt(first.representative.text, context, 160) : undefined,
+    // The largest group's wording would misrepresent a set of mostly individual comments.
+    excerpt:
+      first?.representative && !mostlyDistinctive
+        ? excerpt(first.representative.text, context, 160)
+        : undefined,
   }
 }
 
