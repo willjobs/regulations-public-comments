@@ -76,6 +76,7 @@ export function readSnapshot(value: unknown): Dataset {
       'origin',
       'title',
       'description',
+      'officialSummary',
       'snapshot',
       'source',
       'partial',
@@ -104,6 +105,19 @@ export function readSnapshot(value: unknown): Dataset {
     !provenance(dataset.provenance, dataset.records.length)
   )
     return invalid()
+
+  if (dataset.officialSummary !== undefined) {
+    const summary = dataset.officialSummary
+    const docketUrl = dataset.source.replace('/document/', '/docket/').replace(/-\d+$/, '')
+    if (
+      !object(summary) ||
+      !keys(summary, ['text', 'url']) ||
+      !text(summary.text) ||
+      summary.text.length > 4800 ||
+      (summary.url !== dataset.source && summary.url !== docketUrl)
+    )
+      return invalid()
+  }
 
   const parent = dataset.source.split('/').at(-1)!
   const recordIds = new Set<string>()

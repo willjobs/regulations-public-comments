@@ -259,6 +259,10 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     source_total = 6452
     snapshot["dataset"]["provenance"]["sourceTotal"] = source_total
     scope = "SYN-2025-0001-0001"
+    summary = {
+        "text": "The agency requests input about water monitoring.",
+        "url": "https://www.regulations.gov/docket/SYN-2025-0001",
+    }
     calls = []
 
     def prepare_rows(document, title, limit, rows, provider, **kwargs):
@@ -278,6 +282,7 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
                     "id": scope,
                     "total": source_total,
                     "sampleLimit": 30,
+                    "officialSummary": summary,
                     "title": snapshot["dataset"]["title"],
                     "agency": "SYN",
                 }
@@ -321,7 +326,8 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     assert entry["document"] == scope
     assert entry["sourceTotal"] == source_total
     assert "inputFingerprint" not in entry
-    assert (tmp_path / f"public/featured/{entry['id']}-{entry['sha256']}.json").is_file()
+    public_snapshot = tmp_path / f"public/featured/{entry['id']}-{entry['sha256']}.json"
+    assert json.loads(public_snapshot.read_bytes())["dataset"]["officialSummary"] == summary
 
     current.replace(prior)
     automatic_featured.prepare_package(database, scopes, None, prior, current)

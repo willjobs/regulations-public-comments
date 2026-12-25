@@ -157,6 +157,14 @@ async function api(page: Page, previewCap = false) {
         },
       })
     }
+    if (path.startsWith('/v4/dockets/'))
+      return respond({
+        data: {
+          id: path.split('/').at(-1),
+          type: 'dockets',
+          attributes: { dkAbstract: 'The agency proposes a reporting change.' },
+        },
+      })
     if (path === '/v4/comments') {
       expect(url.searchParams.get('filter[commentOnId]')).toBe('doc-internal-1')
       const count = previewCap ? 10 : 4
@@ -242,6 +250,9 @@ test.describe('iPhone docket lookup', () => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
       return route.fulfill({ headers, json: { data: { attributes: { title, docketId: 'IRS-2026-1321' } } } })
     })
+    await page.route('https://api.regulations.gov/v4/dockets/IRS-2026-1321', (route) =>
+      route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, json: {} }),
+    )
     await page.route(
       '**/runtime/*/pyodide.mjs',
       (route) =>
@@ -458,10 +469,17 @@ test('opening a reference does not download comments until the visitor chooses a
   await page.getByLabel('Docket ID, document ID').fill(documentId)
   await page.getByRole('button', { name: /Open docket/ }).click()
   await page.getByLabel('Collection scope').selectOption('document', { timeout: 30_000 })
+  const summary = page.getByRole('complementary', { name: 'Docket summary' })
+  await expect(summary).toContainText('The agency proposes a reporting change.')
+  await expect(summary.getByRole('link')).toHaveAttribute(
+    'href',
+    `https://www.regulations.gov/docket/${docket}`,
+  )
   expect(fetched).toEqual([])
   await expect(page.getByRole('button', { name: 'Collect comments', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Preview a few comments' }).click()
   const progress = page.getByRole('region', { name: 'Collection progress' })
+  await expect(summary).toBeVisible()
   await expect(progress).toContainText('1 comment loaded · The free preview reached its request limit.')
   await expect(progress.getByRole('link', { name: 'Continue reading on Regulations.gov' })).toHaveAttribute(
     'href',
@@ -1023,4 +1041,28 @@ test.describe('portrait touch input', () => {
     await selection.getByRole('button', { name: 'Clear date', exact: true }).tap()
     await expect(bar).toHaveAttribute('aria-pressed', 'false')
   })
+})
+
+test('mobile analysis toolbar compacts on scroll down and expands on scroll up', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?data=example&view=comments')
+  await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
+  const toolbar = page.getByRole('navigation', { name: 'Analysis views' })
+  const height = () => toolbar.evaluate((element) => element.getBoundingClientRect().height)
+  const fullHeight = await height()
+
+  await page.evaluate(() => window.scrollTo(0, 400))
+  await expect.poll(height).toBeLessThan(fullHeight)
+  await expect(toolbar.getByRole('button')).toHaveCount(5)
+  await expect
+    .poll(() =>
+      toolbar
+        .getByRole('button', { name: 'Topics' })
+        .evaluate((element) => element.getBoundingClientRect().height),
+    )
+    .toBeGreaterThanOrEqual(44)
+
+  await page.evaluate(() => window.scrollTo(0, 360))
+  await expect.poll(height).toBe(fullHeight)
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(72)
 })

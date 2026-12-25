@@ -31,9 +31,15 @@ export interface Topic {
   color: string
 }
 
+export interface OfficialSummary {
+  text: string
+  url: string
+}
+
 export interface Dataset {
   title: string
   description: string
+  officialSummary?: OfficialSummary
   records: CommentRecord[]
   messages: Message[]
   topics: Topic[]
@@ -58,6 +64,7 @@ export interface Source {
   kind: 'docket' | 'document'
   title: string
   url: string
+  officialSummary?: OfficialSummary
 }
 
 export interface Collection {

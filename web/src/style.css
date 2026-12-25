@@ -1272,6 +1272,9 @@ button.discussion-title {
     font-size: clamp(0.8rem, 3.6vw, 0.875rem);
     padding: 0.15rem;
   }
+  .workspace-toolbar nav.is-compact button {
+    min-height: max(48px, 3rem);
+  }
   .workspace-toolbar nav button[aria-current] {
     background: var(--sage);
   }
@@ -1293,6 +1296,17 @@ button.discussion-title {
   .view-symbol {
     font-size: 1.35rem;
     line-height: 1.2;
+  }
+  .workspace-toolbar nav.is-compact .view-symbol {
+    font-size: 1.15rem;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .workspace-toolbar nav button {
+      transition: min-height 150ms ease;
+    }
+    .view-symbol {
+      transition: font-size 150ms ease;
+    }
   }
   .workspace-actions {
     flex-wrap: wrap;

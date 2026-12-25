@@ -11,6 +11,7 @@ import requests
 
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._exports.csv import replace_csv
+from regulations_public_comments._official_summary import official_summary
 from regulations_public_comments.analytics import (
     MINILM,
     ChunkSettings,
@@ -108,11 +109,15 @@ def official_record(payload):
     source = payload["source"]
     with BrowserDownloader(payload["key"]) as downloader:
         result = downloader.get_request_json(f"{API}/{source['kind']}s/{source['id']}")
-    attributes = result["data"]["attributes"]
+        attributes = result["data"]["attributes"]
+        docket = attributes.get("docketId") or source["docket"]
+        document = source["id"] if source["kind"] == "document" else None
+        summary = official_summary(downloader.get_request_json, docket, document, attributes)
     return {
         **source,
         "title": attributes.get("title") or source["id"],
-        "docket": attributes.get("docketId") or source["docket"],
+        "docket": docket,
+        **({"officialSummary": summary} if summary else {}),
     }
 
 

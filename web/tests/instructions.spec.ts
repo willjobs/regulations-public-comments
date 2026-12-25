@@ -7,9 +7,13 @@ test('instructions open on first visit, persist dismissal, and reopen near the i
   const help = page.locator('#open-help')
   await expect(instructions).toBeVisible()
   await expect(instructions).toContainText('Preview up to 4 comments without a key.')
-  await expect(instructions.getByRole('link', { name: 'Regulations.gov' })).toHaveAttribute(
+  await expect(instructions.getByRole('link', { name: 'Regulations.gov', exact: true })).toHaveAttribute(
     'href',
     'https://www.regulations.gov/search',
+  )
+  await expect(instructions.getByRole('link', { name: 'free Regulations.gov API key' })).toHaveAttribute(
+    'href',
+    'https://open.gsa.gov/api/regulationsgov/#getting-started',
   )
   await page.keyboard.press('Escape')
   await expect(instructions).toBeHidden()
