@@ -118,7 +118,7 @@ export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
   if (
     value?.schemaVersion !== 1 ||
     !Array.isArray(value.datasets) ||
-    value.datasets.length > 5 ||
+    value.datasets.length > 60 ||
     value.datasets.some(
       (row: Featured) =>
         !row ||

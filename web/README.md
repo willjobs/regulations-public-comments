@@ -68,7 +68,13 @@ individually on demand and the loader verifies the manifest checksum before open
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
 for feed generation, automatic snapshots and artifact recovery.
 
-Every published analysis is listed on the home page and its title is a link that also works in a new tab.
+The home page shows one featured analysis and a grid of all of them, whose titles also work in a new tab.
+Past eight, the grid can be filtered and expanded. Only the featured snapshot is downloaded.
+
+A snapshot may carry `fullAnalysis`, exact totals over every comment on a document, while its records are a
+random sample to read. Unfiltered views lead with those totals. Filters and search work on the records and
+are labelled as sampled. `src/snapshot.ts` defines the accepted shape and `tests/fixtures/full.ts` has a
+synthetic example.
 Highlight rows always open inside Explorer and say when there is no analysis yet. **Get latest comments for
 this document**, under **About this dataset**, is a separate personal-key action. The home page offers the
 synthetic example when discovery and featured analyses are unavailable or empty.

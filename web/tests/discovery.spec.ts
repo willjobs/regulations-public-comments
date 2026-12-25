@@ -238,10 +238,10 @@ test('every published analysis is an open card with a real link that works in a 
   )
   await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
   await page.goto('./')
-  const more = page.getByRole('list', { name: 'More published analyses' })
+  const more = page.getByRole('list', { name: 'Published analyses' })
   const title = more.getByRole('link', { name: 'Synthetic analysis second' })
   await expect(title).toHaveAttribute('href', './?data=snapshot&featured=second')
-  await expect(more.getByRole('link', { name: 'Explore the analysis' })).toBeVisible()
+  await expect(more.getByRole('link')).toHaveCount(2)
   await expect(page.getByText('No recent docket highlights are available right now.')).toBeVisible()
   // Only the lead snapshot is downloaded. Other cards use the manifest.
   expect(downloads).toHaveLength(1)

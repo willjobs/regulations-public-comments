@@ -1,0 +1,122 @@
+import type { CommentRecord, FullAnalysis, PostedCounts } from './contracts'
+import { postedNote } from './coverage'
+import type { Finding } from './findings'
+import { percent, commentExcerpt } from './selectors'
+import { topicLabels } from './topic-labels'
+
+/** Numbers over every comment. Never mix them with counts of the loaded records without a label. */
+
+const number = (value: number) => value.toLocaleString('en-US')
+/** A small share is not no share. */
+export const share = (part: number, total: number) =>
+  part && percent(part, total) < 0.1 ? '<0.1%' : `${percent(part, total)}%`
+export const comments = (count: number) => `${number(count)} ${count === 1 ? 'comment' : 'comments'}`
+
+const day = (value: string) =>
+  new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(value + 'T00:00:00Z'))
+
+export function dateRange(first?: string, last?: string) {
+  const from = first ?? last
+  if (!from) return 'Posted dates unavailable'
+  const to = last ?? from
+  return from === to ? `Posted ${day(from)}` : `Posted ${day(from)} to ${day(to)}`
+}
+
+export function fullCoverage(full: FullAnalysis, readable: number) {
+  // Files that could not be read are not counted, so "All" would overstate the coverage.
+  return `${full.failed ? '' : 'All '}${comments(full.comments)} analyzed · ${number(readable)} to read`
+}
+
+export function fullCommentRecord(item: { id: string; text: string; posted?: string }): CommentRecord {
+  return {
+    id: item.id,
+    text: item.text,
+    posted: item.posted,
+    source: `https://www.regulations.gov/comment/${item.id}`,
+    attachmentLinks: [],
+  }
+}
+
+/** Comments under no listed topic may belong to a smaller one, so say which it is. */
+export function unassignedLabel(full: FullAnalysis) {
+  const found = full.analysisSettings.topicsFound
+  return typeof found === 'number' && found > full.topics.length
+    ? 'Not in the topics listed'
+    : 'No clear topic'
+}
+
+export function fullTopicLabels(full: FullAnalysis) {
+  return topicLabels(full.topics.map((topic) => ({ ...topic, color: '', examples: undefined })))
+}
+
+// The same rule as the library builder, so the home page and the analysis agree.
+function wording(full: FullAnalysis): Finding {
+  const largest = full.groups
+    .slice(0, 3)
+    .filter((group) => group.count >= 0.05 * full.analyzed)
+    .map((group) => group.count)
+  const matching = largest.reduce((sum, count) => sum + count, 0)
+  const leading = full.analyzed >= 20 && matching >= 0.25 * full.analyzed
+  const first = full.groups[0]
+  return {
+    id: 'full-wording',
+    family: 'wording',
+    score: 100,
+    text: leading
+      ? `${number(matching)} of ${comments(full.analyzed)} closely match ${
+          largest.length === 1 ? 'one text' : `one of ${largest.length} texts`
+        }.`
+      : full.repeated
+        ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
+        : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,
+    method: `Compares the inline text of every comment. ${comments(full.comments)} were analyzed, and ${number(
+      full.analyzed,
+    )} had text to compare.`,
+    evidence: full.groups.length ? { kind: 'groups' } : { kind: 'records' },
+    action: full.groups.length ? 'See the largest groups' : 'Read comments',
+    excerpt: first?.representative ? commentExcerpt(first.representative.text, 160) : undefined,
+  }
+}
+
+export function fullFindings(full: FullAnalysis, postedCounts?: PostedCounts): Finding[] {
+  const findings = [wording(full)]
+  let peak: [string, number] | undefined
+  let tied = false
+  let total = 0
+  for (const [date, count] of postedCounts ?? []) {
+    total += count
+    if (!peak || count > peak[1]) {
+      peak = [date, count]
+      tied = false
+    } else if (count === peak[1]) tied = true
+  }
+  if (peak && !tied && total >= 5 && peak[1] >= 2)
+    findings.push({
+      id: 'posted-peak',
+      family: 'activity',
+      score: 60,
+      text: `${day(peak[0])} was the busiest posted date, with ${number(peak[1])} of ${number(total)} published comments.`,
+      method: `Counts every published comment on this document by posted date. ${postedNote}`,
+      evidence: { kind: 'dates' },
+      action: 'View daily activity',
+    })
+  const largest = [...full.topics].sort((a, b) => b.submissions - a.submissions)[0]
+  if (largest?.submissions)
+    findings.push({
+      id: 'full-topic',
+      family: 'topics',
+      score: 50,
+      text: `The largest topic, “${fullTopicLabels(full).get(largest.id)}”, has ${number(largest.submissions)} of ${comments(
+        full.analyzed,
+      )} with text (${percent(largest.submissions, full.analyzed)}%).`,
+      method: 'Each comment has at most one primary topic and may discuss several issues.',
+      evidence: { kind: 'topics' },
+      action: 'Compare topic counts',
+    })
+  return findings
+}

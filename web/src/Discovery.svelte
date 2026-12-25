@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import ActivityPreview from './ActivityPreview.svelte'
   import type { Dataset } from './contracts'
   import { legacyNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { comments, fullCoverage } from './full'
   import { selectQuotes } from './quotes'
   import { analysisHref, officialDocument, plainClick } from './links'
   import {
@@ -39,6 +40,25 @@
   let legacyLead = $derived(sampleKind(lead) === 'legacy-sample')
   let featuredLead = $derived(featured[0])
   let leadQuote = $derived(lead ? selectQuotes(lead.records, lead.messages, lead.topics)[0] : undefined)
+  const firstShown = 8
+  let filter = $state('')
+  let showAll = $state(false)
+  let found = $derived.by(() => {
+    const words = filter.toLocaleLowerCase().split(/\s+/).filter(Boolean)
+    return featured.filter((item) => {
+      const text = `${item.title} ${item.agency} ${item.insight} ${item.document}`.toLocaleLowerCase()
+      return words.every((word) => text.includes(word))
+    })
+  })
+  let listed = $derived(showAll || filter.trim() ? found : found.slice(0, firstShown))
+  let leadCoverage = $derived(
+    lead?.fullAnalysis
+      ? fullCoverage(lead.fullAnalysis, lead.records.length)
+      : publishedCoverage(
+          featuredLead?.records ?? lead?.records.length ?? 0,
+          featuredLead?.sourceTotal ?? snapshotSourceTotal(lead),
+        ),
+  )
   let feedPending = $state(true)
   let featuredPending = $state(true)
   let featuredByDocument = $derived(new Map(featured.map((item) => [item.document, item])))
@@ -56,6 +76,13 @@
       (a, b) => Number(featuredByDocument.has(b.id)) - Number(featuredByDocument.has(a.id)),
     ),
   )
+
+  async function revealAll() {
+    showAll = true
+    await tick()
+    // The button is gone, so keep keyboard users at the first newly shown analysis.
+    document.querySelectorAll<HTMLAnchorElement>('.library h3 a')[firstShown]?.focus()
+  }
 
   function openHere(event: MouseEvent, id?: string) {
     if (!plainClick(event)) return
@@ -133,10 +160,7 @@
     </div>
     <div class={['featured-details', { wide: legacyLead }]}>
       <p class="small">
-        {publishedCoverage(
-          featuredLead?.records ?? lead?.records.length ?? 0,
-          featuredLead?.sourceTotal ?? snapshotSourceTotal(lead),
-        )}
+        {leadCoverage}
         · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
       <p>{featuredLead?.insight ?? lead?.description}</p>
@@ -157,7 +181,9 @@
     {#if lead && !legacyLead}
       <ActivityPreview
         records={lead.records}
-        coverage={publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
+        coverage={lead.fullAnalysis
+          ? leadCoverage
+          : publishedCoverage(lead.records.length, snapshotSourceTotal(lead))}
         sample={sampleKind(lead)}
         postedCounts={lead.postedCounts}
       />
@@ -165,22 +191,38 @@
       <p class="muted" role="status"><LoadingIndicator />Loading posting activity…</p>
     {/if}
   </section>
-  {#if featured.length > 1}
-    <ul class="analysis-cards" aria-label="More published analyses">
-      {#each featured.slice(1) as item (item.id)}
+{/if}
+{#if featured.length > 1}
+  <section class="library" aria-labelledby="library-heading">
+    <h2 id="library-heading">All analyses</h2>
+    {#if featured.length > firstShown}
+      <label class="library-filter">
+        Filter analyses by title, agency or finding
+        <input type="search" bind:value={filter} />
+      </label>
+      <p class="small muted" role="status">
+        {filter.trim()
+          ? `${found.length} of ${featured.length} analyses match.`
+          : `${featured.length} analyses.`}
+      </p>
+    {/if}
+    <ul class="analysis-cards" aria-label="Published analyses">
+      {#each listed as item (item.id)}
         <li>
           <h3>
             <a href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>{item.title}</a>
           </h3>
           <p class="muted small">
-            {item.agency} · {publishedCoverage(item.records, item.sourceTotal)} · {item.date}
+            {item.agency} · {comments(item.sourceTotal ?? item.records)} · {item.date}
           </p>
-          <p>{item.insight}</p>
-          {@render analysisActions(item.id, officialDocument(item.document))}
+          <p class="small">{item.insight}</p>
         </li>
       {/each}
     </ul>
-  {/if}
+    {#if listed.length < found.length}
+      <button onclick={() => void revealAll()}>Show all {found.length}</button>
+    {/if}
+  </section>
 {/if}
 {#if featuredError}<p class="muted small" role="status">Some featured data could not be loaded.</p>{/if}
 

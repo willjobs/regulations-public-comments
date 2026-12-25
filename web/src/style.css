@@ -1566,3 +1566,32 @@ a.button-link.primary:hover {
     min-height: 44px;
   }
 }
+
+/* Text quoted from comments can hold very long unbroken strings. */
+blockquote,
+.original,
+.finding {
+  overflow-wrap: anywhere;
+}
+
+.library {
+  margin-top: 1.6rem;
+}
+.library-filter {
+  max-width: 26rem;
+  margin-bottom: 0.4rem;
+}
+.library .analysis-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  margin-bottom: 0.8rem;
+}
+.library .analysis-cards li {
+  padding: 0.8rem 1rem;
+}
+.library h3 {
+  font-size: 1.1rem;
+  margin-bottom: 0.3rem;
+}
+.library li p {
+  margin-bottom: 0.2rem;
+}

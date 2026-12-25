@@ -1,0 +1,74 @@
+import { describe, expect, test } from 'vitest'
+import type { FullAnalysis } from '../src/contracts'
+import { fullCoverage, fullFindings, share, unassignedLabel } from '../src/full'
+import { readSnapshot } from '../src/snapshot'
+import { fullSnapshot } from './fixtures/full'
+import legacy from './fixtures/snapshot.json'
+
+type Loose = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function changed(change: (full: Loose, dataset: Loose) => void) {
+  const snapshot = fullSnapshot()
+  change(snapshot.dataset.fullAnalysis, snapshot.dataset)
+  return snapshot
+}
+
+describe('full analysis contract', () => {
+  test('accepts exact totals and leaves older snapshots as they were', () => {
+    expect(readSnapshot(fullSnapshot()).fullAnalysis?.comments).toBe(6452)
+    expect(readSnapshot(structuredClone(legacy)).fullAnalysis).toBeUndefined()
+  })
+
+  test.each<[string, (full: Loose) => void]>([
+    [
+      'optional counts',
+      (full) => (delete full.countedOnly, delete full.attachmentOnly, delete full.verified),
+    ],
+    ['no representative', (full) => delete full.groups[0].representative],
+    ['no shown list', (full) => delete full.groups[0].shown],
+    ['no groups or topics', (full) => Object.assign(full, { groups: [], topics: [] })],
+    ['emoji at the limit', (full) => (full.topics[0].examples[0].text = '💧'.repeat(600))],
+  ])('accepts %s', (_, change) => {
+    expect(() => readSnapshot(changed(change))).not.toThrow()
+  })
+
+  test.each<[string, (full: Loose, dataset: Loose) => void]>([
+    ['an unknown field', (full) => (full.extra = 1)],
+    ['a fractional count', (full) => (full.analyzed = 10.5)],
+    ['a total unlike the source total', (full) => (full.comments = 7000)],
+    ['more analyzed than published', (full) => (full.analyzed = 6453)],
+    ['more distinct than analyzed', (full) => (full.distinct = 6001)],
+    ['more groups than repeats allow', (full) => (full.groupCount = 2601)],
+    ['group counts above repeats', (full) => (full.groups[0].count = 5000)],
+    ['topic counts above analyzed', (full) => (full.unassigned.submissions = 600)],
+    ['more counted-only than unloaded', (full) => (full.countedOnly = 6450)],
+    ['a bad group id', (full) => (full.groups[0].id = 'g 1')],
+    ['a repeated group id', (full) => (full.groups[1].id = 'g1')],
+    ['reversed dates', (full) => (full.groups[0].firstPosted = '2025-04-03')],
+    ['a long representative', (full) => (full.groups[0].representative.text = 'a'.repeat(2001))],
+    ['a long example', (full) => (full.topics[0].examples[0].text = 'a'.repeat(601))],
+    ['a bad example id', (full) => (full.topics[0].examples[0].id = 'javascript:1')],
+    ['shared wording with an id', (full) => (full.groups[1].representative.id = 'SYN-1')],
+    ['a shown record that is not loaded', (full) => (full.groups[0].shown = ['SYN-NONE'])],
+    ['too many topics', (full) => (full.topics = Array(13).fill(full.topics[1]))],
+    ['another source', (full) => (full.source = 'Elsewhere')],
+    ['a missing date', (full) => delete full.collected],
+    ['a nested setting', (full) => (full.analysisSettings.extra = {})],
+    ['a sample that is not random', (_, dataset) => delete dataset.provenance.sampling],
+  ])('rejects %s', (_, change) => {
+    expect(() => readSnapshot(changed(change))).toThrow(/Invalid Explorer snapshot/)
+  })
+
+  test('words findings from every comment, not the loaded ones', () => {
+    const snapshot = readSnapshot(fullSnapshot())
+    const full = snapshot.fullAnalysis as FullAnalysis
+    const texts = fullFindings(full, snapshot.postedCounts).map((finding) => finding.text)
+    expect(texts[0]).toBe('4,700 of 6,000 comments closely match one of 2 texts.')
+    expect(texts[1]).toContain('6,000 of 6,452 published comments')
+    expect(texts[2]).toContain('4,500 of 6,000 comments')
+    expect(fullCoverage(full, 3)).toBe('All 6,452 comments analyzed · 3 to read')
+    expect(fullCoverage({ ...full, failed: 1 }, 3)).toBe('6,452 comments analyzed · 3 to read')
+    expect(unassignedLabel(full)).toBe('Not in the topics listed')
+    expect(share(1, 6000)).toBe('<0.1%')
+  })
+})

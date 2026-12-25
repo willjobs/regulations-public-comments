@@ -47,7 +47,54 @@ export interface OfficialStatus {
 /** Exact published comments per posted date, sorted by date. */
 export type PostedCounts = [date: string, count: number][]
 
+export interface FullText {
+  id: string
+  text: string
+  posted?: string
+}
+
+export interface FullGroup {
+  id: string
+  count: number
+  share?: number
+  firstPosted?: string
+  lastPosted?: string
+  /** A real comment, or the wording many letters share with no single comment behind it. */
+  representative?: FullText | { sharedWording: true; text: string }
+  /** Loaded record IDs that belong to this group. */
+  shown?: string[]
+}
+
+export interface FullTopic {
+  id: string
+  keywords: string[]
+  submissions: number
+  messages: number
+  examples?: { id: string; text: string }[]
+}
+
+/** Exact numbers over every comment on a document, when the loaded records are a sample of them. */
+export interface FullAnalysis {
+  comments: number
+  analyzed: number
+  distinct: number
+  repeated: number
+  groupCount: number
+  /** Comments counted but not loaded because their text contains contact details. */
+  countedOnly?: number
+  attachmentOnly?: { submissions: number }
+  groups: FullGroup[]
+  topics: FullTopic[]
+  unassigned: { submissions: number; messages: number }
+  source: 'Mirrulations'
+  collected: string
+  verified?: string
+  failed: number
+  analysisSettings: Record<string, number | string>
+}
+
 export interface Dataset {
+  fullAnalysis?: FullAnalysis
   title: string
   description: string
   officialSummary?: OfficialSummary

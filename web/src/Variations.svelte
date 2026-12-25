@@ -2,13 +2,18 @@
   import type { CommentRecord } from './contracts'
   import { compareWording, maxVariationMembers } from './variations'
 
-  let { members, representative }: { members: CommentRecord[]; representative?: string } = $props()
+  let {
+    members,
+    representative,
+    note,
+  }: { members: CommentRecord[]; representative?: string; note?: string } = $props()
   let result = $derived(compareWording(members, representative))
 </script>
 
 {#if result.compared > 1}
   <section class="variations" aria-label="Wording differences">
     <h3>How the wording varies</h3>
+    {#if note}<p class="small muted">{note}</p>{/if}
     <p>
       {result.identical > 1
         ? `${result.identical.toLocaleString()} of ${result.compared.toLocaleString()} submissions are word-for-word identical.`
