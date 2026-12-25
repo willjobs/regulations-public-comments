@@ -1,23 +1,14 @@
-"""Prepare and stage featured snapshots from a reconciled discovery checkpoint."""
+"""Package, validate and stage featured snapshots."""
 
-import argparse
 import hashlib
 import html
 import json
 import re
-import sqlite3
-import time
 import zipfile
-from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
-from explorer_attachments import rows_with_attachment_text
-from prepare_explorer_snapshot import ROOT, prepare_rows
-from refresh_discovery import CURATED_IDS, DOCUMENT_ID, file_digest
-
-from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvider
+from refresh_discovery import DOCUMENT_ID
 
 MAX_FEATURED = 5
 SITE_URL = "https://willjobs.com/regulations-public-comments/"
@@ -104,28 +95,6 @@ def with_status(asset, status):
     return {**entry, "sha256": hashlib.sha256(updated).hexdigest()}, updated
 
 
-def insight_for(dataset):
-    """Describe what the analysis found, naming the sample when the records are one."""
-    records = len(dataset["records"])
-    sampled = dataset["provenance"].get("sampling") == "random"
-    groups = [message for message in dataset["messages"] if "groupId" in message]
-    if groups:
-        repeated = sum(len(message["members"]) for message in groups)
-        if sampled:
-            return f"{repeated:,} of {records:,} sampled comments share repeated wording."
-        return f"{repeated:,} comments share repeated wording across {len(groups):,} groups."
-    if dataset["topics"]:
-        topics = f"{len(dataset['topics']):,} topics identified in"
-        return (
-            f"{topics} a sample of {records:,} comments."
-            if sampled
-            else f"{topics} the published comments."
-        )
-    if sampled:
-        return f"Browse a random sample of {records:,} comments."
-    return "Browse the published comments and their posting history."
-
-
 def recently(value, now, max_age=MAX_AGE):
     try:
         return now - max_age <= datetime.fromisoformat(value) <= now
@@ -148,29 +117,6 @@ def agency_first(items, total, name, agency):
 
 def published_total(asset):
     return asset[0].get("sourceTotal", asset[0]["records"])
-
-
-def carried_assets(cached, built, listed, db):
-    """Choose earlier snapshots that still stand in for documents without a new one.
-
-    A listed document must still list every comment in its snapshot, so a withdrawn or
-    removed comment retires it. The age limit is applied when the package is loaded.
-    """
-    carried = []
-    for entry, raw in cached:
-        document = entry["document"]
-        if document in built or document not in CURATED_IDS:
-            continue
-        records = {record["id"] for record in json.loads(raw)["dataset"]["records"]}
-        if document in listed and not records <= listed[document]:
-            continue
-        if any(
-            key in records and row.get("withdrawn") not in (None, False, 0, "false", "0")
-            for key, _, row in rows_with_attachment_text(db, document)
-        ):
-            continue
-        carried.append((entry, raw))
-    return carried
 
 
 def load_package(
@@ -235,7 +181,7 @@ def encode(snapshot):
     return json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
-def package_entry(document, agency, snapshot, raw, fingerprint, insight=None):
+def package_entry(document, agency, snapshot, raw, fingerprint, insight):
     dataset = snapshot["dataset"]
     return {
         "id": document.lower(),
@@ -249,7 +195,7 @@ def package_entry(document, agency, snapshot, raw, fingerprint, insight=None):
             if "sourceTotal" in dataset["provenance"]
             else {}
         ),
-        "insight": insight or insight_for(dataset),
+        "insight": insight,
         "sha256": hashlib.sha256(raw).hexdigest(),
         "inputFingerprint": fingerprint,
         "verifiedAt": datetime.now(UTC).isoformat(),
@@ -272,116 +218,6 @@ def write_package(destination, assets):
         for entry, raw in assets:
             archive.writestr(f"featured/{entry['id']}-{entry['sha256']}.json", raw)
     temporary.replace(destination)
-
-
-def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=260):
-    deadline = time.monotonic() + seconds
-    try:
-        cached = {entry["id"]: (entry, raw) for entry, raw in load_package(prior)}
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
-        cached = {}
-    scope_entries = json.loads(scopes.read_bytes())
-    # The comment IDs each document listed this run, where it could be listed.
-    listed = {entry["id"]: set(entry["listed"]) for entry in scope_entries if "listed" in entry}
-    ordered = agency_first(
-        [entry for entry in scope_entries if not entry.get("incomplete")],
-        lambda entry: entry["total"],
-        lambda entry: entry["id"],
-        lambda entry: entry["agency"],
-    )
-
-    provider = None
-    assets = []
-    inputs_version = (
-        file_digest(Path(__file__))
-        + file_digest(ROOT / "scripts/prepare_explorer_snapshot.py")
-        + file_digest(ROOT / "scripts/explorer_attachments.py")
-        + file_digest(ROOT / "uv.lock")
-    )
-    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        for candidate in ordered:
-            document = candidate["id"]
-            key = document.lower()
-            if len(assets) == MAX_FEATURED:
-                break
-            if len(key) > 64 or not DOCUMENT_ID.fullmatch(document):
-                continue
-            stored = list(rows_with_attachment_text(db, document))
-            if len(stored) != candidate.get("sampleLimit", candidate["total"]) or not all(
-                revision and re.fullmatch(r"[A-Z0-9-]+", identifier)
-                for identifier, revision, _ in stored
-            ):
-                continue
-            # The docket status is patched in separately, so a changed or failed lookup
-            # never forces a new analysis. A failed lookup keeps the previous status.
-            inputs = {
-                name: value
-                for name, value in candidate.items()
-                if name not in ("officialStatus", "listed")
-            }
-            fingerprint = hashlib.sha256(encode([inputs_version, inputs, stored])).hexdigest()
-            previous = cached.get(key)
-            status = candidate.get("officialStatus")
-            if status and not valid_official_status(status, document):
-                status = None
-            if not status and previous:
-                status = json.loads(previous[1])["dataset"].get("officialStatus")
-            if previous and previous[0]["inputFingerprint"] == fingerprint:
-                entry, raw = with_status(previous, status)
-                assets.append(({**entry, "verifiedAt": datetime.now(UTC).isoformat()}, raw))
-                continue
-            if model_dir is None or time.monotonic() >= deadline:
-                continue
-            try:
-                if provider is None:
-                    provider = MiniLMProvider(model_dir)
-                import numpy as np
-
-                vectors = {
-                    key: np.frombuffer(vector, dtype="<f4")
-                    for key, vector in db.execute(
-                        "SELECT key, vector FROM embeddings WHERE scope = ?", (document,)
-                    )
-                }
-                snapshot = prepare_rows(
-                    document,
-                    candidate["title"],
-                    len(stored),
-                    [row for _, _, row in stored],
-                    provider,
-                    reconciled=True,
-                    source_total=candidate["total"] if "sampleLimit" in candidate else None,
-                    posted_counts=candidate.get("postedCounts"),
-                    cache=vectors,
-                    cancelled=lambda: time.monotonic() >= deadline,
-                )
-                if summary := candidate.get("officialSummary"):
-                    snapshot["dataset"]["officialSummary"] = summary
-                if status:
-                    snapshot["dataset"]["officialStatus"] = status
-                raw = encode(snapshot)
-            except AnalysisCancelled:
-                continue
-            except (ValueError, RuntimeError, OSError, ImportError) as error:
-                print(f"Skipped featured scope {document} ({type(error).__name__}).")
-                continue
-            if len(raw) > MAX_SNAPSHOT:
-                continue
-            assets.append(
-                (package_entry(document, candidate["agency"], snapshot, raw, fingerprint), raw)
-            )
-        # Documents without a new snapshot keep their earlier one in any remaining places.
-        built = {entry["document"] for entry, _ in assets}
-        carried = carried_assets(cached.values(), built, listed, db)
-    if carried := carried[: MAX_FEATURED - len(assets)]:
-        assets = agency_first(
-            assets + carried,
-            published_total,
-            lambda asset: asset[0]["document"],
-            lambda asset: asset[0]["agency"],
-        )
-    write_package(destination, assets)
-    print(f"Prepared {len(assets)} automatic featured snapshots.")
 
 
 def analysis_page(entry):
@@ -412,7 +248,11 @@ def analysis_page(entry):
 
 
 def stage(package, public, **limits):
-    assets = load_package(package, **limits)
+    stage_assets(load_package(package, **limits), public)
+
+
+def stage_assets(assets, public):
+    """Write the snapshots, their link pages and the feed for loaded package assets."""
     if not assets:
         return
     directory = public / "featured"
@@ -438,26 +278,3 @@ def stage(package, public, **limits):
             }
         )
     )
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    subcommands = parser.add_subparsers(dest="command", required=True)
-    prepare = subcommands.add_parser("prepare")
-    prepare.add_argument("database", type=Path)
-    prepare.add_argument("scopes", type=Path)
-    prepare.add_argument("prior", type=Path)
-    prepare.add_argument("destination", type=Path)
-    prepare.add_argument("--model-dir", type=Path)
-    publish = subcommands.add_parser("stage")
-    publish.add_argument("package", type=Path)
-    publish.add_argument("public", type=Path)
-    args = parser.parse_args()
-    if args.command == "prepare":
-        prepare_package(args.database, args.scopes, args.model_dir, args.prior, args.destination)
-    else:
-        stage(args.package, args.public)
-
-
-if __name__ == "__main__":
-    main()

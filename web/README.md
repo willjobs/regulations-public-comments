@@ -35,7 +35,7 @@ Open the key-free example and start in **Overview** to see submission volume and
 Use **Share** in the dataset header to copy a link to the current view, filters, chart settings, and search. Recipients can open a matching saved collection or download the records from Regulations.gov. The Explorer flags record differences that may affect linked selections. To share the records themselves, download JSON and send the file for the recipient to import.
 
 Published snapshots show their source, collection date and coverage under **About this dataset**.
-The scheduled refresh fetches mirrored public attachment files and combines extracted attachment text with the submitted text for discovery and featured analyses. Use the [attachment download examples](../docs/examples.md#how-do-i-download-comment-attachments) to save the files yourself. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
+The daily discovery refresh fetches mirrored public attachment files and combines extracted attachment text with the submitted text for its rankings. Use the [attachment download examples](../docs/examples.md#how-do-i-download-comment-attachments) to save the files yourself. Browsing, exact search and export work without the Python runtime. **Enable Smart search** loads the local model and builds a search index in the browser.
 
 ## Data and recovery
 
@@ -66,7 +66,9 @@ The homepage reads optional `discovery.json` and `featured.json` files relative 
 Explorer base URL. Use synthetic fixtures for local UI testing. Featured assets load
 individually on demand and the loader verifies the manifest checksum before opening them.
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
-for feed generation, automatic snapshots and artifact recovery.
+for feed generation and recovery, and [Library](../docs/explorer-launch.md#library) for how featured analyses are
+chosen, built weekly, verified against Regulations.gov, added and rolled back. The daily feed supplies the recent
+docket highlights only. It publishes no featured analyses.
 
 The home page shows one featured analysis and a grid of all of them, whose titles also work in a new tab.
 Past eight, the grid can be filtered and expanded. Only the featured snapshot is downloaded.

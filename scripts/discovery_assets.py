@@ -48,42 +48,52 @@ def validate_feed(raw):
     return feed
 
 
-def restore(directory, feed_path):
+def trusted_artifacts(name, workflow_file, events, max_size):
+    """Yield retained artifacts from completed master runs of one workflow, newest first."""
     repo = os.environ["GITHUB_REPOSITORY"]
-    run = os.environ["GITHUB_RUN_ID"]
-    endpoints = json.loads(github(f"repos/{repo}/actions/artifacts?name={ARTIFACT}&per_page=100"))[
+    current = os.environ["GITHUB_RUN_ID"]
+    artifacts = json.loads(github(f"repos/{repo}/actions/artifacts?name={name}&per_page=100"))[
         "artifacts"
     ]
-    endpoints.sort(key=lambda artifact: artifact["created_at"], reverse=True)
-    workflow = json.loads(github(f"repos/{repo}/actions/workflows/docs.yml"))["id"]
-    unusable = False
-    for artifact in endpoints:
-        if artifact["expired"] or artifact["size_in_bytes"] > MAX_CHECKPOINT:
+    if not artifacts:
+        return
+    artifacts.sort(key=lambda artifact: artifact["created_at"], reverse=True)
+    workflow = json.loads(github(f"repos/{repo}/actions/workflows/{workflow_file}"))["id"]
+    for artifact in artifacts:
+        if artifact["expired"] or artifact["size_in_bytes"] > max_size:
             continue
         run_id = artifact["workflow_run"]["id"]
-        if str(run_id) == run or artifact["workflow_run"]["head_branch"] != "master":
+        if str(run_id) == current or artifact["workflow_run"]["head_branch"] != "master":
             continue
         previous = json.loads(github(f"repos/{repo}/actions/runs/{run_id}"))
         if (
             previous["status"] != "completed"
             or previous["workflow_id"] != workflow
-            or previous["event"] not in {"schedule", "workflow_dispatch"}
+            or previous["event"] not in events
             or previous["head_repository"]["full_name"] != repo
             or previous["head_branch"] != "master"
         ):
             continue
+        yield artifact["id"], previous["id"]
+
+
+def artifact_archive(artifact_id):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    raw = github(f"repos/{repo}/actions/artifacts/{artifact_id}/zip")
+    return zipfile.ZipFile(io.BytesIO(raw))
+
+
+def restore(directory, feed_path):
+    unusable = False
+    for artifact_id, run_id in trusted_artifacts(
+        ARTIFACT, "docs.yml", {"schedule", "workflow_dispatch"}, MAX_CHECKPOINT
+    ):
         try:
-            raw = github(f"repos/{repo}/actions/artifacts/{artifact['id']}/zip")
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with artifact_archive(artifact_id) as archive:
                 manifest_raw = read_member(archive, "state/manifest.json", 4096)
                 manifest = json.loads(manifest_raw)
                 corpus = read_member(archive, "state/discovery.sqlite3", MAX_CHECKPOINT)
                 feed_raw = read_member(archive, "discovery.json", MAX_FEED)
-                package = (
-                    read_member(archive, "featured.zip", MAX_FEATURED_PACKAGE)
-                    if "featured.zip" in archive.namelist()
-                    else None
-                )
             feed = validate_feed(feed_raw)
             if (
                 manifest["schemaVersion"] != 1
@@ -109,9 +119,7 @@ def restore(directory, feed_path):
                 database.replace(directory / database.name)
             (directory / "manifest.json").write_bytes(manifest_raw)
             feed_path.write_bytes(feed_raw)
-            if package is not None:
-                (feed_path.parent / "featured.zip").write_bytes(package)
-            print(f"Restored discovery checkpoint from run {previous['id']}.")
+            print(f"Restored discovery checkpoint from run {run_id}.")
             return
         except (
             OSError,
@@ -122,13 +130,13 @@ def restore(directory, feed_path):
             subprocess.SubprocessError,
         ):
             unusable = True
-            print(f"Skipping unusable discovery artifact {artifact['id']}.")
+            print(f"Skipping unusable discovery artifact {artifact_id}.")
     if unusable:
         raise ValueError("No valid checkpoint remains among the retained discovery artifacts")
     print("No retained valid checkpoint was found.")
 
 
-def verify_upload(directory, feed, featured_package):
+def verify_upload(directory, feed):
     """Verify artifact size and attachment screening before upload."""
     database = directory / "discovery.sqlite3"
     manifest = directory / "manifest.json"
@@ -137,8 +145,6 @@ def verify_upload(directory, feed, featured_package):
         (manifest, 4096),
         (feed, MAX_FEED),
     )
-    if featured_package.is_file():
-        files += ((featured_package, MAX_FEATURED_PACKAGE),)
     if any(path.stat().st_size > limit for path, limit in files):
         raise ValueError("Discovery artifact exceeds its restore size limits")
     with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
@@ -162,34 +168,41 @@ def verify_upload(directory, feed, featured_package):
                 raise ValueError("Discovery artifact contains unscreened attachment text")
 
 
+def download(url, destination, limit):
+    """Fetch a file from the published site. Return False when it is not published."""
+    response = subprocess.check_output(
+        [
+            "curl",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--max-time",
+            "60",
+            "--max-filesize",
+            str(limit),
+            "--output",
+            str(destination),
+            "--write-out",
+            "%{http_code}",
+            "--",
+            url,
+        ],
+        timeout=65,
+    )
+    if response == b"404":
+        return False
+    if response != b"200" or destination.stat().st_size > limit:
+        raise ValueError(f"Could not verify the currently published file at {url}")
+    return True
+
+
 def previous_feed(destination, url):
     """Carry the feed forward on a code deployment after checkpoint expiry."""
     with tempfile.TemporaryDirectory() as directory:
         downloaded = Path(directory) / "discovery.json"
-        response = subprocess.check_output(
-            [
-                "curl",
-                "--silent",
-                "--show-error",
-                "--proto",
-                "=https",
-                "--max-time",
-                "20",
-                "--max-filesize",
-                str(MAX_FEED),
-                "--output",
-                str(downloaded),
-                "--write-out",
-                "%{http_code}",
-                "--",
-                url,
-            ],
-            timeout=25,
-        )
-        if response == b"404":
+        if not download(url, downloaded, MAX_FEED):
             return
-        if response != b"200":
-            raise ValueError("Could not verify the currently published discovery feed")
         raw = downloaded.read_bytes()
         validate_feed(raw)
         destination.write_bytes(raw)
@@ -287,7 +300,6 @@ def main():
     upload = subcommands.add_parser("verify-upload")
     upload.add_argument("directory", type=Path)
     upload.add_argument("feed", type=Path)
-    upload.add_argument("featured_package", type=Path)
     previous = subcommands.add_parser("previous-feed")
     previous.add_argument("destination", type=Path)
     previous.add_argument("url")
@@ -297,7 +309,7 @@ def main():
     if args.command == "restore":
         restore(args.directory.resolve(), args.feed)
     elif args.command == "verify-upload":
-        verify_upload(args.directory, args.feed, args.featured_package)
+        verify_upload(args.directory, args.feed)
     elif args.command == "previous-feed":
         previous_feed(args.destination, args.url)
     else:

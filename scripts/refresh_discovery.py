@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import heapq
 import json
 import math
 import os
@@ -25,7 +24,6 @@ from explorer_attachments import (
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._config import API_BASE, FILTER_TIME_ZONE
 from regulations_public_comments._errors import InvalidResponseError, PaginationError
-from regulations_public_comments._official_summary import official_summary
 from regulations_public_comments._pagination import iter_header_pages
 from regulations_public_comments._validation import detail_resource, search_page
 from regulations_public_comments.analytics import comments_from_rows, group_similar_comments
@@ -41,26 +39,11 @@ CATEGORIES = ("active", "emerging", "repeated", "diverse")
 PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
 MAX_SCOPE = 3000
+# The most records that a published snapshot holds. The library builder imports it.
 CURATED_SAMPLE = 500
-# Newly unavailable details that one run may replace, and how long before asking for one again.
-SUBSTITUTION_CAP = 10
-UNAVAILABLE_RETRY = timedelta(days=7)
 MAX_RULE_TITLE = 500
-CURATED_DOCUMENTS = (
-    ("APHIS-2026-1387-0001", "APHIS", "Herbicide-resistant MON 96012 cotton", "09000064b959dc0b"),
-    ("BLM-2026-0001-0001", "BLM", "Grazing administration regulations", "09000064b92d0aa0"),
-    ("ICEB-2026-0100-0001", "ICEB", "Optional Practical Training fees", "09000064b9651f17"),
-    (
-        "NOAA-NMFS-2026-0496-0005",
-        "NOAA",
-        "South Atlantic exempted fishing permits",
-        "09000064b91abd56",
-    ),
-)
-CURATED_IDS = frozenset(document for document, *_ in CURATED_DOCUMENTS)
-CURATED_PLACEHOLDERS = ", ".join("?" for _ in CURATED_IDS)
 MAX_CHECKPOINT = 300_000_000
-# Reserve space under the artifact limit for the featured package, feed and ZIP overhead.
+# Reserve space under the artifact limit for the feed and ZIP overhead.
 MAX_CHECKPOINT_DB = 270_000_000
 
 
@@ -212,32 +195,6 @@ def posted_counts(headers):
     return [[day, count] for day, count in sorted(days.items())]
 
 
-def sample_headers(api, object_id, limit, listed=None):
-    """Draw a reproducible random sample from every comment header on a large document.
-
-    Returns the published total, the sampled headers and the exact daily posted counts.
-    Documents under 5,000 comments return no sample. The sample is the headers whose
-    comment IDs have the smallest SHA-256 digests, so it is stable as comments arrive.
-    Every listed comment ID is added to `listed` when it is given.
-    """
-    endpoint = f"{API_BASE}/comments"
-    parent = {"filter[commentOnId]": object_id}
-    total = search_page(api.get_request_json(endpoint, {**parent, "page[size]": 5}), endpoint, 1)[
-        "total"
-    ]
-    if total < 5000:
-        return total, [], None
-    headers = comment_headers(api, parent)
-    if len(headers) != total:
-        raise PaginationError("Curated inventory does not match the published comment total")
-    if listed is not None:
-        listed.update(row["id"] for row in headers)
-    sample = heapq.nsmallest(
-        limit, headers, key=lambda row: hashlib.sha256(row["id"].encode()).digest()
-    )
-    return total, sample, posted_counts(headers)
-
-
 def eastern_date(value):
     if not isinstance(value, str):
         return None
@@ -348,10 +305,7 @@ def schema(db):
         CREATE TABLE IF NOT EXISTS scope_progress (
             scope TEXT PRIMARY KEY, complete INTEGER NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS unavailable (
-            scope TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, checked TEXT NOT NULL,
-            PRIMARY KEY (scope, id)
-        );
+        DROP TABLE IF EXISTS unavailable;
         CREATE TABLE IF NOT EXISTS attempts (
             scope TEXT PRIMARY KEY, attempted TEXT NOT NULL
         );
@@ -566,134 +520,7 @@ def is_rate_limit(error):
     )
 
 
-def collect_sample(api, db, document, ranked):
-    """Fetch details until the sample is full, passing over comments that are unavailable.
-
-    `ranked` is in hash order and extends past the sample to provide substitutes. A detail
-    that is gone (HTTP 404 or 410) is remembered and replaced by the next comment, so the
-    sample stays deterministic. Other failures leave it incomplete for a later run.
-    """
-    cached = dict(db.execute("SELECT id, revision FROM records WHERE scope = ?", (document,)))
-    gone = {
-        key: (old, checked)
-        for key, old, checked in db.execute(
-            "SELECT id, revision, checked FROM unavailable WHERE scope = ?", (document,)
-        )
-    }
-    retry_before = (datetime.now(UTC) - UNAVAILABLE_RETRY).isoformat()
-    chosen, window, replaced, complete = [], CURATED_SAMPLE, 0, True
-    for position, row in enumerate(ranked):
-        if position >= window:
-            break
-        key, current = row["id"], revision(row)
-        known = gone.get(key)
-        if known and known[0] == current and known[1] > retry_before:
-            window += 1
-            continue
-        if cached.get(key) != current:
-            try:
-                saved = collect_one(api, db, document, row)
-            except requests.RequestException as error:
-                if is_rate_limit(error):
-                    raise
-                if getattr(error.response, "status_code", None) != 410:
-                    complete = False
-                    continue
-                saved = False
-            if not saved:
-                with db:
-                    db.execute(
-                        "INSERT OR REPLACE INTO unavailable VALUES (?, ?, ?, ?)",
-                        (document, key, current, datetime.now(UTC).isoformat()),
-                    )
-                    db.execute("DELETE FROM records WHERE scope = ? AND id = ?", (document, key))
-                if not known:
-                    replaced += 1
-                if known or replaced <= SUBSTITUTION_CAP:
-                    window += 1
-                else:
-                    complete = False
-                continue
-        with db:
-            db.execute("DELETE FROM unavailable WHERE scope = ? AND id = ?", (document, key))
-        chosen.append(key)
-    if not complete or len(chosen) != CURATED_SAMPLE:
-        return False
-    # Only a full sample retires the other details, including substitutes no longer needed.
-    cached = [key for (key,) in db.execute("SELECT id FROM records WHERE scope = ?", (document,))]
-    with db:
-        db.executemany(
-            "DELETE FROM records WHERE scope = ? AND id = ?",
-            ((document, key) for key in set(cached) - set(chosen)),
-        )
-    return True
-
-
-def refresh_curated(api, db):
-    """Reconcile featured samples while reserving part of the budget for discovery.
-
-    Each document whose comments were listed gets an entry with the listed IDs, which lets the
-    featured package keep an earlier snapshot. Entries marked incomplete are not analysed.
-    """
-    featured = []
-    cached_counts = dict(db.execute("SELECT scope, COUNT(*) FROM records GROUP BY scope"))
-    candidates = sorted(
-        CURATED_DOCUMENTS,
-        key=lambda candidate: cached_counts.get(candidate[0], 0),
-        reverse=True,
-    )
-    request_limit = api.budget.limit
-    remaining = request_limit - api.budget.used
-    api.budget.limit = request_limit - min(50, remaining)
-    try:
-        for document, agency, title, object_id in candidates:
-            gone = db.execute(
-                "SELECT COUNT(*) FROM unavailable WHERE scope = ?", (document,)
-            ).fetchone()[0]
-            listed = set()
-            try:
-                total, ranked, counts = sample_headers(
-                    api, object_id, CURATED_SAMPLE + SUBSTITUTION_CAP + gone, listed
-                )
-            except PaginationError as error:
-                print(f"Could not reconcile {document}: {error}")
-                continue
-            featured.append({"id": document, "incomplete": True, "listed": listed})
-            cached = [
-                key for (key,) in db.execute("SELECT id FROM records WHERE scope = ?", (document,))
-            ]
-            with db:
-                db.executemany(
-                    "DELETE FROM records WHERE scope = ? AND id = ?",
-                    ((document, key) for key in set(cached) - {row["id"] for row in ranked}),
-                )
-            if not ranked:
-                continue
-            if collect_sample(api, db, document, ranked):
-                featured[-1] = {
-                    "id": document,
-                    "agency": agency,
-                    "title": title,
-                    "total": total,
-                    "sampleLimit": CURATED_SAMPLE,
-                    **({"postedCounts": counts} if counts is not None else {}),
-                    "listed": listed,
-                }
-    except BudgetExceeded:
-        pass
-    except requests.RequestException as error:
-        print(f"Curated refresh interrupted ({type(error).__name__}).")
-        if is_rate_limit(error):
-            request_limit = api.budget.used
-    finally:
-        api.budget.limit = request_limit
-    for scope in featured:
-        unavailable = db.execute("SELECT id FROM unavailable WHERE scope = ?", (scope["id"],))
-        scope["listed"] = sorted(scope["listed"] - {key for (key,) in unavailable})
-    return featured
-
-
-def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featured_scopes=None):
+def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
     schema(db)
     today_iso = today.isoformat()
     total_limit = api.budget.limit
@@ -725,19 +552,13 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
             "topic_runs",
             "scope_progress",
         ):
-            db.execute(
-                f"DELETE FROM {table} WHERE scope NOT IN (SELECT id FROM scopes) "
-                f"AND scope NOT IN ({CURATED_PLACEHOLDERS})",
-                tuple(CURATED_IDS),
-            )
+            db.execute(f"DELETE FROM {table} WHERE scope NOT IN (SELECT id FROM scopes)")
     entries = []
     existing = dict(
         db.execute(
-            f"""SELECT records.scope, COALESCE(scope_progress.complete, 0)
+            """SELECT records.scope, COALESCE(scope_progress.complete, 0)
            FROM records LEFT JOIN scope_progress ON scope_progress.scope = records.scope
-           WHERE records.scope NOT IN ({CURATED_PLACEHOLDERS})
-           GROUP BY records.scope""",
-            tuple(CURATED_IDS),
+           GROUP BY records.scope"""
         )
     )
     incomplete = {scope for scope, complete in existing.items() if not complete}
@@ -769,7 +590,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
                 "INSERT OR REPLACE INTO attempts VALUES (?, ?)",
                 (candidate["id"], datetime.now(UTC).isoformat()),
             )
-            if not total and candidate["id"] not in CURATED_IDS:
+            if not total:
                 db.execute("DELETE FROM records WHERE scope = ?", (candidate["id"],))
         entry = {key: value for key, value in candidate.items() if key != "objectId"}
         entry.update(
@@ -791,8 +612,7 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
         (
             entry
             for entry in entries
-            if entry["id"] not in CURATED_IDS
-            and 0 < entry["total"] <= MAX_SCOPE
+            if 0 < entry["total"] <= MAX_SCOPE
             and (entry["total"] >= 50 or entry["recent"] or entry["id"] in cached_counts)
         ),
         key=lambda entry: (
@@ -881,13 +701,11 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
             )
         # Evict only completed corpora, and only after new records were saved.
         stored_scopes = db.execute(
-            f"""SELECT records.scope, COALESCE(scope_progress.complete, 0)
+            """SELECT records.scope, COALESCE(scope_progress.complete, 0)
                FROM records LEFT JOIN scope_progress ON scope_progress.scope = records.scope
                LEFT JOIN attempts ON attempts.scope = records.scope
-               WHERE records.scope NOT IN ({CURATED_PLACEHOLDERS})
                GROUP BY records.scope
-               ORDER BY COALESCE(scope_progress.complete, 0) ASC, attempts.attempted DESC, records.scope""",
-            tuple(CURATED_IDS),
+               ORDER BY COALESCE(scope_progress.complete, 0) ASC, attempts.attempted DESC, records.scope"""
         ).fetchall()
         if not interrupted:
             for scope, complete in stored_scopes[20:]:
@@ -904,11 +722,8 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10, featu
     refresh_attachment_text(
         db,
         [
-            *(entry["id"] for entry in featured_scopes or () if not entry.get("incomplete")),
-            *(
-                entry["id"]
-                for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
-            ),
+            entry["id"]
+            for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
         ],
         attachment_deadline,
     )
@@ -1007,7 +822,6 @@ def main():
     parser.add_argument("--requests", type=int, default=600)
     parser.add_argument("--seconds", type=int, default=1500)
     parser.add_argument("--model-dir", type=Path)
-    parser.add_argument("--featured-scopes", type=Path)
     parser.add_argument("--topic-days", type=int, default=7)
     parser.add_argument("--topic-change", type=float, default=0.10)
     args = parser.parse_args()
@@ -1024,7 +838,6 @@ def main():
     args.state.mkdir(parents=True, exist_ok=True)
     args.feed.parent.mkdir(parents=True, exist_ok=True)
     database = args.state / "discovery.sqlite3"
-    featured_scopes = []
     with (
         closing(sqlite3.connect(database)) as db,
         DiscoveryClient(os.environ["REGULATIONS_GOV_API_KEY"], args.requests, args.seconds) as api,
@@ -1032,20 +845,6 @@ def main():
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Invalid checkpoint database")
         schema(db)
-        if args.featured_scopes:
-            featured_scopes = refresh_curated(api, db)
-            for scope in featured_scopes:
-                if scope.get("incomplete"):
-                    continue
-                document = scope["id"]
-                docket = document.rsplit("-", 1)[0]
-                try:
-                    if summary := official_summary(api.get_request_json, docket, document):
-                        scope["officialSummary"] = summary
-                    if status := official_status(api.get_request_json, docket, document):
-                        scope["officialStatus"] = status
-                except BudgetExceeded:
-                    break
         feed = refresh(
             api,
             db,
@@ -1053,7 +852,6 @@ def main():
             args.model_dir,
             topic_days=args.topic_days,
             topic_change=args.topic_change,
-            featured_scopes=featured_scopes,
         )
         compact_checkpoint(db)
         if feed["incompleteRefresh"] and args.feed.is_file():
@@ -1063,8 +861,6 @@ def main():
             f"Observed {feed['candidateCount']} candidates using {api.budget.used} requests in {time.monotonic() - started:.1f}s"
         )
     write_json(args.feed, feed)
-    if args.featured_scopes:
-        write_json(args.featured_scopes, featured_scopes)
     write_json(
         args.state / "manifest.json",
         {

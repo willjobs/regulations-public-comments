@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [master]
+  # Deploy the library as soon as its build finishes, including a partial one.
+  workflow_run:
+    workflows: [Explorer library]
+    types: [completed]
+    branches: [master]
   schedule:
     - cron: "24 13 * * *"
   workflow_dispatch:
@@ -24,7 +29,7 @@ jobs:
   discovery:
     if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_discovery))
     runs-on: ubuntu-latest
-    timeout-minutes: 47
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -65,30 +70,12 @@ jobs:
           uv run --no-sync python scripts/refresh_discovery.py \
             --state "$RUNNER_TEMP/discovery/state" --feed "$RUNNER_TEMP/discovery/discovery.json" \
             "${model_args[@]}" --requests "$REQUEST_BUDGET" --seconds "$TIME_BUDGET" \
-            --topic-days "$TOPIC_DAYS" --topic-change "$TOPIC_CHANGE" \
-            --featured-scopes "$RUNNER_TEMP/discovery/featured-scopes.json"
-      - name: Prepare automatic featured analyses
-        timeout-minutes: 6
-        continue-on-error: true
-        env:
-          MODEL_READY: ${{ steps.model.outcome == 'success' }}
-        run: |
-          discovery="$RUNNER_TEMP/discovery"
-          if [[ -f "$discovery/featured.zip" ]]; then
-            mv "$discovery/featured.zip" "$discovery/previous-featured.zip"
-          fi
-          model_args=()
-          if [[ "$MODEL_READY" == true ]]; then
-            model_args=(--model-dir "$RUNNER_TEMP/model")
-          fi
-          uv run --no-sync python scripts/automatic_featured.py prepare \
-            "$discovery/state/discovery.sqlite3" "$discovery/featured-scopes.json" \
-            "$discovery/previous-featured.zip" "$discovery/featured.zip" "${model_args[@]}"
+            --topic-days "$TOPIC_DAYS" --topic-change "$TOPIC_CHANGE"
       - name: Verify discovery checkpoint before upload
         run: |
           discovery="$RUNNER_TEMP/discovery"
           uv run --no-sync python scripts/discovery_assets.py verify-upload \
-            "$discovery/state" "$discovery/discovery.json" "$discovery/featured.zip"
+            "$discovery/state" "$discovery/discovery.json"
       - uses: actions/upload-artifact@v4
         with:
           name: explorer-discovery-v1
@@ -96,13 +83,16 @@ jobs:
             ${{ runner.temp }}/discovery/state/manifest.json
             ${{ runner.temp }}/discovery/state/discovery.sqlite3
             ${{ runner.temp }}/discovery/discovery.json
-            ${{ runner.temp }}/discovery/featured.zip
           retention-days: 14
           if-no-files-found: error
 
   build:
     needs: discovery
-    if: always() && (needs.discovery.result == 'success' || needs.discovery.result == 'skipped')
+    if: >-
+      always() && (needs.discovery.result == 'success' || needs.discovery.result == 'skipped')
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'skipped'
+      && github.event.workflow_run.event != 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
     permissions:
       contents: read
       actions: read
@@ -150,7 +140,7 @@ jobs:
         with:
           name: explorer-discovery-v1
           path: ${{ runner.temp }}/explorer-discovery
-      - name: Stage discovery and featured analyses
+      - name: Stage discovery and the analysis library
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,11 +157,9 @@ jobs:
           if [[ -f "$discovery/discovery.json" ]]; then
             install -D -m 644 "$discovery/discovery.json" web/public/discovery.json
           fi
-          if [[ -f "$discovery/featured.zip" ]]; then
-            uv run --no-sync python scripts/automatic_featured.py stage "$discovery/featured.zip" web/public
-          else
-            uv run --no-sync python scripts/discovery_assets.py featured web/public
-          fi
+          library="$RUNNER_TEMP/explorer-library/featured.zip"
+          uv run --no-sync python scripts/library_assets.py restore "$library"
+          uv run --no-sync python scripts/library_assets.py stage "$library" web/public
       - name: Build Explorer with the repository wheel
         working-directory: web
         run: npm run build

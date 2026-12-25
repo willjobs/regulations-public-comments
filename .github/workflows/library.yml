@@ -1,0 +1,70 @@
+name: Explorer library
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - library/dockets.json
+      - scripts/build_library.py
+      - scripts/library_text.py
+      - scripts/library_topics.py
+      - scripts/refresh_library.py
+  schedule:
+    - cron: "17 2 * * 6"
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        description: Ignore the stored library and build from nothing
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: explorer-library-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  library:
+    if: github.repository == 'willjobs/regulations-public-comments' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra analytics --extra inference
+      - name: Restore the published library
+        if: ${{ !inputs.rebuild }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync python scripts/library_assets.py restore "$RUNNER_TEMP/library/featured.zip"
+      - name: Prepare pinned embedding model
+        run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
+      - name: Refresh the library
+        # Ends before the job limit so that the upload still runs.
+        timeout-minutes: 320
+        env:
+          REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
+          REQUEST_BUDGET: ${{ vars.EXPLORER_LIBRARY_REQUESTS || '3500' }}
+          HOURLY_REQUESTS: ${{ vars.EXPLORER_LIBRARY_HOURLY_REQUESTS || '800' }}
+          TIME_BUDGET: ${{ vars.EXPLORER_LIBRARY_SECONDS || '16200' }}
+        run: |
+          uv run --no-sync python scripts/refresh_library.py "$RUNNER_TEMP/library/featured.zip" \
+            --model-dir "$RUNNER_TEMP/model" --requests "$REQUEST_BUDGET" \
+            --hourly "$HOURLY_REQUESTS" --seconds "$TIME_BUDGET"
+      - uses: actions/upload-artifact@v4
+        # Keep the dockets that were saved, even when the run failed or timed out.
+        if: always()
+        with:
+          name: explorer-library-v1
+          path: ${{ runner.temp }}/library/featured.zip
+          retention-days: 90
+          if-no-files-found: ignore
+          overwrite: true
