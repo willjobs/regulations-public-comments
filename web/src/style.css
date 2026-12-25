@@ -690,6 +690,15 @@ button.brand:hover:enabled {
 .featured-details > p:first-child {
   margin-top: 0;
 }
+.lead-quote {
+  margin: 0 0 0.8rem;
+  overflow-wrap: anywhere;
+}
+.lead-quote blockquote {
+  margin: 0 0 0.3rem;
+  font-family: Georgia, serif;
+  font-style: italic;
+}
 .featured-analysis button,
 .module-head button {
   font-weight: 650;
@@ -834,8 +843,8 @@ a.button-link.primary:hover {
   padding: 1.3rem 0 0.65rem;
 }
 .dataset-head h1 {
-  font-size: clamp(2rem, 4.4vw, 3.6rem);
-  max-width: 28ch;
+  font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+  max-width: 40ch;
 }
 .breadcrumb,
 .source-line,
@@ -1309,7 +1318,7 @@ a.button-link.primary:hover {
   }
   .dataset-head h1 {
     margin-block: 0.15rem 0.3rem;
-    font-size: clamp(1.65rem, 6.8vw, 2.2rem);
+    font-size: clamp(1.35rem, 5.6vw, 1.75rem);
     overflow-wrap: anywhere;
   }
   .dataset-head .breadcrumb > :not(button) {
@@ -1333,8 +1342,9 @@ a.button-link.primary:hover {
   .workspace-toolbar nav button {
     text-align: center;
     min-height: var(--mobile-toolbar-tab-height);
-    font-size: clamp(0.8rem, 3.6vw, 0.875rem);
-    padding: 0.15rem;
+    min-width: 0;
+    font-size: clamp(0.72rem, 3.3vw, 0.875rem);
+    padding: 0.15rem 0;
   }
   .workspace-toolbar nav.is-compact button {
     min-height: max(48px, 3rem);

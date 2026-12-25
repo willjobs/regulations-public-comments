@@ -4,6 +4,7 @@
   import type { Dataset } from './contracts'
   import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { selectQuotes } from './quotes'
   import { analysisHref, officialDocument, plainClick } from './links'
   import {
     categories,
@@ -35,6 +36,7 @@
   let lead = $state<Dataset>()
   let leadPending = $state(false)
   let featuredLead = $derived(featured[0])
+  let leadQuote = $derived(lead ? selectQuotes(lead.records, lead.messages, lead.topics)[0] : undefined)
   let feedPending = $state(true)
   let featuredPending = $state(true)
   let featuredByDocument = $derived(new Map(featured.map((item) => [item.document, item])))
@@ -136,6 +138,14 @@
         · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
       <p>{featuredLead?.insight ?? lead?.description}</p>
+      {#if leadQuote}
+        <figure class="lead-quote">
+          <blockquote>“{leadQuote.text}”</blockquote>
+          <figcaption class="small muted">
+            Selected by rule from comments that mention personal experience. Not a summary of opinion.
+          </figcaption>
+        </figure>
+      {/if}
       {@render analysisActions(
         featuredLead?.id,
         featuredLead ? officialDocument(featuredLead.document) : lead?.source,

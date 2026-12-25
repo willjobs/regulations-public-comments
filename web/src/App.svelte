@@ -8,6 +8,9 @@
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
   import DocketSummary from './DocketSummary.svelte'
+  import DocketFacts from './DocketFacts.svelte'
+  import QuoteCard from './QuoteCard.svelte'
+  import { selectQuotes } from './quotes'
   import ActivityPreview from './ActivityPreview.svelte'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import { includesAttachmentText as datasetIncludesAttachmentText } from './contracts'
@@ -59,7 +62,7 @@
     topics: 'Topics and map ready',
   }
   let dataset = $state.raw<Dataset>()
-  const mobileViewNames = ['Summary', 'Dates', 'Groups', 'Topics', 'Records']
+  const mobileViewNames = ['Overview', 'Timeline', 'Wording', 'Topics', 'Comments']
   const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
   let view = $state<(typeof views)[number]>('Overview')
   let stage = $state<Stage>()
@@ -378,6 +381,9 @@
               : undefined,
         })
       : [],
+  )
+  let quotes = $derived(
+    view === 'Overview' && dataset ? selectQuotes(matched, dataset.messages, dataset.topics) : [],
   )
   let timelineBasis = $derived(dateFilter ? comparisonScope('date') : matched)
   let postedDay = $derived.by(() => {
@@ -2247,6 +2253,7 @@
             </a>
           </p>
         {/if}
+        {#if dataset.origin === 'snapshot'}<DocketFacts {dataset} />{/if}
         {#if dataset.officialSummary}<DocketSummary summary={dataset.officialSummary} />{/if}
         <p class="provenance">
           <span class="provenance-dot" aria-hidden="true"></span>
@@ -2273,38 +2280,41 @@
           <details class="dataset-details">
             <summary>About this dataset</summary>
             <p class="small muted">{dataset.description}</p>
+            {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
+              <p>
+                This collects current public comments on this document only, up to 100,000 records.
+                {#if snapshotTotal !== undefined}
+                  The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
+                {:else}
+                  The current total is unavailable.
+                {/if}
+                A personal API key is required. Large collections can take time and use substantial quota and storage.
+              </p>
+              <label class="check">
+                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+              </label>
+              <div class="controls">
+                <button
+                  class="primary"
+                  disabled={!key || key === 'DEMO_KEY' || busy}
+                  onclick={() => void collect()}
+                >
+                  Confirm collection
+                </button>
+                {#if !hasPersonalKey}
+                  <button onclick={connectPersonalKey}>Connect API key</button>
+                {/if}
+                <button onclick={() => (latestScope = false)}>Keep browsing</button>
+              </div>
+            {:else if dataset.origin === 'snapshot' && dataset.source && !request}
+              <button
+                disabled={busy}
+                onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}
+              >
+                Get latest comments for this document
+              </button>
+            {/if}
           </details>
-        {/if}
-        {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
-          <p>
-            This collects current public comments on this document only, up to 100,000 records.
-            {#if snapshotTotal !== undefined}
-              The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
-            {:else}
-              The current total is unavailable.
-            {/if}
-            A personal API key is required. Large collections can take time and use substantial quota and storage.
-          </p>
-          <label class="check">
-            <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-          </label>
-          <div class="controls">
-            <button
-              class="primary"
-              disabled={!key || key === 'DEMO_KEY' || busy}
-              onclick={() => void collect()}
-            >
-              Confirm collection
-            </button>
-            {#if !hasPersonalKey}
-              <button onclick={connectPersonalKey}>Connect API key</button>
-            {/if}
-            <button onclick={() => (latestScope = false)}>Keep browsing</button>
-          </div>
-        {:else if dataset.origin === 'snapshot' && dataset.source && !request}
-          <button disabled={busy} onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}>
-            Get latest comments for this document
-          </button>
         {/if}
         {#if activeCollection?.preview && !busy}
           <button onclick={() => void collectMoreFromPreview()}>
@@ -2663,11 +2673,14 @@
           {#if findings[0]}
             {const headline = $derived(findings[0])}
             <section class="panel editorial-summary" aria-labelledby="overview-heading">
-              <p class="finding-context">
-                {filters.length
-                  ? `Filtered selection · ${matched.length.toLocaleString()} submissions`
-                  : (snapshotCoverage ?? (dataset.partial ? 'Partial collection' : 'In this collection'))}
-              </p>
+              {#if filters.length}
+                <p class="finding-context">
+                  Filtered selection · {matched.length.toLocaleString()}
+                  {sampled}submissions
+                </p>
+              {:else if dataset.origin !== 'snapshot'}
+                <p class="finding-context">{dataset.partial ? 'Partial collection' : 'In this collection'}</p>
+              {/if}
               <h2 id="overview-heading" tabindex="-1">{headline.text}</h2>
               {#if headline.excerpt}<blockquote>“{headline.excerpt}”</blockquote>{/if}
               {#if headline.family === 'wording'}
@@ -2690,6 +2703,7 @@
               </p>
             </section>
           {/if}
+          {#if quotes.length}<QuoteCard {quotes} records={byId} />{/if}
         {/if}
         <Timeline
           records={timelineBasis}

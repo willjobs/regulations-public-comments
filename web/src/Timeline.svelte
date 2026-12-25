@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { legacyNote, postedNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
+  import { legacyNote, postedNote, sampleKind } from './coverage'
   import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
@@ -234,9 +234,6 @@
       <h2 id="activity-heading" tabindex="-1">
         {field === 'posted' ? 'When were comments posted?' : 'When were comments received?'}
       </h2>
-      {#if dataset.origin === 'snapshot'}
-        <p class="small muted">{publishedCoverage(dataset.records.length, snapshotSourceTotal(dataset))}</p>
-      {/if}
       {#if sample !== 'legacy-sample' && !totals && records.length > dated.length}
         <p class="muted">
           {records.length - dated.length}

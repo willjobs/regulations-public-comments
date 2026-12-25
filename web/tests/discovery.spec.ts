@@ -95,11 +95,11 @@ test('discovery opens a verified featured analysis and keeps it available when p
   const summary = page.getByRole('complementary', { name: 'Docket summary' })
   await expect(summary).toContainText('The agency proposes new monitoring requirements.')
   await expect(summary.getByRole('link')).toHaveAttribute('href', docketUrl)
-  await expect(page.getByRole('button', { name: /^(?:Overview|Summary)$/ })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   )
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await expect(page.locator('.record .original').first()).toHaveText(
     "A resident's view § 110. It’s important.",
   )
@@ -120,6 +120,7 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await expect(page).toHaveURL(/featured=water/)
   await page.reload()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
+  await page.getByText('About this dataset', { exact: true }).click()
   await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
   await expect(page.getByRole('button', { name: 'Confirm collection' })).toBeDisabled()
   await expect(page.getByText(/The snapshot recorded 6,452 public comments/)).toBeVisible()

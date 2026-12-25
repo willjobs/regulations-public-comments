@@ -29,14 +29,14 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.getByRole('button', { name: /View 16 submissions/ }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeFocused()
   await expect(page.getByText('SAMPLE-001', { exact: true }).first()).toBeVisible()
-  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('button', { name: /^2025-04-06: 5 total/ }).click()
   await expect(page.getByRole('button', { name: /^2025-04-06: 5 total/ })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
   await expect(page.getByRole('button', { name: /^2025-04-05: 4 total/ })).toBeVisible()
-  await page.getByRole('button', { name: /^(?:Repeated wording|Groups)$/ }).click()
+  await page.getByRole('button', { name: /^(?:Repeated wording|Wording)$/ }).click()
   const group = page.getByRole('button', { name: /require a 60-day notice.*2 · 40%/ })
   await group.click()
   await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
@@ -81,7 +81,7 @@ test('desktop analytical views, synchronized filters, original records, and down
     .getByLabel('Active filters', { exact: true })
     .getByRole('button', { name: 'Clear filters' })
     .click()
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await page.getByRole('button', { name: 'bill assistance', exact: true }).click()
   await expect(
     page.getByText(/4 ranked example submissions · 3 results with similar wording grouped/),
@@ -319,7 +319,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   await page.reload()
   await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await expect(
     page.getByLabel('Search mode').getByRole('option', { name: /Keyword expression/ }),
   ).toHaveCount(1, { timeout: 30_000 })
@@ -351,11 +351,11 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
   expect(fetched.filter((value) => value === id(1))).toHaveLength(1)
   await expect(page.getByRole('heading', { name: 'Original comments' })).toBeVisible()
   await expect(page.getByLabel('Search mode')).toHaveValue('fts')
-  await page.getByRole('button', { name: /^(?:Overview|Summary)$/ }).click()
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await expect(
     page.getByText('2 of 2 comments with inline text belong to a repeated-wording group.'),
   ).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -364,7 +364,7 @@ test('actual wheel handles key rejection, 429, persisted restart and missing det
     if (request.url().endsWith('model_quantized.onnx')) modelTransfers.push(request.url())
   })
   await page.reload()
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await expect(page.getByLabel('Search mode').getByRole('option', { name: 'Smart search' })).toBeEnabled({
     timeout: 40_000,
   })
@@ -383,7 +383,7 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   const corpus = await readFile('../examples/analytics/synthetic.json')
   const input = page.locator('input[type=file]')
   await input.setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: corpus })
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   const mode = page.getByLabel('Search mode')
   await expect(mode.getByRole('option', { name: /Keyword expression/ })).toHaveCount(1, { timeout: 30_000 })
   await mode.selectOption('fts')
@@ -430,7 +430,7 @@ test('mobile imports preserve attachments and empty datasets', async ({ page }, 
   })
   await expect(page.getByText(/Metadata only/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/1\s*comments? with attachments/)
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await page.getByRole('button', { name: /^Filters(?: · \d+)?$/ }).click()
   await page.getByRole('combobox', { name: 'Attachments', exact: true }).selectOption('yes')
   await page.getByRole('button', { name: /^View .* submissions?$/ }).click()
@@ -530,7 +530,7 @@ test('a stalled or cancelled model leaves keyword browsing usable', async ({ pag
       buffer: Buffer.from(JSON.stringify([{ id: 'local-1', text: 'Glacial sediment monitoring.' }])),
     })
     await expect(page.getByText('Loading the local language model')).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+    await page.getByRole('button', { name: 'Comments', exact: true }).click()
     await page.getByLabel('Search mode').selectOption('fts')
     await page.getByLabel('Search inline text').fill('sediment AND monitoring')
     await expect(page.getByText('local-1', { exact: true })).toBeVisible()
@@ -714,7 +714,7 @@ test('local imports survive skip navigation and history traversal', async ({ pag
     location.hash = 'main'
   })
   await expect(page).toHaveURL(/#main$/)
-  await page.getByRole('button', { name: /^(?:Comments|Records)$/ }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await page.goBack()
   await expect(title).toBeVisible()
   await page.goForward()
@@ -963,18 +963,18 @@ test('portrait findings open the exact supporting records', async ({ page }) => 
   await page.getByRole('button', { name: 'View 5 submissions posted on Apr 6' }).click()
   await expect(page.getByText('5 of 40 loaded records')).toBeVisible()
   await page.goto('./?data=example&view=comments&q=libraries&mode=exact')
-  await page.getByRole('button', { name: 'Summary', exact: true }).click()
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeFocused()
   await page.getByRole('button', { name: /Read 16 submissions in the largest group/ }).click()
   await expect(page.getByText('16 of 40 loaded records')).toBeVisible()
   await expect(page.getByLabel('Search inline text')).toHaveValue('')
   await page.goBack()
-  await expect(page.getByRole('button', { name: 'Summary', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   )
   await expect(page.getByRole('heading', { name: /30 of 37 submissions/ })).toBeInViewport()
-  for (const name of ['Summary', 'Dates', 'Groups', 'Topics', 'Records']) {
+  for (const name of ['Overview', 'Timeline', 'Wording', 'Topics', 'Comments']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)

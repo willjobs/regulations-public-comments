@@ -29,6 +29,8 @@ export interface Topic {
   id: string
   keywords: string[]
   color: string
+  /** Comment IDs nearest the topic centre, when the snapshot records them. */
+  examples?: string[]
 }
 
 export interface OfficialSummary {
