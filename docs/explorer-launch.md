@@ -181,18 +181,37 @@ holds up to 60 entries.
 
 **Explorer library** runs on Saturdays at 02:17 UTC, on demand, and when `library/dockets.json` or
 the library scripts change on `master`. It restores the published package and runs
-`scripts/refresh_library.py`, which calls the builder one docket at a time and saves after each.
+`scripts/refresh_library.py`.
 
 - A new or changed docket is built from the archive. An unchanged one is reused, which renews
-  its age without changing its collection date. The package is saved after each docket.
-- New dockets go first, then those confirmed longest ago, so a run that is cut short resumes
-  with the dockets that have waited.
+  its age without changing its collection date.
+- Dockets are built in parallel, each in its own process with one model thread and one numeric
+  thread. There is one process for each CPU, or fewer when there is less than 3 GB of free memory
+  for each. Only the parent writes the package, and it saves after every docket. A failed or
+  killed process fails only its docket. The processes are started without credentials.
+- New dockets go first, then those confirmed longest ago, and the largest first among those
+  confirmed on the same day.
+- No docket is started unless its estimated time fits within `--minutes` (300 in the workflow),
+  except early in the run. At that limit, dockets still building are stopped. The run summary
+  lists what was deferred. A deferred docket keeps any earlier analysis, and the next run takes
+  it up: wait for Saturday, or dispatch **Explorer library** again with **Ignore the stored
+  library** off. The workflow does not dispatch itself.
 - Comments that the archive marks withdrawn are dropped. The workflow does not check comments
   against Regulations.gov.
 - With the API key, a few requests add the agency summary and comment status to each docket. A
   failed lookup keeps the earlier values and never fails a docket. No key is needed to build.
 - A docket that fails keeps its earlier entry. The run summary lists failed dockets. The refresh
-  step stops after 210 minutes, and what it saved is kept, so dispatch it again to finish.
+  step is stopped after 320 minutes and the job after 350. What was saved is kept.
+
+A stored analysis is reused while the docket's entry and archive listing are unchanged, along
+with the library analysis, topic, duplicate and embedding model versions. Code and dependency
+changes alone rebuild nothing. Bump `LIBRARY_ANALYSIS_VERSION` in `scripts/build_library.py`
+with any change to what the analysis or the screening of comments puts out, including one that a
+dependency upgrade brings. To rebuild without a version change, dispatch the workflow with
+**Ignore the stored library**.
+
+A first build of the 15 listed dockets, about 300,000 comments, is estimated at about an hour on
+a four-CPU runner. A run that reuses every docket takes minutes.
 
 An entry expires 45 days after it was last confirmed against the archive, so a docket that keeps
 failing eventually leaves the site.
@@ -241,7 +260,8 @@ signature removed. Embeddings cover one representative of each group and every u
 
 A comment with an apparent email address or phone number is counted but never quoted, listed or
 linked. `fullAnalysis.countedOnly` says how many there are. The snapshot records are a random
-sample of up to 500 of the other comments, shown with their submitted text.
+sample of up to 500 of the other comments, shown with their submitted text apart from recognized
+signatures.
 
 - A group's `representative` is `{"id", "text", "posted"}` from a member without contact details.
   A group with no such member gets `{"sharedWording": true, "text"}`: the longest run of whole
@@ -250,9 +270,17 @@ sample of up to 500 of the other comments, shown with their submitted text.
 - Topic `examples` come only from comments without contact details and can be empty.
 - A topic keyword must occur in at least five distinct messages.
 
-### Signature rule
+### Signatures
 
-Signatures are only looked for in the last 400 characters. One starts at a closing such as
+Published text (records, group representatives, shared wording and topic examples) has a
+recognized trailing signature replaced with `[signature removed]`. A closing such as
+"Sincerely," stays. The official record linked from each comment has the full text. The rule in
+`hide_signature` looks at the last 400 characters for a name, title, organization or place after
+a closing, a place that ends the comment after a name, or a short name on its own last line. It
+leaves a signature when unsure, so names remain in some comments. The web app leaves the mark out
+of excerpts, search and wording comparisons.
+
+The analysis removes signatures with a separate rule. Signatures are only looked for in the last 400 characters. One starts at a closing such as
 "Sincerely," or "Thank you.", or at the sentence or line that holds a contact detail or a state
 name and ZIP code. What follows may hold at most 40 words and no ordinary prose (common words
 such as "the", "not" or "please", or four lowercase words in a row). One exception covers street
@@ -281,15 +309,14 @@ Limitations:
 - Only inline comment text is analyzed. Attachments are not read.
 - The contact screen looks for email addresses and North American phone number formats. Other
   forms, such as "name at example dot com" or digits without separators, are not detected.
-- Comments without contact details are published as submitted, including any name or address
-  their writers put in them.
+- Comments without contact details are published as submitted apart from recognized signatures,
+  including names or places their writers put elsewhere in them.
 - Much of a docket can fall outside every topic.
 - Similar wording does not show who wrote a comment or whether submissions were coordinated.
 - The archive can lag behind Regulations.gov. Comments it marks withdrawn are dropped, and the
   workflow does not check for later withdrawals.
 
 A docket is rejected if more than 0.1% of its archive files cannot be read. A failed docket
-keeps its previous entry. An unchanged listing, builder and docket entry reuse the previous
-analysis. A package holds up to 60 analyses and its entries expire 45 days after they were
+keeps its previous entry. A package holds up to 60 analyses and its entries expire 45 days after they were
 last confirmed. `scripts/library_assets.py stage PACKAGE web/public` stages one the way the workflow
 does.
