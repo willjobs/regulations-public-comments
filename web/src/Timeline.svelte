@@ -368,7 +368,7 @@
               class="bar"
               aria-pressed={overlapsSelection(bin.start, bin.end)}
               title={label}
-              aria-label={`${label} (${dateLabel(bin.start)})`}
+              aria-label={`${label}. ${dateLabel(bin.start)}`}
               onclick={() => select(bin.start, bin.end)}
             >
               {#each legend as item (item.id)}

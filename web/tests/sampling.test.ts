@@ -153,6 +153,18 @@ describe('sampled snapshots', () => {
     expect(screen.queryByText(/Sample of/)).toBeNull()
   })
 
+  test('names each ticked bar with its visible date outside any parentheses', () => {
+    resizeObserver()
+    const { container } = timeline(readSnapshot(snapshot('random')))
+    const ticked = [...container.querySelectorAll('button.bar')].filter((bar) => bar.querySelector('small'))
+    expect(ticked.length).toBeGreaterThan(0)
+    // Accessibility checkers ignore parenthesised parts of a name.
+    for (const bar of ticked)
+      expect(bar.getAttribute('aria-label')!.replace(/\([^()]*\)/g, '')).toContain(
+        bar.querySelector('small')!.textContent,
+      )
+  })
+
   test('shows no daily activity for an older sample', () => {
     resizeObserver()
     const dataset = readSnapshot(snapshot(undefined))
