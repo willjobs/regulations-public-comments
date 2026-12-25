@@ -3,7 +3,8 @@
   import type { CommentRecord, FullAnalysis, FullGroup, Message } from './contracts'
   import { formatCommentText } from './comment-text'
   import { comments, dateRange, fullCommentRecord, share } from './full'
-  import { commentExcerpt, percent } from './selectors'
+  import { distinctExcerpts } from './excerpt'
+  import { percent } from './selectors'
   import CommentCard from './Record.svelte'
   import Variations from './Variations.svelte'
 
@@ -14,7 +15,9 @@
     open = $bindable(),
     page = $bindable(0),
     filterGroup,
+    context,
   }: {
+    context: string[]
     full: FullAnalysis
     records: Map<string, CommentRecord>
     messages: Message[]
@@ -52,6 +55,13 @@
       : full.groups,
   )
 
+  let quotes = $derived(
+    distinctExcerpts(
+      rows.map((group) => group.representative?.text),
+      context,
+    ),
+  )
+
   function members(group: Row) {
     return (group.shown ?? sampleGroups.get(group.id)?.members ?? []).flatMap((id) => records.get(id) ?? [])
   }
@@ -73,12 +83,11 @@
 </p>
 {#if !full.groups.length}<p class="empty">No groups of closely matching wording were found.</p>{/if}
 <div class="ranked">
-  {#each rows as group (group.id)}
+  {#each rows as group, position (group.id)}
     {const expanded = $derived(open === group.id)}
     <button class="rank-row" aria-expanded={expanded} onclick={() => void toggle(group.id)}>
       <span>
-        {#if group.representative}“{commentExcerpt(group.representative.text)}”{:else}Group with no example
-          text{/if}
+        {#if group.representative}{quotes[position]}{:else}Group with no example text{/if}
         {#if group.count}<small class="group-dates">{dateRange(group.firstPosted, group.lastPosted)}</small>
         {:else}<small class="group-dates">Smaller group, not among the largest</small>{/if}
       </span>

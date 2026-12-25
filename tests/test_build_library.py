@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -443,7 +444,8 @@ def test_contact_comments_are_counted_and_never_published():
     snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
     dataset = snapshot["dataset"]
     full = dataset["fullAnalysis"]
-    assert full["comments"] == full["analyzed"] == len(rows)
+    # The three pointers to a file are counted but not compared.
+    assert full["comments"] == len(rows) == full["analyzed"] + 3
     assert full["countedOnly"] == len(hidden) == 22
     assert full["attachmentOnly"] == {"submissions": 3}
     published = json.dumps(snapshot)
@@ -464,7 +466,7 @@ def test_contact_comments_are_counted_and_never_published():
         assert all(set(example) == {"id", "text"} for example in topic["examples"])
         assert not any(word.startswith("attach") for word in topic["keywords"])
     total = sum(topic["submissions"] for topic in topics)
-    assert total + full["unassigned"]["submissions"] + 3 == full["analyzed"]
+    assert total + full["unassigned"]["submissions"] == full["analyzed"]
 
 
 def test_a_contact_free_member_represents_its_group():
@@ -511,3 +513,113 @@ def test_keywords_need_support_in_several_messages():
     first, second = library_topics.topic_keywords(texts, [range(6), range(6, 12)])
     assert first == ["orchard flooding"] and any("harbor" in word for word in second)
     assert not any("zelda" in word for word in first)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Write from 12 Nowhere Lane, please.",
+        "I live at 475 N.E. Example Dr and object.",
+        "475 N.E. EXAMPLE DRIVE, SUITE 210",
+        "111 W. 70th St.",
+        "at 123 main street, apt 4",
+        "PO Box 125",
+        "P.O. Box 3",
+        "Post Office Box 9",
+        "HC 63 Box 12",
+        "4455 County Road 12",
+        "Faketon, VT 05001",
+        "Faketon, co 80403-1234",
+        "Faketon,\nVermont 05001",
+        "zq at example dot com",
+        "zq (at) example (dot) org",
+        "zq @ example.com",
+        "Call 5555550199",
+        "12&nbsp;Nowhere&nbsp;Road",
+    ],
+)
+def test_addresses_and_hidden_contacts_are_screened(text):
+    assert library_text.has_contact(f"A fictional remark. {text}")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See 43 CFR 4100 and 88 FR 19583.",
+        "Send it to 1200 New Jersey Avenue SE, Washington, DC 20590.",
+        "Bureau of Land Management, 1849 C St. NW, Washington, DC 20240",
+        "APHIS, 4700 River Road, Unit 118, Riverdale, MD 20737",
+        "We moved 100 cattle down the road.",
+        "The 2010 South Trail Fire burned 15,000 acres.",
+        "In 2025 the Bureau closed 3 Million Acres Of The Way.",
+        "Docket BLM-2025-0001-5555550199 and ID 0900006480123456.",
+        "It costs $5555550199 or 12 percent of the road budget.",
+        "We met at noon dot the i and cross the t.",
+    ],
+)
+def test_citations_and_agency_addresses_are_not_personal(text):
+    assert not library_text.has_contact(text)
+
+
+def test_screens_stay_fast_on_long_input():
+    started = time.monotonic()
+    for unit in ("1 ", "a.", "12 Ab ", ", CA ", "12345 ", " ", "x at ", "9 N "):
+        library_text.has_contact(unit * 30_000)
+    assert time.monotonic() - started < 10
+
+
+def test_addresses_are_masked_in_analysis_text():
+    text = f"{BODY} We are at 12 Nowhere Lane and will stay there for the season."
+    assert "Nowhere" not in library_text.analysis_text(text)
+
+
+def test_signed_copies_are_recognized():
+    assert library_text.has_signature(f"{BODY}\nZelda Quimby")
+    assert library_text.has_signature(f"{BODY} - Zelda Quimby")
+    assert library_text.has_signature(f"{BODY} Sincerely, Zelda Quimby")
+    assert not library_text.has_signature(BODY)
+
+
+def test_an_unsigned_copy_represents_its_group():
+    text = themed_text("orchard", 1) * 2
+    rows = [
+        build_library.slim_row(
+            json.dumps(resource("SYN-2025-0001", 1000 + n, text + tail)).encode()
+        )
+        for n, tail in enumerate(["\nZelda Quimby", "", "\nZelda Quimby"])
+    ]
+    snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
+    (group,) = snapshot["dataset"]["fullAnalysis"]["groups"]
+    assert group["representative"]["id"] == "SYN-2025-0001-1001"
+
+
+def test_attachment_only_comments_form_no_groups():
+    rows = themed_rows() + [
+        build_library.slim_row(json.dumps(resource("SYN-2025-0001", 2000 + n, text)).encode())
+        for n, text in enumerate(["Comment attached"] * 6 + [""] * 2)
+    ]
+    for row in rows[-2:]:
+        row["attachmentCount"] = 1 if row["commentId"].endswith("2006") else 0
+    snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
+    full = snapshot["dataset"]["fullAnalysis"]
+    assert full["attachmentOnly"] == {"submissions": 10}
+    assert full["comments"] == full["analyzed"] + 10 + 1
+    assert all("attach" not in json.dumps(group).lower() for group in full["groups"])
+    for message in snapshot["dataset"]["messages"]:
+        if "groupId" in message:
+            assert not any(key.startswith("SYN-2025-0001-200") for key in message["members"])
+
+
+def test_keywords_never_straddle_a_boundary_or_repeat_a_word():
+    texts = [
+        f"Protect the economies. Tribes rely on the river and tribal {n} gatherings. "
+        "Buffalo hides matter."
+        for n in range(8)
+    ]
+    texts += [f"Harbor dredging plan number {n}." for n in range(8)]
+    first, _ = library_topics.topic_keywords(texts, [range(8), range(8, 16)])
+    assert "buffalo hides" in first
+    assert "economies tribes" not in first
+    assert not {"rely river", "protect economies"} & set(first)
+    assert sum(word.startswith("trib") for term in first for word in term.split()) <= 1
+    assert 3 <= len(first) <= 4

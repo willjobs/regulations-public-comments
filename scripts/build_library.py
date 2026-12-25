@@ -1,8 +1,8 @@
 """Build the pre-computed library of featured analyses from the public Mirrulations archive.
 
 Every published comment on a document is analyzed. The published snapshot holds a uniform
-random sample of comments plus exact numbers over all of them. Comments with contact details
-are counted but never quoted, listed or linked.
+random sample of comments plus exact numbers over all of them. Comments with contact details or
+addresses are counted but never quoted, listed or linked.
 """
 
 import argparse
@@ -35,7 +35,13 @@ from automatic_featured import (
     write_package,
 )
 from discovery_assets import MAX_SNAPSHOT
-from library_text import analysis_text, has_contact, is_placeholder, shared_wording
+from library_text import (
+    analysis_text,
+    has_contact,
+    has_signature,
+    is_placeholder,
+    shared_wording,
+)
 from library_topics import LIBRARY_TOPIC_VERSION, SEED, cluster_messages, topic_keywords
 from prepare_explorer_snapshot import (
     COLORS,
@@ -95,6 +101,8 @@ MAX_TOPICS = 12
 MAX_GROUPS = 20
 # Beyond this many distinct messages, larger clusters keep the topic list readable.
 DISTINCT_PER_CLUSTER_STEP = 2000
+# How many members of a group are tried for a copy that does not end in a name.
+UNSIGNED_SEARCH = 200
 MIN_CLUSTER_SIZE = 5
 MIN_SAMPLES = 3
 TOPIC_COLORS = (*COLORS, "#a3324f", "#3f7d3a", "#6b5b2e", "#2b5f9e", "#8a4b7a", "#4f5d66")
@@ -361,13 +369,21 @@ def analyze(rows, provider, *, cache=None):
     comments = explorer_comments(
         [{**row, "comment": analysis_text(row.get("comment") or "")} for row in rows]
     )
+    # A comment that only points to a file has nothing to compare, group or model.
+    attached = {row["commentId"] for row in rows if row.get("attachmentCount")}
+    attachment_only = {
+        comment.id
+        for comment in comments
+        if (is_placeholder(comment.text) if has_text(comment) else comment.id in attached)
+    }
+    compared = tuple(comment for comment in comments if comment.id not in attachment_only)
     started = time.monotonic()
-    duplicates = group_similar_comments(comments)
+    duplicates = group_similar_comments(compared)
     timings["grouping"] = time.monotonic() - started
     representatives = {group.representative_id for group in duplicates.groups}
     distinct = tuple(
         comment
-        for comment in comments
+        for comment in compared
         if has_text(comment)
         and (duplicates.assignments[comment.id] is None or comment.id in representatives)
     )
@@ -378,8 +394,7 @@ def analyze(rows, provider, *, cache=None):
     vectors = embeddings.vectors_by_record()
     timings["embedding"] = time.monotonic() - started
     started = time.monotonic()
-    placeholders = {comment.id for comment in distinct if is_placeholder(comment.text)}
-    fitted = [c for c in distinct if c.id in vectors and c.id not in placeholders]
+    fitted = [c for c in distinct if c.id in vectors]
     min_cluster_size = max(MIN_CLUSTER_SIZE, round(len(distinct) / DISTINCT_PER_CLUSTER_STEP))
     clusters = cluster_messages(
         [vectors[comment.id] for comment in fitted],
@@ -402,7 +417,6 @@ def analyze(rows, provider, *, cache=None):
             )
         )
     topics.sort(key=lambda topic: (-len(topic.record_ids), topic.id))
-    stubs = [i for key in placeholders for i in members.get(key, (key,))]
     timings["topics"] = time.monotonic() - started
     return {
         "comments": comments,
@@ -412,8 +426,7 @@ def analyze(rows, provider, *, cache=None):
         "vectors": vectors,
         "topics": topics,
         "min_cluster_size": min_cluster_size,
-        "placeholder_messages": len(placeholders),
-        "placeholder_submissions": len(stubs),
+        "attachment_only": attachment_only,
     }, timings
 
 
@@ -440,7 +453,8 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
     )
     by_id = {comment.id: comment for comment in comments}
     public = {comment.id: comment for comment in explorer_comments(screened)}
-    analyzed = sum(has_text(comment) for comment in comments)
+    attachment_only = analysis["attachment_only"]
+    analyzed = sum(has_text(c) and c.id not in attachment_only for c in comments)
 
     kept = analysis["topics"][:MAX_TOPICS]
     kept_ids = {topic.id for topic in kept}
@@ -456,11 +470,18 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
 
     def quotable(comment_id):
         """The message itself or a member of its group that has no contact details."""
+        """The message itself or a member of its group that has no contact details.
+
+        A copy that does not end in a name or signature is preferred.
+        """
         group_id = duplicates.assignments[comment_id]
         keys = (comment_id,)
         if group_id:
             keys += group_by_id[group_id].record_ids
-        return next((key for key in keys if key in public and has_text(public[key])), None)
+        found = (key for key in keys if key in public and has_text(public[key]))
+        candidates = list(islice(found, UNSIGNED_SEARCH))
+        unsigned = (key for key in candidates if not has_signature(public[key].text))
+        return next(unsigned, candidates[0] if candidates else None)
 
     def examples(topic):
         found = (key for message in topic.distinct_message_ids if (key := quotable(message)))
@@ -492,7 +513,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
     records = build_records(CURATED_SAMPLE)
 
     def vector_of(comment_id):
-        group_id = duplicates.assignments[comment_id]
+        group_id = duplicates.assignments.get(comment_id)
         if group_id is None:
             return vectors.get(comment_id)
         return vectors.get(group_by_id[group_id].representative_id)
@@ -501,7 +522,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
         shown = [record["id"] for record in records if "text" in record]
         members = {}
         for key in shown:
-            members.setdefault(duplicates.assignments[key] or key, []).append(key)
+            members.setdefault(duplicates.assignments.get(key) or key, []).append(key)
         messages, message_vectors = [], {}
         for key, ids in members.items():
             group = group_by_id.get(key)
@@ -579,14 +600,15 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
             "description": (
                 f"{total:,} published comments on {document}, collected from the Mirrulations "
                 f"archive on {today}. Repeated wording and topics were computed over "
-                f"{analyzed:,} comments with inline text. "
+                f"{analyzed:,} comments with inline text. Comments that are only an attachment "
+                f"({len(attachment_only):,}) are not compared. "
                 + (
                     f"The records shown here are {len(records):,} comments chosen at random. "
                     if len(records) < len(public)
                     else "The records shown here are every comment that passed screening. "
                 )
-                + f"{excluded:,} comments with apparent email addresses or phone numbers are "
-                "counted but not shown. They were compared with contact details and signatures "
+                + f"{excluded:,} comments with apparent contact details or postal addresses are "
+                "counted but not shown. They were compared with those details and signatures "
                 "removed. Withdrawn comments are not counted. Attachment text is not analyzed."
             ),
             "snapshot": today,
@@ -619,14 +641,12 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 "repeated": sum(group.size for group in duplicates.groups),
                 "groupCount": len(duplicates.groups),
                 "countedOnly": excluded,
-                "attachmentOnly": {"submissions": analysis["placeholder_submissions"]},
+                "attachmentOnly": {"submissions": len(attachment_only)},
                 "groups": groups,
                 "topics": full_topics,
                 "unassigned": {
-                    "submissions": analyzed - submissions - analysis["placeholder_submissions"],
-                    "messages": len(distinct)
-                    - messages_in_topics
-                    - analysis["placeholder_messages"],
+                    "submissions": analyzed - submissions,
+                    "messages": len(distinct) - messages_in_topics,
                 },
                 "source": "Mirrulations",
                 "collected": today,

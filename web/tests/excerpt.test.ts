@@ -1,0 +1,51 @@
+import { describe, expect, test } from 'vitest'
+import { distinctExcerpts, exampleSentence, excerpt, excerptContext } from '../src/excerpt'
+import { clip } from '../src/selectors'
+
+const context = excerptContext({
+  title: 'Fictional orchard management regulations',
+  source: 'https://www.regulations.gov/document/BLM-2025-0001-0001',
+})
+const body = 'The imaginary orchard feeds our whole valley through the winter.'
+
+describe('excerpts', () => {
+  test.each([
+    'To whom it may concern, ',
+    'Dear Director,\n',
+    'Comments submitted by the Faketon Growers Circle\n',
+    'RE: Fictional orchard rule\n',
+    'Docket No. BLM-2025-0001; RIN 1004-AB12.\n',
+    'Bureau of Land Management\nU.S. Department of the Interior\n',
+    'I am writing to comment on the proposed Fictional Orchard Management Regulations. ',
+    'Thank you for the opportunity to comment.<br/>',
+  ])('skips the opening %j', (opening) => {
+    expect(excerpt(opening + body, context)).toBe(body)
+  })
+
+  test('keeps a stance that names the rule, and falls back to the start', () => {
+    const stance = 'I strongly oppose this fictional rule.'
+    expect(excerpt(stance, context)).toBe(stance)
+    expect(excerpt('Dear Sir', context)).toBe('Dear Sir')
+  })
+
+  test('breaks at a word and gives one example sentence', () => {
+    expect(clip('alpha bravo charlie', 14)).toBe('alpha bravo…')
+    expect(clip('alpha bravo', 11)).toBe('alpha bravo')
+    expect(clip('a'.repeat(20), 8)).toBe('aaaaaaaa…')
+    expect(exampleSentence(`Hello,\n${body} A second sentence follows.`, context)).toBe(body)
+  })
+
+  test('tells rows with the same opening apart', () => {
+    const shared = 'Our invented orchard keeps the valley fed and working through every season of the year. '
+    const rows = distinctExcerpts(
+      [`${shared}Please keep the north gate open.`, `${shared}Please close the south gate.`, undefined],
+      context,
+      60,
+    )
+    expect(rows[0]).not.toBe(rows[1])
+    expect(rows[0]).toContain('keep the north')
+    expect(rows[1]).toContain('close the south')
+    expect(rows[2]).toBe('')
+    expect(distinctExcerpts([body, body], context)).toEqual([`“${body}”`, `“${body}” (version 2)`])
+  })
+})

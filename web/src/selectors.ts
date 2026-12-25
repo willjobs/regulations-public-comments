@@ -108,8 +108,11 @@ export function topicLabel(dataset: Dataset, id: string) {
   return topicLabels(dataset.topics).get(id) ?? 'No clear topic'
 }
 
+/** Shorten at the last word break, unless one unbroken run takes most of the length. */
 export function clip(text: string, length = 140) {
-  return text.length > length ? text.slice(0, length).trimEnd() + '…' : text
+  if (text.length <= length) return text
+  const cut = text.slice(0, length + 1).search(/\s+\S*$/)
+  return text.slice(0, cut > length / 2 ? cut : length).trimEnd() + '…'
 }
 
 export function commentExcerpt(text: string, length?: number) {

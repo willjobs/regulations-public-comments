@@ -1,8 +1,8 @@
 import type { CommentRecord, FullAnalysis, PostedCounts } from './contracts'
 import { postedNote } from './coverage'
 import type { Finding } from './findings'
-import { percent, commentExcerpt } from './selectors'
-import { topicLabels } from './topic-labels'
+import { excerpt } from './excerpt'
+import { percent } from './selectors'
 
 /** Numbers over every comment. Never mix them with counts of the loaded records without a label. */
 
@@ -25,6 +25,18 @@ export function dateRange(first?: string, last?: string) {
   if (!from) return 'Posted dates unavailable'
   const to = last ?? from
   return from === to ? `Posted ${day(from)}` : `Posted ${day(from)} to ${day(to)}`
+}
+
+/** The comments that the wording and topic numbers leave out, and why. */
+export function excludedNote(full: FullAnalysis) {
+  const attachments = full.attachmentOnly?.submissions ?? 0
+  const blank = Math.max(0, full.comments - full.analyzed - attachments)
+  const parts = [
+    attachments && `${comments(attachments)} ${attachments === 1 ? 'is' : 'are'} only an attachment`,
+    blank && `${comments(blank)} ${blank === 1 ? 'has' : 'have'} no inline text`,
+  ].filter(Boolean)
+  if (!parts.length) return 'Every comment had inline text to compare.'
+  return `${parts.join(' and ')}, so ${attachments + blank === 1 ? 'it is' : 'they are'} not compared.`
 }
 
 export function fullCoverage(full: FullAnalysis, readable: number) {
@@ -50,12 +62,22 @@ export function unassignedLabel(full: FullAnalysis) {
     : 'No clear topic'
 }
 
+/** The builder chooses a few distinct terms for each topic, so all of them make its name. */
 export function fullTopicLabels(full: FullAnalysis) {
-  return topicLabels(full.topics.map((topic) => ({ ...topic, color: '', examples: undefined })))
+  const labels = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const topic of full.topics) {
+    const name = topic.keywords.slice(0, 4).join(' · ')
+    let label = name
+    for (let next = 2; taken.has(label.toLowerCase()); next++) label = `${name} (${next})`
+    taken.add(label.toLowerCase())
+    labels.set(topic.id, label)
+  }
+  return labels
 }
 
 // The same rule as the library builder, so the home page and the analysis agree.
-function wording(full: FullAnalysis): Finding {
+function wording(full: FullAnalysis, context: string[]): Finding {
   const largest = full.groups
     .slice(0, 3)
     .filter((group) => group.count >= 0.05 * full.analyzed)
@@ -74,17 +96,21 @@ function wording(full: FullAnalysis): Finding {
       : full.repeated
         ? `${number(full.repeated)} of ${comments(full.analyzed)} closely match at least one other comment.`
         : `${comments(full.analyzed)} were compared, with no closely matching wording found.`,
-    method: `Compares the inline text of every comment. ${comments(full.comments)} were analyzed, and ${number(
-      full.analyzed,
-    )} had text to compare.`,
+    method: `Compares the inline text of every comment. ${number(full.analyzed)} of ${comments(
+      full.comments,
+    )} were compared. ${excludedNote(full)}`,
     evidence: full.groups.length ? { kind: 'groups' } : { kind: 'records' },
     action: full.groups.length ? 'See the largest groups' : 'Read comments',
-    excerpt: first?.representative ? commentExcerpt(first.representative.text, 160) : undefined,
+    excerpt: first?.representative ? excerpt(first.representative.text, context, 160) : undefined,
   }
 }
 
-export function fullFindings(full: FullAnalysis, postedCounts?: PostedCounts): Finding[] {
-  const findings = [wording(full)]
+export function fullFindings(
+  full: FullAnalysis,
+  postedCounts?: PostedCounts,
+  context: string[] = [],
+): Finding[] {
+  const findings = [wording(full, context)]
   let peak: [string, number] | undefined
   let tied = false
   let total = 0

@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest'
 import type { FullAnalysis } from '../src/contracts'
-import { fullCoverage, fullFindings, share, unassignedLabel } from '../src/full'
+import {
+  excludedNote,
+  fullCoverage,
+  fullFindings,
+  fullTopicLabels,
+  share,
+  unassignedLabel,
+} from '../src/full'
+import { readSelection, selectionParams } from '../src/navigation'
 import { readSnapshot } from '../src/snapshot'
 import { fullSnapshot } from './fixtures/full'
 import legacy from './fixtures/snapshot.json'
@@ -41,6 +49,7 @@ describe('full analysis contract', () => {
     ['more groups than repeats allow', (full) => (full.groupCount = 2601)],
     ['group counts above repeats', (full) => (full.groups[0].count = 5000)],
     ['topic counts above analyzed', (full) => (full.unassigned.submissions = 600)],
+    ['attachment-only comments that were also compared', (full) => (full.attachmentOnly.submissions = 453)],
     ['more counted-only than unloaded', (full) => (full.countedOnly = 6450)],
     ['a bad group id', (full) => (full.groups[0].id = 'g 1')],
     ['a repeated group id', (full) => (full.groups[1].id = 'g1')],
@@ -70,5 +79,32 @@ describe('full analysis contract', () => {
     expect(fullCoverage({ ...full, failed: 1 }, 3)).toBe('6,452 comments analyzed · 3 to read')
     expect(unassignedLabel(full)).toBe('Not in the topics listed')
     expect(share(1, 6000)).toBe('<0.1%')
+  })
+
+  test('says which comments were not compared', () => {
+    const full = readSnapshot(fullSnapshot()).fullAnalysis as FullAnalysis
+    expect(excludedNote(full)).toBe(
+      '300 comments are only an attachment and 152 comments have no inline text, so they are not compared.',
+    )
+    expect(excludedNote({ ...full, analyzed: 6451, attachmentOnly: { submissions: 1 } })).toBe(
+      '1 comment is only an attachment, so it is not compared.',
+    )
+    expect(excludedNote({ ...full, analyzed: 6452, attachmentOnly: { submissions: 0 } })).toBe(
+      'Every comment had inline text to compare.',
+    )
+  })
+
+  test('names topics by their keywords and counts comments by default', () => {
+    const dataset = readSnapshot(fullSnapshot())
+    const full = dataset.fullAnalysis as FullAnalysis
+    full.topics[1].keywords = full.topics[0].keywords
+    expect([...fullTopicLabels(full).values()]).toEqual(['water access', 'water access (2)'])
+    const state = readSelection(new URLSearchParams(), dataset)
+    expect(state.distinct).toBe(false)
+    expect(selectionParams('snapshot', state, true).has('distinct')).toBe(false)
+    state.distinct = true
+    const params = selectionParams('snapshot', state, true)
+    expect(params.get('distinct')).toBe('1')
+    expect(readSelection(params, dataset).distinct).toBe(true)
   })
 })

@@ -202,7 +202,7 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
       !(
         object(attachmentOnly) &&
         keys(attachmentOnly, ['submissions']) &&
-        integer(attachmentOnly.submissions, 0, comments)
+        integer(attachmentOnly.submissions, 0, comments - analyzed)
       )) ||
     value.source !== 'Mirrulations' ||
     !date(value.collected) ||

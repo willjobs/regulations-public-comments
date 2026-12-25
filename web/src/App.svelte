@@ -13,7 +13,8 @@
   import TopicSearch from './TopicSearch.svelte'
   import FullTopics from './FullTopics.svelte'
   import FullWording from './FullWording.svelte'
-  import { comments, fullCoverage, fullFindings, fullTopicLabels, share } from './full'
+  import { distinctExcerpts, excerpt as quote, excerptContext } from './excerpt'
+  import { comments, excludedNote, fullCoverage, fullFindings, fullTopicLabels, share } from './full'
   import { hasCachedSearch, isReference, normalizeTerm } from './search'
   import Variations from './Variations.svelte'
   import { topicLabels } from './topic-labels'
@@ -25,7 +26,6 @@
   import { loadFeatured, loadPublishedSnapshot } from './discovery'
   import { publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import {
-    commentExcerpt,
     countUnits,
     groupResults,
     indexMessages,
@@ -221,6 +221,7 @@
   let byId = $derived(new Map(records.map((record) => [record.id, record])))
   let matched = $derived(records.filter((record) => matches(record, filters, index)))
   let fullLabels = $derived(full ? fullTopicLabels(full) : undefined)
+  let quoteContext = $derived(dataset ? excerptContext(dataset) : [])
   let inline = $derived(summary?.text_eligible ?? matched.filter((record) => record.text).length)
   let repeats = $derived(
     summary?.repeated ?? matched.filter((record) => record.text && index.get(record.id)?.groupId).length,
@@ -410,9 +411,10 @@
   let textLabel = $derived(includesAttachmentText ? 'usable text' : 'inline text')
   let findings = $derived.by(() =>
     view === 'Overview' && whole
-      ? fullFindings(whole, dataset?.postedCounts)
+      ? fullFindings(whole, dataset?.postedCounts, quoteContext)
       : view === 'Overview'
         ? summarizeFindings({
+            context: quoteContext,
             records: matched,
             index,
             topics: stage === 'topics' ? dataset?.topics : undefined,
@@ -508,22 +510,26 @@
   )
   let navigation = $derived.by(() => {
     if (!dataset) return new URLSearchParams()
-    const params = selectionParams(dataset.origin, {
-      view,
-      filters,
-      query,
-      mode,
-      sort,
-      collapse,
-      distinct,
-      selection,
-      inspectedGroupId,
-      inspectedTopicId,
-      page,
-      groupPage,
-      topicPage,
-      timeline,
-    })
+    const params = selectionParams(
+      dataset.origin,
+      {
+        view,
+        filters,
+        query,
+        mode,
+        sort,
+        collapse,
+        distinct,
+        selection,
+        inspectedGroupId,
+        inspectedTopicId,
+        page,
+        groupPage,
+        topicPage,
+        timeline,
+      },
+      !!dataset.fullAnalysis,
+    )
     if (dataset.origin === 'snapshot' && featuredId) params.set('featured', featuredId)
     return activeCollection ? writeCollectionSpec(params, activeCollection) : params
   })
@@ -1057,7 +1063,7 @@
 
   function filterGroup(message: Message) {
     const excerpt = byId.get(message.representative)?.text ?? message.representative
-    choose('group', message.groupId!, `Group · ${commentExcerpt(excerpt, 40)}`)
+    choose('group', message.groupId!, `Group · ${quote(excerpt, quoteContext, 40)}`)
   }
 
   async function expandTopic(id: string, row: HTMLElement) {
@@ -1124,6 +1130,18 @@
     view = 'Repeated messages'
     void focusHeading('group-evidence')
   }
+
+  let groupQuotes = $derived(
+    distinctExcerpts(
+      rankedGroups.map(
+        ({ message }) =>
+          byId.get(message.representative)?.text ??
+          matched.find((record) => message.members.includes(record.id))?.text ??
+          message.representative,
+      ),
+      quoteContext,
+    ),
+  )
 
   let readableByTopic = $derived(new Map(rankedTopics.map((item) => [item.id, item.submissions])))
 
@@ -1271,6 +1289,7 @@
       issue = ''
       reset()
       dataset = loaded
+      distinct = !loaded.fullAnalysis
       featuredId = selectedId
       featuredPage = item?.page
       stage = 'topics'
@@ -2394,7 +2413,7 @@
         {#if dataset.source}
           <p class="source-line">
             <span>{dataset.source.split('/').at(-1)}</span><a href={dataset.source}>
-              Requested official record
+              Official page on Regulations.gov
             </a>
           </p>
         {/if}
@@ -2430,8 +2449,8 @@
             {#if full}
               <ul class="small muted">
                 <li>
-                  Every comment was analyzed: {comments(full.comments)}, of which
-                  {full.analyzed.toLocaleString()} had inline text to compare.
+                  Every comment was counted: {comments(full.comments)}, of which
+                  {full.analyzed.toLocaleString()} were compared for wording and topics.
                   {records.length < full.comments
                     ? `${records.length.toLocaleString()} are here to read.`
                     : ''}
@@ -2441,12 +2460,9 @@
                 {#if full.countedOnly}<li>
                     {comments(full.countedOnly)}
                     {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
-                    details.
+                    details or a postal address.
                   </li>{/if}
-                {#if full.attachmentOnly?.submissions}<li>
-                    {comments(full.attachmentOnly.submissions)}
-                    {full.attachmentOnly.submissions === 1 ? 'is' : 'are'} only an attachment.
-                  </li>{/if}
+                {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
                 {#if full.failed}<li>
                     {full.failed.toLocaleString()} archive files could not be read and are not counted.
                   </li>{/if}
@@ -2706,7 +2722,7 @@
               <option value="">Any group</option>
               {#each dataset.messages.filter((message) => message.groupId) as message (message.representative)}
                 <option value={message.groupId}>
-                  {commentExcerpt(byId.get(message.representative)?.text ?? message.representative, 65)}
+                  {quote(byId.get(message.representative)?.text ?? message.representative, quoteContext, 65)}
                 </option>
               {/each}
             </select>
@@ -3032,7 +3048,7 @@
                   <div class="finding">
                     <h3>Largest wording group</h3>
                     {#if largest.representative}
-                      <blockquote>“{commentExcerpt(largest.representative.text, 130)}”</blockquote>
+                      <blockquote>“{quote(largest.representative.text, quoteContext, 130)}”</blockquote>
                     {/if}
                     <button class="link" onclick={() => openFullGroup(largest.id)}>
                       See this group of {comments(largest.count)} →
@@ -3062,7 +3078,7 @@
                   {const excerpt = $derived(largestGroupExample?.text)}
                   <div class="finding">
                     <h3>Largest wording group</h3>
-                    {#if excerpt}<blockquote>“{commentExcerpt(excerpt, 130)}”</blockquote>{/if}
+                    {#if excerpt}<blockquote>“{quote(excerpt, quoteContext, 130)}”</blockquote>{/if}
                     <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
                       View {largestGroup.count}
                       {largestGroup.count === 1 ? 'submission' : 'submissions'} →
@@ -3080,10 +3096,7 @@
               {/if}
               <p class="muted small">
                 {#if whole}
-                  {comments(whole.comments - whole.analyzed)} had no inline text to compare{whole
-                    .attachmentOnly?.submissions
-                    ? `, including ${whole.attachmentOnly.submissions.toLocaleString()} that are only an attachment`
-                    : ''}. Attachment contents are outside this analysis.
+                  {excludedNote(whole)} Attachment contents are outside this analysis.
                 {:else}
                   {matched.length - inline} without eligible {textLabel} · {attachmentTotal}
                   {attachmentTotal === 1 ? 'comment' : 'comments'} with attachments. {includesAttachmentText
@@ -3112,7 +3125,7 @@
                 <time datetime={record.posted}>{record.posted ?? 'Undated'}</time>
                 <span>
                   {record.text
-                    ? commentExcerpt(record.text, 170)
+                    ? quote(record.text, quoteContext, 170)
                     : includesAttachmentText
                       ? 'No usable text.'
                       : 'Inline text unavailable.'}
@@ -3129,6 +3142,7 @@
         {#if whole}
           <FullWording
             full={whole}
+            context={quoteContext}
             records={byId}
             messages={dataset.messages}
             bind:open={inspectedGroupId}
@@ -3149,18 +3163,13 @@
             </p>
           {:else if !rankedGroups.length}<p class="empty">No repeated-text groups in this selection.</p>{/if}
           <div class="ranked">
-            {#each rankedGroups as { message, count } (message.representative)}
-              {const excerpt = $derived(
-                byId.get(message.representative)?.text ??
-                  matched.find((record) => message.members.includes(record.id))?.text ??
-                  message.representative,
-              )}
+            {#each rankedGroups as { message, count }, position (message.representative)}
               <button
                 class="rank-row"
                 aria-pressed={activeGroup?.message === message}
                 onclick={() => inspectGroup(message)}
               >
-                <span>“{commentExcerpt(excerpt)}”</span><strong>
+                <span>{groupQuotes[position]}</span><strong>
                   {count} · {percent(count, groupDenominator)}%
                 </strong>
                 <span class="rank-track" aria-hidden="true">
@@ -3247,6 +3256,7 @@
           {#if whole}
             <FullTopics
               full={whole}
+              context={quoteContext}
               topics={dataset.topics}
               readable={readableByTopic}
               bind:distinct
@@ -3310,7 +3320,7 @@
                   </span>
                 </button>
                 {#if excerpt && item.count && item.id !== unassigned}
-                  <p class="topic-excerpt">“{commentExcerpt(excerpt, 140)}”</p>
+                  <p class="topic-excerpt">“{quote(excerpt, quoteContext, 140)}”</p>
                 {/if}
                 {#if open && item.submissions}
                   <div class="topic-evidence panel">
@@ -3380,7 +3390,7 @@
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
                 {#if example?.text}
                   <h3>Representative comment</h3>
-                  <blockquote>“{commentExcerpt(example.text, 240)}”</blockquote>
+                  <blockquote>“{quote(example.text, quoteContext, 240)}”</blockquote>
                   {#if !topicBasisIds.has(example.id)}<p class="small muted">
                       Example from outside the current selection.
                     </p>{/if}

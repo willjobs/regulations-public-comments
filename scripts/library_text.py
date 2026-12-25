@@ -1,7 +1,7 @@
 """Prepare comment text for the library analysis without publishing contact details.
 
-The analysis counts every comment. Comments with contact details are analyzed as cleaned
-text but are never quoted, listed or linked.
+The analysis counts every comment. Comments with contact details or addresses are analyzed as
+cleaned text but are never quoted, listed or linked.
 """
 
 import html
@@ -18,6 +18,79 @@ from explorer_attachments import (
 
 from regulations_public_comments.analytics.duplicates import normalize_text
 
+ADDRESS_MASK = "[address]"
+# Every quantifier below is bounded, so each screen is linear in the length of the text.
+_DIRECTION = r"(?:(?i:north|south|east|west|[ns]\.?[ \t]?[ew]\b\.?|[nsew]\b\.?)[ \t]{1,3})?"
+# Words that follow a number in ordinary prose and in citations, never in a street name.
+_NOT_STREET = (
+    r"(?!(?i:percent|million|billion|thousand|acres?|miles?|years?|aums?|head|cattle|cows?|of|"
+    r"the|and|or|in|to|for|cfr|usc|fr)\b)"
+)
+_STREET = (
+    r"(?<![\w$§.,/-])\d{1,6}[A-Za-z]?,?[ \t]{1,3}"
+    + _DIRECTION
+    + r"(?:"
+    + _NOT_STREET
+    + r"(?:[A-Z][A-Za-z'’.-]{0,30}|\d{1,4}(?:st|nd|rd|th))[ \t]{1,3}){1,4}"
+    r"(?i:street|st|avenue|ave|av|road|rd|drive|dr|lane|ln|court|ct|boulevard|blvd|way|circle|cir|"
+    r"place|pl|trail|trl|terrace|parkway|pkwy|loop|highway|hwy)\b"
+    # "2010 South Trail Fire" and the like name an event or a program, not a home.
+    r"(?![ \t]{1,3}(?i:fire|act|project|system|program|plan|area|management|allotment)\b)"
+)
+# Addresses written without capitals need a suffix that is rarely an ordinary word.
+_PLAIN_STREET = (
+    r"(?<![\w$§.,/-])\d{2,6}[ \t]{1,3}"
+    + _DIRECTION
+    + _NOT_STREET
+    + r"(?:[a-z'-]{2,30}|\d{1,4}(?:st|nd|rd|th))[ \t]{1,3}"
+    r"(?:street|avenue|boulevard|drive|lane)(?=[ \t]{0,3}(?:[,.\n]|apt\b|$))"
+)
+_RURAL = (
+    r"(?<![\w$§.,/-])(?!(?:19|20)\d\d\b)\d{3,6}[ \t]{1,3}(?:[NSEW]\.?[ \t]{1,3})?"
+    r"(?i:county road|highway|hwy|state route|route)[ \t]{1,3}\d{1,5}\b"
+)
+_BOX = (
+    r"(?i:\b(?:p\.?[ \t]?o\.?[ \t]?|post office[ \t])box[ \t]{1,3}\d"
+    r"|\b(?:hc|rr)[ \t]{1,3}\d{1,4},?[ \t]{1,3}box[ \t]{1,3}\d)"
+)
+_STREET_ADDRESS = re.compile("|".join((_STREET, _PLAIN_STREET, _RURAL, _BOX)))
+_STATE_NAMES = (
+    "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|"
+    "hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|"
+    "michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|"
+    "new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|"
+    "rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|"
+    "west virginia|wisconsin|wyoming|district of columbia"
+)
+_CODES = (
+    "AL|AK|AZ|AR|CA|CO|CT|DE|DC|D\\.C\\.|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|"
+    "MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY"
+)
+# A state followed by a ZIP code. Abbreviations in lower or mixed case also need the comma.
+_STATE_ZIP = re.compile(
+    rf"(?:\b(?:{_CODES})|\b(?i:{_STATE_NAMES})|,[ \t]{{0,3}}(?i:{_CODES}))(?<!\w\w\w,)"
+    r"(?!\w)[.,]?[ \t\n]{0,4}\d{5}(?:-\d{4})?(?![\w-]|,\d)"
+)
+# The published addresses of rulemaking agencies, which commenters copy into their letters.
+_AGENCY_ADDRESS = re.compile(
+    r"(?i)\b(?:1849 C St(?:reet|\.)?|1200 New Jersey Ave(?:nue|\.)?|4700 River (?:Road|Rd\.?)|"
+    r"1400 Independence Ave(?:nue|\.)?|(?:1200|1300|1600) Pennsylvania Ave(?:nue|\.)?|"
+    r"200 Constitution Ave(?:nue|\.)?)"
+    r"|\b(?:Washington,?[ \t]{0,3}D\.?C\.?[ \t]{0,3}(?:20240|20250|20460|20500|20510|20515|20590)"
+    r"|Riverdale,?[ \t]{0,3}(?:MD|Maryland)[ \t]{0,3}20737)(?:-\d{4})?"
+)
+# "name at domain dot com" and "name @ domain.com", which the shared screen does not read.
+_HIDDEN_EMAIL = re.compile(
+    r"(?i)(?<![\w.+-])[\w.+-]{1,64}(?:[ \t]{0,2}(?:\(at\)|\[at\])[ \t]{0,2}|[ \t]{1,2}at[ \t]{1,2})"
+    r"[\w-]{1,63}(?:[ \t]{0,2}(?:\(dot\)|\[dot\])[ \t]{0,2}|[ \t]{1,2}dot[ \t]{1,2})"
+    r"(?:com|net|org|edu|gov|us)\b"
+    r"|(?<![\w.+-])[\w.+-]{1,64}(?:[ \t]{1,2}@[ \t]{0,2}|@[ \t]{1,2})[\w-]{1,63}\.(?:com|net|org|edu)\b"
+)
+_HIDDEN_EMAIL_HINT = re.compile(r"@|[Dd][Oo][Tt](?![A-Za-z])")
+_DIGIT = re.compile(r"\d")
+_FIVE_DIGITS = re.compile(r"\d{5}")
+# Ten digits run together, shaped like a North American number.
+_BARE_PHONE = re.compile(r"(?<![\w.,/#$-])1?[2-9]\d{2}[2-9]\d{6}(?![\w-]|[.,]\d)")
 # A signature is only looked for this close to the end, which also keeps the rule linear.
 SIGNATURE_WINDOW = 400
 SIGNATURE_WORDS = 40
@@ -43,7 +116,7 @@ _CLOSING = re.compile(
     r"|(?i:(?:best|kind|warm) regards|regards|thank you|thanks|cheers)(?=\s*(?:[,.!\n]|$)))"
 )
 _SIGN_OFF = re.compile(r"(?i:sincerely|respectfully)")
-_MASKS = re.compile("|".join(map(re.escape, (EMAIL_MASK, PHONE_MASK))))
+_MASKS = re.compile("|".join(map(re.escape, (EMAIL_MASK, PHONE_MASK, ADDRESS_MASK))))
 # A mask, or a state name or abbreviation followed by a ZIP code.
 _ANCHOR = re.compile(
     rf"{_MASKS.pattern}|(?:,\s*|\b)[A-Z][A-Za-z]{{1,20}}\.?[ \t]{{1,3}}\d{{5}}(?:-\d{{4}})?(?!\w)"
@@ -53,6 +126,9 @@ _ABBREVIATION = re.compile(
 )
 _BOUNDARY = re.compile(r"[.!?]+[\"”')\]]*|\n")
 _TRAILING_ZIP = re.compile(r"\d{5}(?:-\d{4})?\s*\Z")
+_DASH_NAME = re.compile(
+    r"[.!?][ \t]{0,3}[-–—~]{1,2}[ \t]{0,3}[A-Z][a-z]{1,20}(?: [A-Z][A-Za-z.]{0,20}){0,3}\Z"
+)
 _STUB_WORD = re.compile(r"(?:attach|enclos)\w*", re.IGNORECASE)
 _STANCE = frozenset(
     "against ban oppose opposed opposes opposing no not never protect reject stop support "
@@ -74,12 +150,40 @@ def clean_markup(text):
     return text.replace("\xa0", " ")
 
 
+def has_address(text):
+    """Whether text holds a street address, post office box or state and ZIP code."""
+    # Every form holds a number. Most comments do not, which spares the slower searches.
+    if not _DIGIT.search(text):
+        return False
+    text = _AGENCY_ADDRESS.sub(" ; ", text.replace("\xa0", " "))
+    if _STREET_ADDRESS.search(text):
+        return True
+    return bool(_FIVE_DIGITS.search(text) and _STATE_ZIP.search(text))
+
+
 def has_contact(text):
-    """Apply both contact screens to the submitted text and to its readable form."""
+    """Screen the submitted text and its readable form for contact details and addresses."""
     return any(
-        contains_contact(value) or contains_attachment_contact(value)
-        for value in (text, clean_markup(text))
+        contains_contact(value)
+        or contains_attachment_contact(value)
+        or (_HIDDEN_EMAIL_HINT.search(value) and _HIDDEN_EMAIL.search(value))
+        or _BARE_PHONE.search(value)
+        or has_address(value)
+        for value in {text, clean_markup(text)}
     )
+
+
+def has_signature(text):
+    """Whether a comment appears to end with its writer's name or signature."""
+    readable = mask_attachment_contacts(clean_markup(text)).rstrip()
+    if strip_signature(readable) != readable:
+        return True
+    lines = [line.strip() for line in readable.split("\n") if line.strip()]
+    if len(lines) > 1:
+        words = _WORD.findall(lines[-1])
+        if 0 < len(words) <= 5 and all(word[0].isupper() for word in words):
+            return not lines[-1].endswith((".", "!", "?"))
+    return bool(_DASH_NAME.search(readable[-80:]))
 
 
 def _signature_like(segment, *, capitalized=False):
@@ -174,9 +278,21 @@ def strip_signature(text):
     return kept if _WORD.search(kept) else text
 
 
+def _mask_addresses(text):
+    """Mask street addresses and boxes, keeping those of the agencies."""
+    agency = [match.span() for match in _AGENCY_ADDRESS.finditer(text)]
+
+    def mask(match):
+        kept = any(start <= match.start() < end for start, end in agency)
+        return match[0] if kept else ADDRESS_MASK
+
+    return _STREET_ADDRESS.sub(mask, text)
+
+
 def analysis_text(text):
-    """Return submitted text with markup, contact details and the signature removed."""
+    """Return submitted text with markup, contacts, addresses and the signature removed."""
     masked = mask_attachment_contacts(clean_markup(text))
+    masked = _mask_addresses(masked)
     body = _MASKS.sub(" ", strip_signature(masked))
     return "\n".join(line for part in body.split("\n") if (line := " ".join(part.split())))
 

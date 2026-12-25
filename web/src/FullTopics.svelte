@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import type { FullAnalysis, Topic } from './contracts'
   import { comments, fullCommentRecord, fullTopicLabels, share, unassignedLabel } from './full'
+  import { exampleSentence } from './excerpt'
   import { percent, unassigned } from './selectors'
   import CommentCard from './Record.svelte'
 
@@ -12,7 +13,9 @@
     distinct = $bindable(),
     open = $bindable(),
     read,
+    context,
   }: {
+    context: string[]
     full: FullAnalysis
     /** Sample topics, used for their map colours. */
     topics: Topic[]
@@ -87,6 +90,9 @@
         <i style:width={`${percent(count, total)}%`} style:background={item.color}></i>
       </span>
     </button>
+    {#if item.examples?.[0]}
+      <p class="topic-excerpt">“{exampleSentence(item.examples[0].text, context)}”</p>
+    {/if}
     {#if expanded && item.submissions}
       <div class="topic-evidence panel">
         {#if readable.get(item.id)}
@@ -114,3 +120,10 @@
     so {full.attachmentOnly.submissions === 1 ? 'it has' : 'they have'} no topic.
   </p>
 {/if}
+
+<style>
+  .topic-excerpt {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+</style>

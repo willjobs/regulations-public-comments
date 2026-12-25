@@ -1,6 +1,7 @@
 import type { CommentRecord, Message, PostedCounts, Topic } from './contracts'
 import { postedNote, type SampleKind } from './coverage'
-import { commentExcerpt, percent, unassigned } from './selectors'
+import { excerpt } from './excerpt'
+import { percent, unassigned } from './selectors'
 import { topicLabels } from './topic-labels'
 
 type Evidence =
@@ -29,6 +30,8 @@ type Inputs = {
   sample?: SampleKind
   /** Published totals by day. Pass only for an unfiltered random sample. */
   postedCounts?: PostedCounts
+  /** Titles and names that a quote should not merely repeat. */
+  context?: string[]
 }
 
 const number = new Intl.NumberFormat('en-US')
@@ -67,6 +70,7 @@ export function summarizeFindings({
   includesAttachmentText = false,
   sample = 'complete',
   postedCounts,
+  context = [],
 }: Inputs): Finding[] {
   const candidates: Finding[] = []
   // Counts from a sample must never read as counts of everything published.
@@ -134,7 +138,7 @@ export function summarizeFindings({
       action: group
         ? `Read ${plural(largest.max, `${sampled}submission`)} in the largest group`
         : 'Browse wording groups',
-      excerpt: group ? commentExcerpt(examples.get(group)!.text!, 160) : undefined,
+      excerpt: group ? excerpt(examples.get(group)!.text!, context, 160) : undefined,
     })
   }
 
