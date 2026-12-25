@@ -191,7 +191,7 @@
   <p class="small muted">
     Selected highlights{feed
       ? ` from ${feed.candidateCount.toLocaleString()} observed federal documents`
-      : ''}. For other topics, search the official catalog and copy a docket or document URL back here.
+      : ''}. For other topics, use the search box above.
   </p>
   {#if status}
     <p class="muted" role="status">
