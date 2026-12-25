@@ -3,8 +3,10 @@
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
+import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -217,13 +219,105 @@ def test_refresh_saves_each_docket_and_keeps_failed_ones(tmp_path, builder):
     library = package(tmp_path / "featured.zip", asset(FIRST, days=2), asset(SECOND, days=9))
     failing.add(SECOND)
     before = snapshots(library)
-    done, failed = refresh_library.refresh(library, DOCKETS)
+    done, failed, _ = refresh_library.refresh(library, DOCKETS)
     assert calls == [THIRD, SECOND, FIRST]
     assert (done, failed) == ([THIRD, FIRST], [SECOND])
     after = snapshots(library)
     assert after[SECOND] == before[SECOND]
     assert set(after) == {FIRST, SECOND, THIRD}
     assert list(tmp_path.iterdir()) == [library]
+
+
+def test_dockets_that_will_not_fit_are_deferred_to_the_next_run(tmp_path, builder, monkeypatch):
+    calls, _ = builder
+    library = package(tmp_path / "featured.zip", asset(FIRST, days=9))
+    ticks = iter([0, 0, 500, 500])
+    done, failed, deferred = refresh_library.refresh(
+        library, DOCKETS, seconds=520, clock=lambda: next(ticks)
+    )
+    assert (done, failed, deferred) == ([SECOND], [], [THIRD, FIRST])
+    assert documents(library) == {FIRST, SECOND}
+
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    refresh_library.report(done, failed, deferred)
+    assert "1 dockets, 0 failed, 2 deferred" in summary.read_text(encoding="utf-8")
+    assert "The next run takes them up" in summary.read_text(encoding="utf-8")
+
+    # The next run starts with what was left out.
+    calls.clear()
+    refresh_library.refresh(library, DOCKETS)
+    assert calls == [THIRD, FIRST, SECOND]
+
+
+def test_order_puts_priority_before_size_and_the_largest_first_within_a_day():
+    fourth = "SYN-2025-0004-0001"
+    dockets = [*DOCKETS, {**DOCKETS[0], "document": fourth}]
+    assets = {FIRST: asset(FIRST, days=2), SECOND: asset(SECOND, days=9)}
+    sizes = {FIRST: 900, SECOND: 5, THIRD: 10, fourth: 20}
+    order = refresh_library.build_order(dockets, assets, sizes)
+    assert [d["document"] for d in order] == [fourth, THIRD, SECOND, FIRST]
+    assets[SECOND][0]["verifiedAt"] = assets[FIRST][0]["verifiedAt"]
+    order = refresh_library.build_order(dockets, assets, sizes)
+    assert [d["document"] for d in order] == [fourth, THIRD, FIRST, SECOND]
+
+
+def test_processes_are_limited_by_cpus_and_memory():
+    gigabyte = 1024**3
+    assert refresh_library.worker_count(4, 15 * gigabyte) == 4
+    assert refresh_library.worker_count(8, 10 * gigabyte) == 3
+    assert refresh_library.worker_count(4, gigabyte) == 1
+    assert refresh_library.worker_count() >= 1
+
+
+def parallel_entries(count):
+    from .test_build_library import ENTRY
+
+    return [{**ENTRY, "document": f"SYN-2025-000{n}-0001"} for n in range(1, count + 1)]
+
+
+def test_parallel_builds_survive_a_killed_and_a_failing_worker(tmp_path, monkeypatch):
+    pytest.importorskip("sklearn")
+    from .parallel_fakes import CrashingS3, environment_provider
+    from .test_build_library import docket_files
+
+    entries = parallel_entries(4)
+    files = {}
+    for number, entry in enumerate(entries):
+        files |= docket_files(entry, repeats=30 + number)
+    mirror = CrashingS3(files, killed="SYN-2025-0002", broken="SYN-2025-0003")
+    monkeypatch.setenv("REGULATIONS_GOV_API_KEY", "synthetic")
+    library = tmp_path / "featured.zip"
+    done, failed, deferred = refresh_library.refresh(
+        library, entries, mirror=mirror, provider=environment_provider, jobs=2
+    )
+    assert sorted(done) == [entries[0]["document"], entries[3]["document"]]
+    assert sorted(failed) == [entries[1]["document"], entries[2]["document"]]
+    assert deferred == [] and documents(library) == set(done)
+    # The parent keeps its own settings.
+    assert os.environ["REGULATIONS_GOV_API_KEY"] == "synthetic"
+    assert list(tmp_path.iterdir()) == [library]
+
+    # A later run reuses what was saved without starting a process for it.
+    started = []
+    monkeypatch.setattr(refresh_library, "start_worker", lambda *args: started.append(args))
+    done, failed, _ = refresh_library.refresh(library, [entries[0]], mirror=mirror, jobs=2)
+    assert (done, failed, started) == ([entries[0]["document"]], [], [])
+
+
+def test_workers_still_running_at_the_time_limit_are_stopped(tmp_path):
+    from .parallel_fakes import StalledS3, environment_provider
+    from .test_build_library import docket_files
+
+    entries = parallel_entries(2)
+    mirror = StalledS3(docket_files(entries[0]) | docket_files(entries[1]))
+    library = tmp_path / "featured.zip"
+    started = time.monotonic()
+    result = refresh_library.refresh(
+        library, entries, mirror=mirror, provider=environment_provider, jobs=1, seconds=20
+    )
+    assert result == ([], [], [d["document"] for d in entries])
+    assert time.monotonic() - started < 90 and not library.exists()
 
 
 def test_official_context_is_added_kept_and_never_fails_a_docket(tmp_path, builder, monkeypatch):
@@ -237,7 +331,7 @@ def test_official_context_is_added_kept_and_never_fails_a_docket(tmp_path, build
 
     monkeypatch.setattr(refresh_library, "official_context", context)
     library = package(tmp_path / "featured.zip", asset(FIRST, days=2), asset(SECOND, days=3))
-    done, failed = refresh_library.refresh(library, DOCKETS, key="synthetic")
+    done, failed, _ = refresh_library.refresh(library, DOCKETS, key="synthetic")
     # A rate limit ends the lookups without failing anything.
     assert (lookups, len(done), failed) == ([THIRD, SECOND], 3, [])
     assert snapshots(library)[SECOND][1]["officialSummary"] == summary
@@ -279,7 +373,7 @@ def test_reconfirming_an_unchanged_docket_renews_its_age_but_not_its_date(tmp_pa
     write_package(library, [(entry, raw)])
 
     options["mirror"].fetched.clear()
-    done, failed = refresh_library.refresh(library, [ENTRY], **options)
+    done, failed, _ = refresh_library.refresh(library, [ENTRY], **options)
     assert (done, failed, options["mirror"].fetched) == ([ENTRY["document"]], [], [])
     [(renewed, unchanged)] = load_package(library, **build_library.LIBRARY_LIMITS)
     assert renewed["verifiedAt"] > ago(1)

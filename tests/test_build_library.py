@@ -243,6 +243,21 @@ def test_unchanged_listings_are_reused_and_a_failed_docket_keeps_its_entry(tmp_p
     assert not failures and len(fourth) == 2
 
 
+def test_stored_analyses_are_rebuilt_for_a_new_version_but_not_a_code_edit(monkeypatch):
+    listing = [("key", "1", "etag", "")]
+    before = build_library.input_fingerprint(ENTRY, listing)
+    assert build_library.input_fingerprint(ENTRY, listing) == before
+    for name in (
+        "LIBRARY_ANALYSIS_VERSION",
+        "LIBRARY_TOPIC_VERSION",
+        "DUPLICATE_VERSION",
+        "MINILM_REVISION",
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(build_library, name, "changed")
+            assert build_library.input_fingerprint(ENTRY, listing) != before
+
+
 def test_library_package_stages_and_has_its_own_age_limit(tmp_path, monkeypatch):
     build(tmp_path, FakeS3(docket_files()))
     package = tmp_path / "featured.zip"
@@ -259,32 +274,6 @@ def test_library_package_stages_and_has_its_own_age_limit(tmp_path, monkeypatch)
     monkeypatch.setattr("automatic_featured.datetime", Later)
     assert load_package(package) == []
     assert len(load_package(package, **build_library.LIBRARY_LIMITS)) == 1
-
-
-def test_verification_drops_comments_no_longer_published(tmp_path, monkeypatch):
-    published = {f"SYN-2025-0001-{number:04d}" for number in range(3, 32)}
-    monkeypatch.setattr(
-        build_library,
-        "verify_listing",
-        lambda api, document: {
-            "published": published,
-            "officialSummary": None,
-            "officialStatus": {"documentType": "Proposed Rule"},
-        },
-    )
-    results, _ = build(tmp_path, FakeS3(docket_files()), api=object())
-    dataset = results[ENTRY["document"]][1]["dataset"]
-    assert dataset["fullAnalysis"]["comments"] == 29
-    assert dataset["fullAnalysis"]["verified"] == datetime.now(UTC).date().isoformat()
-    assert dataset["officialStatus"] == {"documentType": "Proposed Rule"}
-
-    def unavailable(api, document):
-        raise requests.ConnectionError
-
-    monkeypatch.setattr(build_library, "verify_listing", unavailable)
-    kept, failures = build(tmp_path, FakeS3(docket_files()), api=object())
-    assert failures == [ENTRY["document"]]
-    assert kept[ENTRY["document"]][1]["dataset"] == dataset
 
 
 def test_dockets_file_and_listing_are_validated(tmp_path):

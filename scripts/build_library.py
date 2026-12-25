@@ -30,8 +30,6 @@ from automatic_featured import (
     load_package,
     package_entry,
     published_total,
-    valid_official_status,
-    with_status,
     write_package,
 )
 from discovery_assets import MAX_SNAPSHOT
@@ -52,18 +50,9 @@ from prepare_explorer_snapshot import (
     explorer_record,
     unit_positions,
 )
-from refresh_discovery import (
-    CURATED_SAMPLE,
-    DiscoveryClient,
-    comment_headers,
-    official_status,
-    posted_counts,
-)
+from refresh_discovery import CURATED_SAMPLE, posted_counts
 
-from regulations_public_comments._config import API_BASE
 from regulations_public_comments._mirrulations import MIRROR
-from regulations_public_comments._official_summary import official_summary
-from regulations_public_comments._validation import detail_resource
 from regulations_public_comments.analytics import (
     MiniLMProvider,
     ProjectionSettings,
@@ -72,9 +61,15 @@ from regulations_public_comments.analytics import (
     project_embeddings,
 )
 from regulations_public_comments.analytics.duplicates import DUPLICATE_VERSION
+from regulations_public_comments.analytics.embeddings import MINILM_REVISION
 from regulations_public_comments.analytics.schema import calendar_date, has_text
 
 DOCKETS = ROOT / "library/dockets.json"
+# Stored analyses are reused until this, the topic, duplicate or embedding version, the docket
+# entry or the archive listing changes. Editing the code or uv.lock alone rebuilds nothing, so
+# bump this with any change to what the analysis or the screening of comments puts out,
+# including one that comes from a dependency upgrade. A rebuild of every docket takes hours.
+LIBRARY_ANALYSIS_VERSION = "library-analysis-1"
 MAX_LIBRARY_ENTRIES = 60
 MAX_LIBRARY_MANIFEST = 256_000
 MAX_LIBRARY_PACKAGE = 60_000_000
@@ -144,6 +139,10 @@ class Mirror:
 
     def __init__(self):
         self._local = threading.local()
+
+    def __reduce__(self):
+        # Sessions stay behind when the reader is passed to a worker process.
+        return type(self), ()
 
     def get(self, url, params=None, limit=MAX_COMMENT_BYTES):
         if not hasattr(self._local, "session"):
@@ -332,22 +331,6 @@ def document_comments(rows, document):
     )
 
 
-def verify_listing(api, document):
-    """Read the published comment IDs and official context through the API."""
-    url = f"{API_BASE}/documents/{document}"
-    attributes = detail_resource(api.get_request_json(url), url, document)["attributes"]
-    object_id = attributes["objectId"]
-    headers = comment_headers(api, {"filter[commentOnId]": object_id})
-    docket = document.rsplit("-", 1)[0]
-    result = {"published": {row["id"] for row in headers}}
-    try:
-        result["officialSummary"] = official_summary(api.get_request_json, docket, document)
-        result["officialStatus"] = official_status(api.get_request_json, docket, document)
-    except Exception as error:  # Optional context never blocks the verified comment list.
-        print(f"Official context unavailable for {document} ({type(error).__name__}).")
-    return result
-
-
 def clip(text, limit):
     if len(text) <= limit:
         return text
@@ -434,7 +417,7 @@ def sample_order(comment_id):
     return hashlib.sha256(comment_id.encode()).digest()
 
 
-def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=None):
+def build_snapshot(entry, rows, provider, *, failed=0, cache=None):
     """Analyze the deduplicated comments of one document and describe them in a snapshot."""
     document = entry["document"]
     docket = document.rsplit("-", 1)[0]
@@ -659,13 +642,8 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                     "topicLimit": MAX_TOPICS,
                     "topicsFound": len(analysis["topics"]),
                 },
-                **({"verified": today} if verification else {}),
             },
         }
-        if verification:
-            for name in ("officialSummary", "officialStatus"):
-                if value := verification.get(name):
-                    dataset[name] = value
         return {"schemaVersion": 1, "dataset": dataset}
 
     started = time.monotonic()
@@ -696,83 +674,47 @@ def insight_for(dataset):
     return f"{analyzed:,} comments analyzed, with no closely matching wording found."
 
 
-def code_version():
-    paths = [
-        Path(__file__),
-        ROOT / "scripts/prepare_explorer_snapshot.py",
-        ROOT / "scripts/explorer_attachments.py",
-        ROOT / "scripts/library_text.py",
-        ROOT / "scripts/library_topics.py",
-        ROOT / "uv.lock",
-        *sorted((ROOT / "src/regulations_public_comments/analytics").glob("*.py")),
-    ]
-    return hashlib.sha256(b"".join(path.read_bytes() for path in paths)).hexdigest()
+def input_fingerprint(entry, listing):
+    """Identify what a stored analysis was built from."""
+    versions = [LIBRARY_ANALYSIS_VERSION, LIBRARY_TOPIC_VERSION, DUPLICATE_VERSION, MINILM_REVISION]
+    return hashlib.sha256(encode([versions, entry, listing])).hexdigest()
 
 
-def input_fingerprint(entry, listing, verification):
-    checked = None
-    if verification:
-        checked = [sorted(verification["published"]), verification.get("officialSummary")]
-    return hashlib.sha256(encode([code_version(), entry, listing, checked])).hexdigest()
-
-
-def reused(previous, verification):
-    """Keep an unchanged analysis, refreshing its verification date and docket status."""
+def reused(previous):
+    """Keep an unchanged analysis, renewing the date it was last confirmed."""
     entry, raw = previous
-    status = verification and verification.get("officialStatus")
-    if status and valid_official_status(status, entry["document"]):
-        entry, raw = with_status((entry, raw), status)
-    if verification:
-        snapshot = json.loads(raw)
-        snapshot["dataset"]["fullAnalysis"]["verified"] = datetime.now(UTC).date().isoformat()
-        raw = encode(snapshot)
-        entry = {**entry, "sha256": hashlib.sha256(raw).hexdigest()}
     return {**entry, "verifiedAt": datetime.now(UTC).isoformat()}, raw
 
 
 def build_entry(
-    entry, previous, *, mirror, provider, api=None, cache=None, threads=THREADS, sleep=time.sleep
+    entry,
+    previous,
+    *,
+    mirror,
+    provider,
+    listing=None,
+    cache=None,
+    threads=THREADS,
+    sleep=time.sleep,
 ):
     """Produce the package asset for one docket, reusing the previous one when unchanged."""
     document = entry["document"]
     timings = {}
     started = time.monotonic()
-    listing = list_comments(mirror, comment_prefix(entry), sleep=sleep)
+    if listing is None:
+        listing = list_comments(mirror, comment_prefix(entry), sleep=sleep)
     if not listing:
         raise ValueError("The archive lists no comments")
     timings["listing"] = time.monotonic() - started
-    verification = None
-    if api:
-        started = time.monotonic()
-        try:
-            verification = verify_listing(api, document)
-        except Exception as error:
-            # A partial header list must never be used to drop comments.
-            if previous:
-                raise ValueError(f"Verification failed ({type(error).__name__})") from None
-            print(f"Could not verify {document} ({type(error).__name__}).")
-        timings["verification"] = time.monotonic() - started
-    fingerprint = input_fingerprint(entry, listing, verification)
+    fingerprint = input_fingerprint(entry, listing)
     if previous and previous[0].get("inputFingerprint") == fingerprint:
-        return reused(previous, verification), {**timings, "reused": True}
+        return reused(previous), {**timings, "reused": True}
     started = time.monotonic()
     rows, failed = download_comments(mirror, listing, cache=cache, threads=threads, sleep=sleep)
     timings["download"] = time.monotonic() - started
     rows = document_comments(rows, document)
-    if verification:
-        current = [row for row in rows if row["commentId"] in verification["published"]]
-        print(
-            f"{document}: verification removed {len(rows) - len(current)} comments, and the "
-            f"archive lacks {len(verification['published']) - len(current)}."
-        )
-        rows = current
-    snapshot, analysis = build_snapshot(
-        entry, rows, provider(), failed=failed, verification=verification
-    )
+    snapshot, analysis = build_snapshot(entry, rows, provider(), failed=failed)
     dataset = snapshot["dataset"]
-    status = dataset.get("officialStatus")
-    if status and not valid_official_status(status, document):
-        del dataset["officialStatus"]
     raw = encode(snapshot)
     asset = (
         package_entry(document, entry["agency"], snapshot, raw, fingerprint, insight_for(dataset)),
@@ -786,6 +728,24 @@ def build_entry(
         f"{failed} failed, {len(raw):,} bytes. {asset[0]['insight']}"
     )
     return asset, {**timings, **analysis}
+
+
+def save_package(destination, assets):
+    """Write the assets within the site and package limits, returning those kept."""
+    assets = agency_first(
+        assets,
+        published_total,
+        lambda asset: asset[0]["document"],
+        lambda asset: asset[0]["agency"],
+    )
+    while sum(len(raw) for _, raw in assets) > MAX_LIBRARY_SITE:
+        print(f"Left out {assets.pop()[0]['document']} to stay within the site size limit.")
+    if assets:
+        write_package(destination, assets)
+        if destination.stat().st_size > MAX_LIBRARY_PACKAGE:
+            destination.unlink()
+            raise ValueError("Library package exceeds the size limit")
+    return assets
 
 
 def build_library(dockets, prior, destination, *, only=(), **options):
@@ -823,19 +783,7 @@ def build_library(dockets, prior, destination, *, only=(), **options):
         )
         state = "reused" if timings.get("reused") else "built"
         summary.append(f"{document}: {state} in {time.monotonic() - started:.1f} s ({seconds})")
-    assets = agency_first(
-        assets,
-        published_total,
-        lambda asset: asset[0]["document"],
-        lambda asset: asset[0]["agency"],
-    )
-    while sum(len(raw) for _, raw in assets) > MAX_LIBRARY_SITE:
-        print(f"Left out {assets.pop()[0]['document']} to stay within the site size limit.")
-    if assets:
-        write_package(destination, assets)
-        if destination.stat().st_size > MAX_LIBRARY_PACKAGE:
-            destination.unlink()
-            raise ValueError("Library package exceeds the size limit")
+    assets = save_package(destination, assets)
     for line in summary:
         print(line)
     print(
@@ -853,18 +801,12 @@ def main():
     parser.add_argument("--only", action="append", default=[], help="Build this document only")
     parser.add_argument("--model-dir", required=True, type=Path)
     parser.add_argument("--cache", type=Path, help="Directory for raw comment files")
-    parser.add_argument("--verify", action="store_true", help="Check the listing with the API")
-    parser.add_argument("--requests", type=int, default=400, help="API request budget")
-    parser.add_argument("--seconds", type=int, default=600, help="API time budget")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     for path in (args.output, args.cache):
         if path and path.resolve().is_relative_to(ROOT):
             if not path.resolve().is_relative_to(ROOT / "build"):
                 parser.error("Write outside the checkout or under its ignored build directory")
-    key = os.environ.get("REGULATIONS_GOV_API_KEY")
-    if args.verify and not key:
-        print("No API key, so the listing is not verified.")
     providers = []
 
     def provider():
@@ -875,20 +817,9 @@ def main():
     options = {"mirror": Mirror(), "provider": provider, "cache": args.cache}
     try:
         dockets = load_dockets(args.dockets)
-        if args.verify and key:
-            with DiscoveryClient(key, args.requests, args.seconds) as api:
-                _, failures = build_library(
-                    dockets,
-                    args.prior or args.output,
-                    args.output,
-                    only=args.only,
-                    api=api,
-                    **options,
-                )
-        else:
-            _, failures = build_library(
-                dockets, args.prior or args.output, args.output, only=args.only, **options
-            )
+        _, failures = build_library(
+            dockets, args.prior or args.output, args.output, only=args.only, **options
+        )
     except ValueError as error:
         parser.error(str(error))
     attempted = len(args.only or dockets)

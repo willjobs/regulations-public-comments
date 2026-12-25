@@ -29,7 +29,7 @@ jobs:
   library:
     if: github.repository == 'willjobs/regulations-public-comments' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 350
     permissions:
       contents: read
       actions: read
@@ -48,14 +48,15 @@ jobs:
       - name: Prepare pinned embedding model
         run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
       - name: Refresh the library
-        # Ends before the job limit so that the upload still runs.
-        timeout-minutes: 210
+        # Ends before the job limit so that the upload still runs. The script stops itself first,
+        # after --minutes, so that it can report what it deferred.
+        timeout-minutes: 320
         env:
           # Optional. Used only for a few requests for each docket's summary and status.
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
         run: |
           uv run --no-sync python scripts/refresh_library.py "$RUNNER_TEMP/library/featured.zip" \
-            --model-dir "$RUNNER_TEMP/model"
+            --model-dir "$RUNNER_TEMP/model" --minutes 300
       - uses: actions/upload-artifact@v4
         # Keep the dockets that were saved, even when the run failed or timed out.
         if: always()
