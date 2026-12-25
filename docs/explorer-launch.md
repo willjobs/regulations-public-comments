@@ -267,3 +267,49 @@ document the tested workload. They do not establish a production throughput limi
 
 After rollout, check that a scheduled Actions run restores the preceding checkpoint and
 that newly eligible featured snapshots open at the deployed Pages origin.
+
+## Library
+
+`scripts/build_library.py` builds pre-computed analyses of the documents listed in
+[`library/dockets.json`](../library/dockets.json) from the public
+[Mirrulations archive](https://registry.opendata.aws/mirrulations/), without an API key. Each
+entry has a `document`, `agency`, `title` and optionally `mirrorFolder`, which defaults to the
+first segment of the document ID. The workflow does not run this builder yet.
+
+```sh
+uv sync --locked --extra analytics --extra inference --python 3.13
+uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory build/explorer-model
+uv run --no-sync python scripts/build_library.py build/library/featured.zip \
+  --model-dir build/explorer-model
+```
+
+Use `--only DOCUMENT_ID` to build chosen documents, `--prior` to reuse a package stored
+elsewhere (the output path is the default) and `--cache` to keep downloaded comment files.
+Raw comments are written nowhere else.
+
+The builder deduplicates comments by ID, keeps those on the document, applies the withdrawal
+and contact filters, then groups repeated wording and models topics over every remaining
+comment. Embeddings cover one representative of each group and every ungrouped comment. The
+snapshot records are the usual 500-comment random sample. `dataset.fullAnalysis` holds the
+exact numbers for all comments, the 20 largest wording groups and up to 12 topics. Submissions
+in other topics count as unassigned. A sampled comment that is the only one shown from its
+group has no `groupId`. `fullAnalysis.groups[].shown` lists the sampled members of each group.
+The web application does not read `fullAnalysis` yet and rejects snapshots that contain it.
+
+Limitations:
+
+- Only inline comment text is analyzed. Attachments are not read.
+- Comments with an apparent email address or phone number are left out entirely. This can
+  remove much of a docket where commenters sign with contact details.
+- Similar wording does not show who wrote a comment or whether submissions were coordinated.
+- The archive can lag behind Regulations.gov, including for withdrawals. With `--verify` and
+  `REGULATIONS_GOV_API_KEY`, the builder lists comment headers (about one request for every
+  250 comments, within `--requests`), drops comments no longer published, and adds the agency
+  summary and docket status. A docket that was published before keeps its earlier entry if
+  verification fails.
+
+A docket is rejected if more than 0.1% of its archive files cannot be read. A failed docket
+keeps its previous entry. An unchanged listing, builder and docket entry reuse the previous
+analysis. A package holds up to 60 analyses and its entries expire 45 days after they were
+last confirmed. Stage one with `automatic_featured.stage` and
+`build_library.LIBRARY_LIMITS`. The web application currently accepts at most five entries.
