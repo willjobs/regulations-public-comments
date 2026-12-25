@@ -95,7 +95,7 @@
       !feedPending &&
       !featuredPending &&
       !featured.length &&
-      !Object.values(feed?.categories ?? {}).some((rows) => rows.length)
+      !categoryKeys.some((key) => feed?.categories[key].length)
   })
 
   onMount(() => {
@@ -285,9 +285,6 @@
               </div>
               <p class="discussion-metric">
                 {discussionMetric(selectedCategory, row)}
-                {#if selectedCategory === 'repeated' || selectedCategory === 'diverse'}
-                  <span class="muted small"> · {(row.topicAnalyzedAt ?? row.analyzedAt)?.slice(0, 10)}</span>
-                {/if}
               </p>
               <a class="row-official small" href={row.url}>
                 Official page<span class="sr-only"> for {row.id}</span>

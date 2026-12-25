@@ -4,8 +4,6 @@ import { documentPattern, official } from './references'
 export const categories = {
   active: 'Recent activity',
   emerging: 'Emerging activity',
-  repeated: 'Repeated wording',
-  diverse: 'Theme variety',
 }
 export type Category = keyof typeof categories
 
@@ -20,15 +18,6 @@ export type Discussion = {
   prior: number | null
   increase: number | null
   growth: number | null
-  repeatShare: number | null
-  repeated?: number
-  analyzable?: number
-  withAttachmentText?: number
-  distinct?: number
-  assigned?: number
-  topicCount?: number
-  analyzedAt?: string
-  topicAnalyzedAt?: string
 }
 
 export type Featured = {
@@ -92,19 +81,7 @@ export async function loadDiscovery(signal: AbortSignal): Promise<Feed | undefin
             (!count(row.recent) ||
               !count(row.increase) ||
               !count(row.prior) ||
-              (row.growth !== null && !Number.isFinite(row.growth)))) ||
-          (key === 'repeated' &&
-            (!count(row.repeated) ||
-              !count(row.analyzable) ||
-              !Number.isFinite(row.repeatShare) ||
-              row.repeatShare <= 0 ||
-              row.repeatShare > 1 ||
-              !validDate(row.analyzedAt))) ||
-          (key === 'diverse' &&
-            (!count(row.distinct) ||
-              !count(row.topicCount) ||
-              !count(row.assigned) ||
-              !validDate(row.analyzedAt))),
+              (row.growth !== null && !Number.isFinite(row.growth)))),
       )
     )
       throw new Error('Invalid discovery category')
@@ -176,9 +153,5 @@ export function discussionMetric(category: Category, row: Discussion): string {
       return `${row.recent?.toLocaleString()} comments posted, up ${row.increase?.toLocaleString()}${
         row.prior ? ` (${Math.round((row.growth ?? 0) * 100)}%)` : ' · New activity'
       }`
-    case 'repeated':
-      return `${Math.round((row.repeatShare ?? 0) * 100)}% repeated wording · ${row.repeated?.toLocaleString()} of ${row.analyzable?.toLocaleString()} ${row.withAttachmentText ? 'records with usable text' : 'inline-text records'}`
-    case 'diverse':
-      return `${row.distinct?.toLocaleString()} distinct messages · ${row.assigned?.toLocaleString()} assigned across ${row.topicCount} themes`
   }
 }

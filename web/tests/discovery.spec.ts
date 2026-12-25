@@ -523,3 +523,45 @@ test('a topic row opens three collapsed comments at a time', async ({ page, cont
   await expect(details.locator('.record')).toHaveCount(2)
   await expect(details.getByRole('button', { name: 'Next' })).toBeDisabled()
 })
+
+test('an older feed with retired rankings shows only the two activity tabs', async ({ page }) => {
+  const id = 'SYN-2025-0009-0001'
+  const row = {
+    id,
+    url: `https://www.regulations.gov/document/${id}`,
+    title: 'Fictional trail rule',
+    agency: 'SYN',
+    scope: 'document',
+    total: 90,
+    recent: 40,
+    prior: 10,
+    increase: 30,
+    growth: 3,
+    repeatShare: 0.5,
+    repeated: 45,
+    analyzable: 90,
+    analyzedAt: '2025-05-01T00:00:00Z',
+    distinct: 60,
+    assigned: 50,
+    topicCount: 3,
+  }
+  await page.route('**/featured.json', (route) => route.fulfill({ status: 404 }))
+  await page.route('**/discovery.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        generatedAt: '2025-05-01T12:00:00Z',
+        endExclusive: '2025-05-01',
+        candidateCount: 1,
+        categories: { active: [row], emerging: [row], repeated: [row], diverse: [row] },
+      },
+    }),
+  )
+  await page.goto('./')
+  const tabs = page.getByRole('group', { name: 'Discovery category' }).getByRole('button')
+  await expect(tabs).toHaveText(['Recent activity', 'Emerging activity'])
+  await expect(page.getByText('40 comments posted in seven days')).toBeVisible()
+  await tabs.nth(1).click()
+  await expect(page.getByText('40 comments posted, up 30 (300%)')).toBeVisible()
+  await expect(page.getByText(/repeated wording ·|themes/)).toHaveCount(0)
+})

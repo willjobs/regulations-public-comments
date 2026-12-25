@@ -14,8 +14,14 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
 
-from explorer_attachments import contains_attachment_contact, contains_contact
-from refresh_discovery import DOCUMENT_ID, MAX_CHECKPOINT, MAX_CHECKPOINT_DB
+from refresh_discovery import (
+    CATEGORIES,
+    CHECKPOINT_TABLES,
+    DOCUMENT_ID,
+    MAX_CHECKPOINT,
+    MAX_CHECKPOINT_DB,
+    RETIRED_CATEGORIES,
+)
 
 MAX_FEED = 500_000
 MAX_SNAPSHOT = 5_000_000
@@ -37,12 +43,13 @@ def read_member(archive, name, limit):
 def validate_feed(raw):
     feed = json.loads(raw)
     candidate_count = feed.get("candidateCount")
+    categories = set(feed.get("categories", {}))
     if (
         feed.get("schemaVersion") != 1
         or type(candidate_count) is not int
         or candidate_count < 0
         or (candidate_count == 0 and feed.get("incompleteRefresh") is not True)
-        or set(feed.get("categories", {})) != {"active", "emerging", "repeated", "diverse"}
+        or not set(CATEGORIES) <= categories <= {*CATEGORIES, *RETIRED_CATEGORIES}
     ):
         raise ValueError("Invalid discovery feed")
     return feed
@@ -113,7 +120,7 @@ def restore(directory, feed_path):
                         row[0]
                         for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
                     }
-                    if not {"scopes", "records", "analyses"} <= tables:
+                    if not CHECKPOINT_TABLES <= tables:
                         raise ValueError("Missing checkpoint tables")
                 directory.mkdir(parents=True, exist_ok=True)
                 database.replace(directory / database.name)
@@ -137,7 +144,7 @@ def restore(directory, feed_path):
 
 
 def verify_upload(directory, feed):
-    """Verify artifact size and attachment screening before upload."""
+    """Verify artifact sizes and that the checkpoint holds only candidate documents."""
     database = directory / "discovery.sqlite3"
     manifest = directory / "manifest.json"
     files = (
@@ -148,24 +155,9 @@ def verify_upload(directory, feed):
     if any(path.stat().st_size > limit for path, limit in files):
         raise ValueError("Discovery artifact exceeds its restore size limits")
     with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'attachment_text'").fetchone():
-            raise ValueError("Legacy unscreened attachment cache cannot be uploaded")
-        for body, comment_id, withdrawn, inline in db.execute("""
-            SELECT attachment_bodies.body, records.id,
-                   json_extract(records.row, '$.withdrawn'), json_extract(records.row, '$.comment')
-            FROM attachment_bodies
-            LEFT JOIN records ON records.scope = attachment_bodies.scope
-                AND records.id = attachment_bodies.comment_id
-                AND records.revision = attachment_bodies.revision
-            WHERE attachment_bodies.body != ''
-        """):
-            if (
-                comment_id is None
-                or withdrawn not in (None, False, 0, "false", "0")
-                or contains_attachment_contact(body)
-                or contains_contact(str(inline or ""))
-            ):
-                raise ValueError("Discovery artifact contains unscreened attachment text")
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if tables - CHECKPOINT_TABLES:
+        raise ValueError("Discovery checkpoint holds data that must not be uploaded")
 
 
 def download(url, destination, limit):

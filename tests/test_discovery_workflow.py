@@ -1,11 +1,21 @@
 """Offline checks for acquisition dates and aggregate eligibility."""
 
 import hashlib
+import json
+import sqlite3
+import subprocess
 import sys
-from datetime import date
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pytest
+import requests
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import discovery_assets  # noqa: E402
+import refresh_discovery as pipeline  # noqa: E402
+from discovery_assets import validate_feed, verify_upload  # noqa: E402
 from refresh_discovery import activity_counts, rankings  # noqa: E402
 
 
@@ -29,124 +39,146 @@ def test_activity_uses_complete_utc_days():
     assert activity_counts([posted("unavailable")], date(2026, 12, 21)) == (None, None, None)
 
 
-def test_rankings_handle_nulls_and_zero_baselines():
+def test_rankings_keep_activity_rules_and_leave_retired_lists_empty():
     entries = [
-        {"id": "B", "recent": 25, "prior": 0, "analyzable": 99, "repeated": 90},
-        {
-            "id": "A",
-            "coverage": "complete",
-            "recent": 25,
-            "prior": 0,
-            "analyzable": 100,
-            "repeated": 10,
-        },
-        {"id": "C", "coverage": "complete", "recent": None, "prior": None, "effectiveTopics": 2},
+        {"id": "B", "recent": 25, "prior": 0},
+        {"id": "A", "recent": 25, "prior": 0},
+        {"id": "C", "recent": None, "prior": None},
         {"id": "D", "recent": 70, "prior": 56},
     ]
     result = rankings(entries)
     assert [item["id"] for item in result["active"]] == ["D", "A", "B"]
     assert [item["id"] for item in result["emerging"]] == ["A", "B"]
     assert result["emerging"][0]["growth"] is None
-    assert result["repeated"][0]["repeatShare"] == 0.1
-    assert len(result["repeated"]) == 1
-    assert result["diverse"][0]["id"] == "C"
+    # Pages that predate the two retired rankings still require their lists.
+    assert result["repeated"] == result["diverse"] == []
 
 
-def test_collection_resumes_and_reconciles_complete_inventory(monkeypatch):
-    import sqlite3
-    import time
-    from contextlib import closing
-    from types import SimpleNamespace
-
-    import refresh_discovery as pipeline
-    import requests
-
-    scope = "SYN-2025-0001-0001"
-    first = {"id": "C-01", "attributes": {"lastModifiedDate": "2026-12-20"}}
-    second = {"id": "C-02", "attributes": {"lastModifiedDate": "2026-12-20"}}
-    inventory = [first, second]
-    calls = []
-    limit_reached = True
-
-    class Client:
-        budget = SimpleNamespace(limit=100, used=0, deadline=time.monotonic() + 120)
-
-        def _fetch_detail(self, _collection, key, *_args, **_kwargs):
-            calls.append(key)
-            if key == "C-02" and limit_reached:
-                response = requests.Response()
-                response.status_code = 429
-                raise requests.HTTPError(response=response)
-            return {"commentId": key, "comment": "Repeated fictional comment."}
-
-    def metadata(_api, _candidate, _today):
-        return len(inventory), [{"attributes": {"postedDate": "2026-12-20T00:00:00Z"}}]
-
-    monkeypatch.setattr(
-        pipeline,
-        "initial_candidates",
-        lambda *_: [
-            {"id": scope, "objectId": "internal", "scope": "document", "title": "Synthetic"}
-        ],
-    )
-    monkeypatch.setattr(pipeline, "activity_inventory", metadata)
-    monkeypatch.setattr(pipeline, "comment_headers", lambda *_: inventory)
-    with closing(sqlite3.connect(":memory:")) as db:
-        partial = pipeline.refresh(Client(), db, date(2026, 12, 21), None)
-        assert partial["categories"]["active"][0]["coverage"] == "partial"
-        assert db.execute("SELECT id FROM records").fetchall() == [("C-01",)]
-        limit_reached = False
-        complete = pipeline.refresh(Client(), db, date(2026, 12, 22), None)
-        assert complete["categories"]["active"][0]["coverage"] == "complete"
-        assert calls == ["C-01", "C-02", "C-02"]
-
-        inventory[:] = [{"id": "C-02", "attributes": {"lastModifiedDate": "2026-12-22"}}]
-        pipeline.refresh(Client(), db, date(2026, 12, 23), None)
-        assert db.execute("SELECT id, revision FROM records").fetchall() == [("C-02", "2026-12-22")]
-        assert calls[-1] == "C-02"
+DOCUMENT = "SYN-2025-0001-0001"
 
 
-def test_text_metrics_exclude_blank_and_withdrawn_records():
-    import json
-    import sqlite3
-    import time
-    from contextlib import closing
-
-    from refresh_discovery import analyze, schema
-
-    rows = [
-        {"commentId": "C-01", "comment": "Repeated fictional comment"},
-        {"commentId": "C-02", "comment": "Repeated fictional comment"},
-        {"commentId": "C-03", "comment": "  "},
-        {"commentId": "C-04", "comment": "Repeated fictional comment", "withdrawn": True},
-        {"commentId": "C-05", "comment": "Different wording"},
-    ]
-    with closing(sqlite3.connect(":memory:")) as db:
-        schema(db)
-        db.executemany(
-            "INSERT INTO records VALUES (?, ?, ?, ?)",
-            [("scope", row["commentId"], "recent", json.dumps(row)) for row in rows],
+def legacy_checkpoint(database, observed):
+    """A checkpoint as written when the feed also analyzed comment text."""
+    candidate = {
+        "id": DOCUMENT,
+        "title": "A fictional rule",
+        "agency": "SYN",
+        "objectId": "internal",
+        "scope": "document",
+        "url": f"https://www.regulations.gov/document/{DOCUMENT}",
+    }
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript("""
+            CREATE TABLE scopes (id TEXT PRIMARY KEY, candidate TEXT, observed TEXT);
+            CREATE TABLE attempts (scope TEXT PRIMARY KEY, attempted TEXT);
+            CREATE TABLE records (scope TEXT, id TEXT, revision TEXT, row TEXT);
+            CREATE TABLE analyses (scope TEXT PRIMARY KEY, revision TEXT, metrics TEXT);
+            CREATE TABLE attachment_bodies (body TEXT);
+        """)
+        db.execute(
+            "INSERT INTO scopes VALUES (?, ?, ?)", (DOCUMENT, json.dumps(candidate), observed)
         )
-        metrics = analyze(db, "scope", None, time.monotonic() + 10)
-    assert metrics["analyzable"] == 3
-    assert metrics["repeated"] == 2
-    assert metrics["distinct"] == 2
-    assert metrics["missingInlineText"] == metrics["withdrawn"] == 1
+        db.execute("INSERT INTO records VALUES ('s', 'c', 'r', ?)", ("stored comment " * 5000,))
+
+
+def run_job(tmp_path, monkeypatch, api):
+    """Run the scheduled command against a fake Regulations.gov."""
+    monkeypatch.setattr(requests.Session, "get", lambda _session, url, **kwargs: api(url, kwargs))
+    feed, state = tmp_path / "discovery.json", tmp_path / "state"
+    monkeypatch.setattr(
+        sys, "argv", ["refresh_discovery.py", "--state", str(state), "--feed", str(feed)]
+    )
+    pipeline.main()
+    return json.loads(feed.read_bytes()), state
+
+
+def reply(status, body):
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    return response
+
+
+def test_job_counts_comments_and_migrates_an_older_checkpoint(tmp_path, monkeypatch):
+    today = datetime.now(UTC).date()
+    (tmp_path / "state").mkdir()
+    legacy_checkpoint(tmp_path / "state/discovery.sqlite3", today.isoformat())
+    monkeypatch.setenv("REGULATIONS_GOV_API_KEY", "synthetic")
+    posted = [today - timedelta(days=1)] * 40 + [today - timedelta(days=10)] * 10
+    urls = []
+
+    def api(url, kwargs):
+        urls.append(url)
+        params = kwargs.get("params") or {}
+        rows = []
+        if "filter[commentOnId]" in params:
+            rows = [
+                {"id": f"C-{i}", "attributes": {"postedDate": f"{day}T12:00:00Z"}}
+                for i, day in enumerate(posted)
+            ]
+        meta = {"totalElements": len(rows), "lastPage": True, "pageNumber": 1}
+        return reply(200, {"data": rows, "meta": meta})
+
+    feed, state = run_job(tmp_path, monkeypatch, api)
+    for category in ("active", "emerging"):
+        (row,) = feed["categories"][category]
+        assert (row["total"], row["recent"], row["prior"], row["increase"]) == (50, 40, 10, 30)
+    assert feed["categories"]["repeated"] == feed["categories"]["diverse"] == []
+    # Two listings, then a total and one page of dates. No comment is opened.
+    assert len(urls) == 4 and not any("/comments/" in url for url in urls)
+    database = state / "discovery.sqlite3"
+    assert b"stored comment" not in database.read_bytes()
+    verify_upload(state, tmp_path / "discovery.json")
+
+
+def test_job_keeps_the_previous_feed_when_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("REGULATIONS_GOV_API_KEY", "synthetic")
+    previous = {
+        "schemaVersion": 1,
+        "generatedAt": "2026-12-20T00:00:00Z",
+        "candidateCount": 1,
+        "categories": {
+            "active": [],
+            "emerging": [],
+            "repeated": [{"id": DOCUMENT}],
+            "diverse": [],
+        },
+    }
+    (tmp_path / "discovery.json").write_text(json.dumps(previous), encoding="utf-8")
+    urls = []
+
+    def api(url, _kwargs):
+        urls.append(url)
+        return reply(429, {})
+
+    feed, state = run_job(tmp_path, monkeypatch, api)
+    assert len(urls) == 1
+    assert feed["generatedAt"] == previous["generatedAt"]
+    assert feed["categories"]["repeated"] == []
+    verify_upload(state, tmp_path / "discovery.json")
+
+
+def test_job_requires_an_api_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("REGULATIONS_GOV_API_KEY", raising=False)
+    with pytest.raises(KeyError, match="REGULATIONS_GOV_API_KEY"):
+        run_job(tmp_path, monkeypatch, lambda *_: pytest.fail("Unexpected request"))
+
+
+def test_upload_refuses_a_checkpoint_with_other_data(tmp_path):
+    legacy_checkpoint(tmp_path / "discovery.sqlite3", "2026-12-20")
+    (tmp_path / "manifest.json").write_text("{}")
+    feed = tmp_path / "discovery.json"
+    feed.write_text("{}")
+    with pytest.raises(ValueError, match="must not be uploaded"):
+        verify_upload(tmp_path, feed)
 
 
 def test_restore_rejects_a_corrupt_newer_checkpoint(tmp_path, monkeypatch):
     import io
-    import json
-    import sqlite3
     import zipfile
-    from contextlib import closing
-
-    import discovery_assets
-    from refresh_discovery import file_digest, schema
 
     database = tmp_path / "original.sqlite3"
-    with closing(sqlite3.connect(database)) as db:
-        schema(db)
+    legacy_checkpoint(database, "2026-12-20")
     feed = {
         "schemaVersion": 1,
         "generatedAt": "2026-12-21T00:00:00Z",
@@ -165,8 +197,8 @@ def test_restore_rejects_a_corrupt_newer_checkpoint(tmp_path, monkeypatch):
                     "schemaVersion": 1,
                     "generatedAt": feed["generatedAt"],
                     "size": database.stat().st_size,
-                    "sha256": file_digest(database),
-                    "feedSha256": file_digest(tmp_path / "source.json"),
+                    "sha256": pipeline.file_digest(database),
+                    "feedSha256": pipeline.file_digest(tmp_path / "source.json"),
                 }
             ),
         )
@@ -206,45 +238,7 @@ def test_restore_rejects_a_corrupt_newer_checkpoint(tmp_path, monkeypatch):
     directory, destination = tmp_path / "state", tmp_path / "discovery.json"
     discovery_assets.restore(directory, destination)
     assert json.loads(destination.read_bytes()) == feed
-    assert file_digest(directory / "discovery.sqlite3") == file_digest(database)
-
-
-def test_topic_cadence_reuses_identical_inputs_and_defers_small_changes():
-    import hashlib
-    import json
-    import sqlite3
-    import time
-    from contextlib import closing
-    from datetime import UTC, datetime
-
-    from refresh_discovery import analyze, schema
-
-    rows = [{"commentId": str(i), "comment": f"Record describes {i} locations."} for i in range(50)]
-    inputs = {row["commentId"]: hashlib.sha256(row["comment"].encode()).hexdigest() for row in rows}
-    previous = {"topicCount": 2, "assigned": 50, "effectiveTopics": 2}
-    now = datetime.now(UTC).isoformat()
-    with closing(sqlite3.connect(":memory:")) as db:
-        schema(db)
-        db.executemany(
-            "INSERT INTO records VALUES (?, ?, ?, ?)",
-            [("scope", row["commentId"], "recent", json.dumps(row)) for row in rows],
-        )
-        db.execute(
-            "INSERT INTO topic_runs VALUES (?, ?, ?, ?)",
-            ("scope", now, json.dumps(inputs), json.dumps(previous)),
-        )
-        # These paths must not call the provider.
-        reused = analyze(db, "scope", object(), time.monotonic() + 10)
-        assert reused["effectiveTopics"] == 2
-        assert reused["topicAnalyzedAt"] == now
-        replacement = {"commentId": "0", "comment": "A different fictional message"}
-        db.execute(
-            "UPDATE records SET row=? WHERE scope='scope' AND id='0'", (json.dumps(replacement),)
-        )
-        deferred = analyze(db, "scope", object(), time.monotonic() + 10)
-        assert deferred["topicDeferred"]
-        assert deferred["effectiveTopics"] is None
-        assert db.execute("SELECT fit FROM topic_runs").fetchone() == (now,)
+    assert pipeline.file_digest(directory / "discovery.sqlite3") == pipeline.file_digest(database)
 
 
 def test_automatic_snapshot_accepts_a_document_without_repeat_groups_or_topics():
@@ -281,325 +275,6 @@ def test_automatic_snapshot_accepts_a_document_without_repeat_groups_or_topics()
     ]
 
 
-def test_mirror_text_backfills_existing_comments_and_invalidates_analysis(monkeypatch):
-    import json
-    import sqlite3
-    import time
-    from contextlib import closing
-
-    import explorer_attachments
-    from refresh_discovery import analyze, schema
-
-    first, second = "EPA-HQ-OAR-2024-0001-0003", "EPA-HQ-OAR-2024-0001-0004"
-
-    def variants(key, source_index):
-        return [
-            {"fileUrl": f"https://downloads.regulations.gov/{key}/attachment_{source_index}.{ext}"}
-            for ext in ("pdf", "docx")
-        ]
-
-    def comment(key, inline, *, withdrawn=False):
-        return {
-            "commentId": key,
-            "comment": inline,
-            "withdrawn": withdrawn,
-            "attachments": [
-                {"attributes": {"fileFormats": variants(key, 1)}},
-                {"attributes": {"fileFormats": variants(key, 2), "restrictReasonType": "private"}},
-            ],
-        }
-
-    calls = []
-
-    def fetch(session, row, variant, modified, deadline, etag):
-        calls.append(variant["fileUrl"])
-        return (
-            ("saved", "Attachment discusses river restoration.", None)
-            if variant["fileUrl"].endswith("docx")
-            else ("no_text", "", None)
-        )
-
-    monkeypatch.setattr(explorer_attachments, "_fetch_variant", fetch)
-    with closing(sqlite3.connect(":memory:")) as db:
-        schema(db)
-        rows = [
-            comment(first, ""),
-            comment(second, "See attached."),
-            comment("EPA-HQ-OAR-2024-0001-0005", "", withdrawn=True),
-        ]
-        db.executemany(
-            "INSERT INTO records VALUES (?, ?, ?, ?)",
-            [("scope", row["commentId"], "old", json.dumps(row)) for row in rows],
-        )
-        deadline = time.monotonic() + 20
-        assert analyze(db, "scope", None, deadline)["analyzable"] == 1
-        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
-        texts = {
-            key: row["comment"]
-            for key, _, row in explorer_attachments.rows_with_attachment_text(db, "scope")
-        }
-        assert texts[first] == "Attachment discusses river restoration."
-        assert texts[second] == "See attached.\n\nAttachment discusses river restoration."
-        updated = analyze(db, "scope", None, deadline)
-        assert updated["analyzable"] == updated["withAttachmentText"] == 2
-        assert updated["missingInlineText"] == 1
-        assert (
-            json.loads(db.execute("SELECT row FROM records WHERE id = ?", (first,)).fetchone()[0])[
-                "comment"
-            ]
-            == ""
-        )
-        explorer_attachments.refresh_attachment_text(db, ["scope"], deadline)
-        assert len(calls) == 4
-
-
-def test_mirror_path_and_docx_extraction(tmp_path):
-    import time
-    import zipfile
-
-    from explorer_attachments import _extract_text, _mirror_url
-
-    key = "EPA-HQ-OAR-2004-0082-0050"
-    source = f"https://downloads.regulations.gov/{key}/attachment_1.docx"
-    mirror, filename = _mirror_url({"commentId": key}, source)
-    assert mirror.endswith(
-        f"/EPA/EPA-HQ-OAR-2004-0082/binary-EPA-HQ-OAR-2004-0082/comments_attachments/{key}_{filename}"
-    )
-    file = tmp_path / filename
-    with zipfile.ZipFile(file, "w") as archive:
-        archive.writestr(
-            "word/document.xml",
-            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            "<w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r>"
-            "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden address 123 Example Street</w:t></w:r>"
-            "<w:del><w:r><w:t>Old text</w:t></w:r></w:del></w:p>"
-            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table text.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
-            "</w:body></w:document>",
-        )
-    assert _extract_text(file, time.monotonic() + 10) == "First paragraph.\nTable text."
-
-
-def test_extractor_limits_output_and_time():
-    import time
-
-    import pytest
-    from explorer_attachments import MAX_EXTRACT_BYTES, _bounded_output
-
-    output = _bounded_output(
-        [sys.executable, "-c", f"print('x' * {MAX_EXTRACT_BYTES * 4})"],
-        time.monotonic() + 5,
-    )
-    assert output == b"x" * MAX_EXTRACT_BYTES
-    with pytest.raises(TimeoutError):
-        _bounded_output(
-            [sys.executable, "-c", "import time; time.sleep(3)"], time.monotonic() + 0.25
-        )
-
-
-def test_malformed_docx_and_stale_mirror_are_isolated(monkeypatch):
-    import io
-    import time
-    import zipfile
-
-    import requests
-    import responses
-    from explorer_attachments import _fetch_variant
-
-    source = "https://downloads.regulations.gov/EPA-2026-0001-0001/attachment_1.docx"
-    mirror = "https://mirrulations.s3.amazonaws.com/test.docx"
-    monkeypatch.setattr("explorer_attachments._mirror_url", lambda *_: (mirror, "test.docx"))
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as file:
-        file.writestr("word/document.xml", '<?xml version="1.0" encoding="bogus"?><root/>')
-    variant = {"fileUrl": source, "size": len(archive.getvalue())}
-    modified = "2026-12-22T12:00:00Z"
-    deadline = time.monotonic() + 10
-    with responses.RequestsMock() as mock, requests.Session() as session:
-        mock.get(
-            mirror,
-            body=archive.getvalue(),
-            headers={"Last-Modified": "Mon, 21 Dec 2026 12:00:00 GMT"},
-        )
-        assert _fetch_variant(session, {}, variant, modified, deadline)[0] == "mirror_stale"
-    with responses.RequestsMock() as mock, requests.Session() as session:
-        mock.get(
-            mirror,
-            body=archive.getvalue(),
-            headers={"Last-Modified": "Wed, 23 Dec 2026 12:00:00 GMT"},
-        )
-        assert _fetch_variant(session, {}, variant, modified, deadline) == (
-            "extract_failed",
-            "",
-            None,
-        )
-
-
-def test_attachment_cache_screens_limits_deduplicates_and_revalidates(tmp_path, monkeypatch):
-    import json
-    import sqlite3
-    import time
-    from contextlib import closing
-
-    import explorer_attachments as mirror
-    import pytest
-    from discovery_assets import verify_upload
-    from refresh_discovery import schema
-
-    def row(key, inline="See attached."):
-        return {
-            "commentId": key,
-            "comment": inline,
-            "attachments": [
-                {
-                    "attributes": {
-                        "fileFormats": [
-                            {"fileUrl": f"{key}/one.pdf"},
-                            {"fileUrl": f"{key}/one.docx"},
-                        ]
-                    }
-                }
-            ],
-        }
-
-    calls = []
-
-    def fetch(session, comment, variant, modified, deadline, etag):
-        calls.append((comment["commentId"], variant["fileUrl"], etag))
-        if etag:
-            return "not_modified", "", etag
-        text = (
-            "River restoration. Contact example@example.invalid or +1 (202) 555-0100."
-            if comment["commentId"] == "screen"
-            else "body"
-        )
-        return "saved", text, "tag"
-
-    monkeypatch.setattr(mirror, "_fetch_variant", fetch)
-    redacted = "River restoration. Contact [email] or [phone number]."
-    monkeypatch.setattr(mirror, "MAX_CACHE_BYTES", len(redacted) + 5)
-    database = tmp_path / "discovery.sqlite3"
-    (tmp_path / "manifest.json").write_text("{}")
-    feed = tmp_path / "discovery.json"
-    feed.write_text("{}")
-    with closing(sqlite3.connect(database)) as db:
-        schema(db)
-        db.executemany(
-            "INSERT INTO records VALUES ('scope', ?, 'rev', ?)",
-            [(key, json.dumps(row(key))) for key in ("a", "screen", "z")],
-        )
-        deadline = time.monotonic() + 10
-        mirror.refresh_attachment_text(db, ["scope"], deadline)
-        assert calls == [
-            ("a", "a/one.pdf", None),
-            ("screen", "screen/one.pdf", None),
-            ("z", "z/one.pdf", None),
-        ]
-        assert db.execute(
-            "SELECT comment_id, status, body FROM attachment_bodies ORDER BY comment_id"
-        ).fetchall() == [
-            ("a", "saved", "body"),
-            ("screen", "saved", redacted),
-            ("z", "cache_full", ""),
-        ]
-        with db:
-            db.execute("UPDATE attachment_bodies SET retry_at = '2000' WHERE comment_id = 'a'")
-        mirror.refresh_attachment_text(db, ["scope"], deadline)
-        assert ("a", "a/one.pdf", "tag") in calls
-        verify_upload(tmp_path, feed)
-        rows = {key: row for key, _, row in mirror.rows_with_attachment_text(db, "scope")}
-        assert rows["screen"]["comment"] == f"See attached.\n\n{redacted}"
-        assert rows["screen"]["attachmentTextsIncluded"] == 1
-        with db:
-            db.execute(
-                "UPDATE attachment_bodies SET body = '(202) 555-0100' WHERE comment_id = 'a'"
-            )
-        with pytest.raises(ValueError, match="unscreened"):
-            verify_upload(tmp_path, feed)
-
-
-def test_checkpoint_drops_legacy_unfiltered_cache_and_stays_within_restore_limit(tmp_path):
-    import sqlite3
-    from contextlib import closing
-
-    from refresh_discovery import compact_checkpoint, schema
-
-    database = tmp_path / "discovery.sqlite3"
-    with closing(sqlite3.connect(database)) as db:
-        with db:
-            db.execute("CREATE TABLE attachment_text (body TEXT)")
-            db.execute("INSERT INTO attachment_text VALUES ('previously unscreened body')")
-        schema(db)
-        with db:
-            db.execute("INSERT INTO records VALUES ('old', 'id', 'rev', ?)", ("a" * 100_000,))
-            db.execute("INSERT INTO scope_progress VALUES ('old', 1)")
-        compact_checkpoint(db, max_bytes=100_000)
-        assert db.execute("SELECT * FROM records").fetchall() == []
-        assert not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name = 'attachment_text'"
-        ).fetchone()
-    assert database.stat().st_size <= 100_000
-    assert b"previously unscreened body" not in database.read_bytes()
-
-
-def test_attachment_cursor_makes_progress_across_runs_and_multiple_slots(tmp_path, monkeypatch):
-    import json
-    import sqlite3
-    from collections import Counter
-    from contextlib import closing
-    from datetime import UTC, datetime, timedelta
-
-    import explorer_attachments as mirror
-    from refresh_discovery import schema
-
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-    day = 0
-    elapsed = 0
-
-    class Calendar(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return (start + timedelta(days=day)).astimezone(tz)
-
-    def comment(key, slots):
-        return {
-            "commentId": key,
-            "attachments": [
-                {"attributes": {"fileFormats": [{"fileUrl": f"{key}/attachment_{slot}.pdf"}]}}
-                for slot in range(slots)
-            ],
-        }
-
-    monkeypatch.setattr(mirror, "datetime", Calendar)
-    monkeypatch.setattr(mirror.time, "monotonic", lambda: elapsed)
-    rows = [("a", comment("A", 2)), *[("b", comment(str(i), 1)) for i in range(6)]]
-    for outcome in ("saved", "http_404"):
-        visits = Counter()
-
-        def fetch(_session, _row, variant, _modified, _deadline, etag):
-            nonlocal elapsed
-            elapsed += 6  # A seven-second budget allows one transfer per run.
-            visits[variant["fileUrl"]] += 1
-            if outcome == "saved":
-                return ("not_modified", "", etag) if etag else ("saved", "body", "etag")
-            return outcome, "", None
-
-        monkeypatch.setattr(mirror, "_fetch_variant", fetch)
-        checkpoint = tmp_path / f"{outcome}.sqlite3"
-        with closing(sqlite3.connect(checkpoint)) as db, db:
-            schema(db)
-            db.executemany(
-                "INSERT INTO records VALUES (?, ?, 'rev', ?)",
-                [(scope, row["commentId"], json.dumps(row)) for scope, row in rows],
-            )
-        for day in range(16):
-            elapsed = 0
-            scopes = ["a", "b"] if day % 2 == 0 else ["b", "a"]
-            with closing(sqlite3.connect(checkpoint)) as db:
-                mirror.refresh_attachment_text(db, scopes, 7)
-        assert len(visits) == 8
-        assert set(visits.values()) == {2}
-
-
 def test_contact_screening_preserves_email_and_phone_matching():
     from explorer_attachments import contains_contact
 
@@ -623,10 +298,6 @@ def test_contact_screening_preserves_email_and_phone_matching():
 
 
 def test_contact_screening_completes_for_long_negative_inputs():
-    import time
-
-    from explorer_attachments import _bounded_output
-
     scripts = Path(__file__).resolve().parents[1] / "scripts"
     code = (
         f"import sys; sys.path.insert(0, {str(scripts)!r}); "
@@ -640,7 +311,8 @@ def test_contact_screening_completes_for_long_negative_inputs():
         "assert mask_attachment_contacts(text + '@valid.example') == '[email]'; "
         "print('ok')"
     )
-    assert _bounded_output([sys.executable, "-c", code], time.monotonic() + 5).strip() == b"ok"
+    output = subprocess.check_output([sys.executable, "-c", code], timeout=5)
+    assert output.strip() == b"ok"
 
 
 def test_mask_attachment_contacts_keeps_the_rest_of_the_body():
@@ -662,76 +334,13 @@ def test_mask_attachment_contacts_keeps_the_rest_of_the_body():
     assert mask_attachment_contacts(masked) == masked
 
 
-def test_checkpoint_recovers_previously_screened_attachments(tmp_path, monkeypatch):
-    import json
-    import sqlite3
-    import time
-    from contextlib import closing
-
-    import explorer_attachments as mirror
-    from discovery_assets import verify_upload
-    from refresh_discovery import analyze, schema
-
-    source = "https://downloads.regulations.gov/SYN-2026-0001-0002/attachment_1.pdf"
-    row = {
-        "commentId": "SYN-2026-0001-0002",
-        "comment": "See attached.",
-        "attachments": [{"attributes": {"fileFormats": [{"fileUrl": source}]}}],
-    }
-    with closing(sqlite3.connect(tmp_path / "discovery.sqlite3")) as db:
-        schema(db)
-        with db:
-            db.execute("PRAGMA user_version = 0")
-            db.execute(
-                "INSERT INTO records VALUES ('scope', ?, 'rev', ?)",
-                (row["commentId"], json.dumps(row)),
-            )
-            db.execute(
-                "INSERT INTO attachment_bodies VALUES ('scope', ?, 'rev', 0, ?, 'screened', '', NULL, '2099')",
-                (row["commentId"], source),
-            )
-            db.execute(
-                "INSERT INTO attachment_bodies VALUES ('other', 'other', 'rev', 0, ?, 'saved', ?, NULL, '2099')",
-                (source, "Call (202) 555-0100."),
-            )
-        schema(db)
-        assert db.execute("SELECT scope, body FROM attachment_bodies").fetchall() == [
-            ("other", "Call [phone number].")
-        ]
-        monkeypatch.setattr(
-            mirror,
-            "_fetch_variant",
-            lambda *_: ("saved", "Please preserve native plants. Call (202) 555-0100.", "tag"),
-        )
-        deadline = time.monotonic() + 10
-        mirror.refresh_attachment_text(db, ["scope"], deadline)
-        assert db.execute(
-            "SELECT status, body FROM attachment_bodies WHERE scope = 'scope'"
-        ).fetchall() == [("saved", "Please preserve native plants. Call [phone number].")]
-        assert analyze(db, "scope", None, deadline)["withAttachmentText"] == 1
-        output = next(mirror.rows_with_attachment_text(db, "scope"))[2]
-        assert (
-            output["comment"]
-            == "See attached.\n\nPlease preserve native plants. Call [phone number]."
-        )
-        (tmp_path / "manifest.json").write_text("{}")
-        feed = tmp_path / "discovery.json"
-        feed.write_text("{}")
-        verify_upload(tmp_path, feed)
-
-
 def test_incomplete_feed_with_no_candidates_is_accepted():
-    import json
-
-    import pytest
-    from discovery_assets import validate_feed
-    from refresh_discovery import CATEGORIES
 
     feed = {
         "schemaVersion": 1,
         "candidateCount": 0,
         "incompleteRefresh": True,
-        "categories": {category: [] for category in CATEGORIES},
+        "categories": {category: [] for category in ("active", "emerging")},
     }
     assert validate_feed(json.dumps(feed)) == feed
     feed["incompleteRefresh"] = False
@@ -754,7 +363,6 @@ def test_posted_counts_use_record_calendar_dates_and_withhold_partial_dates():
 
 
 def test_official_status_uses_eastern_deadline_and_newest_later_rule():
-    import requests
     from refresh_discovery import official_status
 
     document = "SYN-2026-0001-0001"
@@ -807,7 +415,6 @@ def test_official_status_uses_eastern_deadline_and_newest_later_rule():
 
 
 def test_optional_snapshot_fields_are_validated_and_status_is_patched_in():
-    import json
 
     from automatic_featured import valid_optional_fields, with_status
 
@@ -844,7 +451,6 @@ def test_optional_snapshot_fields_are_validated_and_status_is_patched_in():
 
 
 def test_snapshot_topics_record_their_nearest_representatives():
-    import pytest
     from prepare_explorer_snapshot import prepare_rows
 
     from regulations_public_comments.analytics import EmbeddingModel, Token

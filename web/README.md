@@ -68,7 +68,7 @@ individually on demand and the loader verifies the manifest checksum before open
 See [Discovery refresh and featured analyses](../docs/explorer-launch.md#discovery-refresh-and-featured-analyses)
 for feed generation and recovery, and [Library](../docs/explorer-launch.md#library) for how featured analyses are
 chosen, built weekly, verified against Regulations.gov, added and rolled back. The daily feed supplies the recent
-docket highlights only. It publishes no featured analyses.
+docket highlights only, ranked by recent and emerging comment activity. It publishes no featured analyses.
 
 The home page shows one featured analysis and a grid of all of them, whose titles also work in a new tab.
 Past eight, the grid can be filtered and expanded. Only the featured snapshot is downloaded.

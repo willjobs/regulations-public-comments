@@ -29,7 +29,7 @@ jobs:
   discovery:
     if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_discovery))
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -39,38 +39,22 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
-      - run: uv sync --locked --extra analytics --extra inference
+      - run: uv sync --locked
       - name: Restore discovery checkpoint
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/discovery"
           uv run --no-sync python scripts/discovery_assets.py restore "$RUNNER_TEMP/discovery/state" "$RUNNER_TEMP/discovery/discovery.json"
-      - name: Prepare pinned embedding model
-        id: model
-        continue-on-error: true
-        run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
-      - name: Install attachment text extractors
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils antiword unrtf
       - name: Refresh discovery
         env:
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
-          REQUEST_BUDGET: ${{ vars.EXPLORER_DISCOVERY_REQUESTS || '600' }}
-          TIME_BUDGET: ${{ vars.EXPLORER_DISCOVERY_SECONDS || '1500' }}
-          TOPIC_DAYS: ${{ vars.EXPLORER_TOPIC_DAYS || '7' }}
-          TOPIC_CHANGE: ${{ vars.EXPLORER_TOPIC_CHANGE || '0.10' }}
-          MODEL_READY: ${{ steps.model.outcome == 'success' }}
+          REQUEST_BUDGET: ${{ vars.EXPLORER_DISCOVERY_REQUESTS || '250' }}
+          TIME_BUDGET: ${{ vars.EXPLORER_DISCOVERY_SECONDS || '300' }}
         run: |
-          model_args=()
-          if [[ "$MODEL_READY" == true ]]; then
-            model_args=(--model-dir "$RUNNER_TEMP/model")
-          fi
           uv run --no-sync python scripts/refresh_discovery.py \
             --state "$RUNNER_TEMP/discovery/state" --feed "$RUNNER_TEMP/discovery/discovery.json" \
-            "${model_args[@]}" --requests "$REQUEST_BUDGET" --seconds "$TIME_BUDGET" \
-            --topic-days "$TOPIC_DAYS" --topic-change "$TOPIC_CHANGE"
+            --requests "$REQUEST_BUDGET" --seconds "$TIME_BUDGET"
       - name: Verify discovery checkpoint before upload
         run: |
           discovery="$RUNNER_TEMP/discovery"

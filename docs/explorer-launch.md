@@ -85,24 +85,27 @@ secret `REGULATIONS_GOV_API_KEY` and run only on `master`.
 ### Daily discovery feed
 
 To refresh immediately, dispatch **Documentation and Explorer Pages** on `master` with
-**Refresh the Regulations.gov discovery feed** enabled. `EXPLORER_DISCOVERY_REQUESTS` and
-`EXPLORER_DISCOVERY_SECONDS` default to 600 requests, including retries, and 1,500 seconds of
-collection and analysis. A code-only build restores the latest available verified feed. The feed
-does not produce featured analyses. Those come from the [library](#library).
+**Refresh the Regulations.gov discovery feed** enabled. A code-only build restores the latest
+available verified feed. The feed does not produce featured analyses. Those come from the
+[library](#library).
+
+The job only counts comments. It reads no comment text for the feed, downloads no attachments or
+model, and needs no analytics extras.
 
 Recent docket highlights considers up to 40 source documents from recent proposed rules, recent
-submissions, and retained candidates. Active ranks by records posted in the latest seven completed
-UTC days. Emerging compares the preceding seven days and requires at least 25 recent records and an
-increase of 15. The 30-day daily count series is recalculated to reflect source corrections.
+submissions, and candidates retained for 30 days, taking those counted longest ago first. Recent
+activity ranks by records posted in the latest seven completed UTC days. Emerging activity compares
+the preceding seven days and requires at least 25 recent records and an increase of 15. Both periods
+come from the same 30-day listing, which is read again each day to reflect source corrections.
+Counts are withheld when that listing has more than 500 records or a posting date is missing.
 
-Repeated messages divides the number of records in verified repeat groups, including
-representatives, by all records with analyzable comment or attachment text. The minimum is 100
-analyzable records. Diverse discussions uses the effective number of assigned themes on distinct
-representatives, with a minimum of 50 distinct messages, two assigned themes, and at least half of
-distinct messages assigned. These are measures of textual participation. Each feed entry exposes
-the collection scope and measurement date, with incomplete scopes ineligible for text rankings.
-The topic score measures the balance of assigned themes. It carries no claim about opinion or
-submitter diversity. Documents over 3,000 comments appear only in the activity rankings.
+A run makes at most 32 requests to find candidates and 1 to 4 for each of the 40 it counts, so 192
+before retries. The defaults are 250 requests, including retries, and 300 seconds, of which the last
+75 are not used for new requests. Set `EXPLORER_DISCOVERY_REQUESTS` and `EXPLORER_DISCOVERY_SECONDS`
+to change them. Expect about 100 requests and about a minute, within a 10-minute job limit.
+
+The feed lists `repeated` and `diverse` as empty categories. Pages built while those rankings existed
+require the lists, and hide a category that has no rows.
 
 ### Opening a discussion
 
@@ -128,38 +131,6 @@ The Share dialog gives `analyses/<id>/` for an unchanged Overview of a featured 
 page carries the analysis title and description for link previews and forwards to the app. Links to any
 other view keep their full query string.
 
-### Attachment text in discovery
-
-The scheduled refresh downloads advertised public comment attachment files from the
-[Mirrulations archive](https://registry.opendata.aws/mirrulations/) without an API key.
-See the [attachment download examples and Mirrulations citation](examples.md#how-do-i-download-comment-attachments)
-for the mirror's file layout, a command to save one file, and a docket-level download.
-It revisits earlier comments as well as new ones. Each comment's analysis input is its
-submitted text followed by the extracted body of each available attachment. Where one
-attachment has several formats, extraction stops at the first variant with usable text.
-The original submitted text stays in the checkpoint. Discovery rankings use
-the combined input. Library analyses read inline text only.
-
-The workflow extracts selectable text from PDF, DOCX, DOC, RTF and plain-text files.
-Scans and unsupported formats do not contribute text. Downloads are bounded by the
-refresh time budget and a 25 MiB per-file limit, and extraction keeps up to 40,000
-characters per file. Word extraction omits directly hidden runs and skips files with
-hidden styles or paragraph-level hiding. It handles malformed files individually.
-The refresh retries missing, stale, or interrupted transfers and revalidates successful
-mirror objects weekly. The checkpoint remembers the last attempted attachment, so
-a time-limited refresh resumes farther through the selected comments before wrapping.
-When source and mirror modification times are available, it
-waits for the mirror to catch up before caching the attachment.
-
-The raw files are temporary. Before saving up to 24 MiB of extracted text in the
-checkpoint, the workflow replaces detected email addresses and phone numbers in
-attachment bodies with `[email]` or `[phone number]`. The remaining text is available for
-analysis. The existing contact filter still applies to submitted inline text.
-Previously screened attachments become eligible again on subsequent refreshes.
-Before uploading a checkpoint, the workflow checks the redacted text and verifies
-the restore size limits. The site stages the aggregate
-feed.
-
 ### Recovery of the feed
 
 The workflow uploads `explorer-discovery-v1` before Pages deployment. It restores from completed
@@ -167,42 +138,21 @@ The workflow uploads `explorer-discovery-v1` before Pages deployment. It restore
 expire after 14 days. Validating the feed and database together lets the next run fall back to an
 older checkpoint if a newer copy is damaged. If all checkpoints expire, a scheduled or manual
 collection bootstraps from fresh listings, and a code-only build carries the published
-`discovery.json` forward. Checkpoints contain public comment text and are downloadable by people
-with repository artifact access. Only the aggregate feed is staged into the public site.
+`discovery.json` forward.
+
+The checkpoint records which documents are candidates and when each was last counted. An earlier
+checkpoint that also holds comment text is accepted, and the next refresh removes that text before
+uploading. Only the aggregate feed is staged into the public site.
 
 To run a bounded live refresh in an authorized environment with the API key configured:
 
 ```sh
-uv sync --locked --extra analytics --extra inference --python 3.13
-uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory scratch/model
+uv sync --locked --python 3.13
 uv run --no-sync python scripts/refresh_discovery.py \
-  --state scratch/discovery-state --feed scratch/discovery.json \
-  --model-dir scratch/model --requests 150 --seconds 180
+  --state scratch/discovery-state --feed scratch/discovery.json --requests 100 --seconds 180
 ```
 
-Reuse the same state directory on the next run to verify detail and embedding reuse.
 Keep generated state and snapshots outside version control.
-
-Activity windows with more than 500 list records are currently withheld if full metadata
-enumeration exceeds the request allowance. Discovery also withholds counts when posting
-dates are missing. A changed eligible corpus refits topics after seven days or when at
-least 10 records and 10% of the prior text inventory changed. Set `EXPLORER_TOPIC_DAYS`
-and `EXPLORER_TOPIC_CHANGE` to tune these gates. A deferred fit keeps the last coherent
-topic revision in the checkpoint and withholds the new revision from diversity ranking.
-The workflow reuses cached passage vectors. The feed carries aggregate topic metrics only.
-
-### Validation before rollout
-
-A bounded live refresh observed 22 candidate documents in 51 seconds using 202 requests
-and reused an unchanged detail from its checkpoint. It produced a 4.4 KiB feed and a
-4.4 MiB SQLite checkpoint, with populated Active and Emerging categories. The first trial
-fully collected two small document scopes. In a separate local workload using 180
-previously collected records, native analysis encoded 274 passages in 70.73 seconds. A
-forced refit after a metadata-only revision reused all 274 passage vectors in 0.77 seconds.
-Peak process memory across both analysis runs was approximately 475 MiB. These measurements
-document the tested workload. They do not establish a production throughput limit.
-
-After rollout, check that a scheduled Actions run restores the preceding checkpoint.
 
 ## Library
 

@@ -1,9 +1,11 @@
-"""Refresh the Explorer's aggregate feed and its private-to-the-build checkpoint."""
+"""Refresh the Explorer's comment-count feed and the candidate list it rotates through.
+
+The library builder also imports the API client and collection helpers here.
+"""
 
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import sqlite3
@@ -15,36 +17,26 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
-from explorer_attachments import (
-    refresh_attachment_text,
-    rows_with_attachment_text,
-    setup_attachment_cache,
-)
 
 from regulations_public_comments import CommentsDownloader
 from regulations_public_comments._config import API_BASE, FILTER_TIME_ZONE
 from regulations_public_comments._errors import InvalidResponseError, PaginationError
 from regulations_public_comments._pagination import iter_header_pages
 from regulations_public_comments._validation import detail_resource, search_page
-from regulations_public_comments.analytics import comments_from_rows, group_similar_comments
-from regulations_public_comments.analytics.embeddings import (
-    AnalysisCancelled,
-    MiniLMProvider,
-    embed_comments,
-)
-from regulations_public_comments.analytics.schema import calendar_date, has_text
-from regulations_public_comments.analytics.topics import cluster_topics
+from regulations_public_comments.analytics.schema import calendar_date
 
-CATEGORIES = ("active", "emerging", "repeated", "diverse")
+CATEGORIES = ("active", "emerging")
+# Always empty. Pages built before these rankings were dropped require the lists.
+RETIRED_CATEGORIES = ("repeated", "diverse")
 PUBLIC_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 DOCUMENT_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{4}(?:-[A-Z]+)?-\d{4,}-\d{4,}")
-MAX_SCOPE = 3000
 # The most records that a published snapshot holds. The library builder imports it.
 CURATED_SAMPLE = 500
 MAX_RULE_TITLE = 500
+# Older checkpoints also held comment text, so restoring allows far more than uploading.
 MAX_CHECKPOINT = 300_000_000
-# Reserve space under the artifact limit for the feed and ZIP overhead.
-MAX_CHECKPOINT_DB = 270_000_000
+MAX_CHECKPOINT_DB = 5_000_000
+CHECKPOINT_TABLES = {"scopes", "attempts"}
 
 
 class BudgetExceeded(Exception):
@@ -287,49 +279,20 @@ def write_json(path, obj):
 
 
 def schema(db):
-    setup_attachment_cache(db)
+    """Create the candidate tables and discard everything else an older checkpoint held."""
+    db.execute("PRAGMA secure_delete = ON")
+    stored = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    for table in set(stored) - CHECKPOINT_TABLES:
+        if not table.startswith("sqlite_"):
+            db.execute(f'DROP TABLE "{table}"')
     db.executescript("""
         CREATE TABLE IF NOT EXISTS scopes (
             id TEXT PRIMARY KEY, candidate TEXT NOT NULL, observed TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS records (
-            scope TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, row TEXT NOT NULL,
-            PRIMARY KEY (scope, id)
-        );
-        CREATE TABLE IF NOT EXISTS analyses (
-            scope TEXT PRIMARY KEY, revision TEXT NOT NULL, metrics TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS topic_runs (
-            scope TEXT PRIMARY KEY, fit TEXT NOT NULL, inputs TEXT NOT NULL, metrics TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS scope_progress (
-            scope TEXT PRIMARY KEY, complete INTEGER NOT NULL
-        );
-        DROP TABLE IF EXISTS unavailable;
         CREATE TABLE IF NOT EXISTS attempts (
             scope TEXT PRIMARY KEY, attempted TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS embeddings (
-            scope TEXT NOT NULL, key TEXT NOT NULL, vector BLOB NOT NULL,
-            PRIMARY KEY (scope, key)
-        );
     """)
-
-
-def collect_one(api, db, scope, header):
-    row = api._fetch_detail("comments", header["id"], False, None, skip_missing=True)
-    if not isinstance(row, dict):
-        return False
-    with db:
-        db.execute(
-            "INSERT OR REPLACE INTO records VALUES (?, ?, ?, ?)",
-            (scope, header["id"], revision(header), json.dumps(row, ensure_ascii=False)),
-        )
-    return True
-
-
-def revision(header):
-    return str(header["attributes"].get("lastModifiedDate") or "")
 
 
 def activity_counts(rows, today):
@@ -340,143 +303,6 @@ def activity_counts(rows, today):
     return history, sum(history[-7:]), sum(history[-14:-7])
 
 
-def analyze(db, scope, provider, deadline, *, topic_days=7, topic_change=0.10):
-    rows = list(rows_with_attachment_text(db, scope))
-    fingerprint = hashlib.sha256(
-        json.dumps(["discovery-4", bool(provider), rows]).encode()
-    ).hexdigest()
-    saved = db.execute(
-        "SELECT metrics FROM analyses WHERE scope = ? AND revision = ?", (scope, fingerprint)
-    ).fetchone()
-    if saved:
-        metrics = json.loads(saved[0])
-        if not metrics.get("topicDeferred"):
-            return metrics
-    if time.monotonic() >= deadline:
-        raise AnalysisCancelled("Out of time for text analysis")
-    public = [row for _, _, row in rows if row.get("withdrawn") in (None, False, 0, "false", "0")]
-    comments = comments_from_rows(public)
-    analyzable_comments = tuple(comment for comment in comments if has_text(comment))
-    groups = group_similar_comments(analyzable_comments)
-    repeated = sum(len(group.record_ids) for group in groups.groups)
-    distinct = len(groups.groups) + len(groups.ungrouped_ids)
-    analyzable = len(analyzable_comments)
-    metrics = {
-        "analyzable": analyzable,
-        "repeated": repeated,
-        "distinct": distinct,
-        "missingText": len(comments) - analyzable,
-        "missingInlineText": sum(not row.get("hasInlineText") for row in public),
-        "withAttachmentText": sum(bool(row.get("attachmentTextsIncluded")) for row in public),
-        "withdrawn": len(rows) - len(comments),
-        "withAttachments": sum(bool(comment.attachment_count) for comment in comments),
-        "groupCount": len(groups.groups),
-        "largestGroup": max((len(group.record_ids) for group in groups.groups), default=0),
-        "topicCount": None,
-        "assigned": None,
-        "effectiveTopics": None,
-        "analysisVersion": "discovery-4",
-        "analyzedAt": datetime.now(UTC).isoformat(),
-    }
-    topic_inputs = {}
-    if provider and distinct >= 50:
-        topic_inputs = {
-            comment.id: hashlib.sha256(comment.text.encode()).hexdigest()
-            for comment in analyzable_comments
-        }
-    now = datetime.now(UTC)
-    last_fit = db.execute(
-        "SELECT fit, inputs, metrics FROM topic_runs WHERE scope = ?", (scope,)
-    ).fetchone()
-    reuse_topics = False
-    if topic_inputs and last_fit:
-        previous = json.loads(last_fit[1])
-        changed = sum(
-            previous.get(key) != topic_inputs.get(key)
-            for key in previous.keys() | topic_inputs.keys()
-        )
-        reuse_topics = changed == 0
-        if reuse_topics:
-            cached_topics = json.loads(last_fit[2])
-            metrics.update(
-                {key: cached_topics[key] for key in ("topicCount", "assigned", "effectiveTopics")}
-            )
-            metrics["topicAnalyzedAt"] = last_fit[0]
-        else:
-            metrics["topicDeferred"] = now - datetime.fromisoformat(last_fit[0]) < timedelta(
-                days=topic_days
-            ) and changed < max(10, math.ceil(len(previous) * topic_change))
-
-    if topic_inputs and not reuse_topics and not metrics.get("topicDeferred"):
-        import numpy as np
-
-        class UsedVectors(dict):
-            def __init__(self, pairs):
-                super().__init__(pairs)
-                self.used = set()
-                self.new = set()
-
-            def __getitem__(self, key):
-                self.used.add(key)
-                return super().__getitem__(key)
-
-            def __setitem__(self, key, vector):
-                self.new.add(key)
-                self.used.add(key)
-                super().__setitem__(key, vector)
-
-        vectors = UsedVectors(
-            (key, np.frombuffer(vector, dtype="<f4"))
-            for key, vector in db.execute(
-                "SELECT key, vector FROM embeddings WHERE scope = ?", (scope,)
-            )
-        )
-        try:
-            embeddings = embed_comments(
-                analyzable_comments,
-                provider,
-                cache=vectors,
-                cancelled=lambda: time.monotonic() >= deadline,
-            )
-        finally:
-            with db:
-                db.executemany(
-                    "INSERT OR REPLACE INTO embeddings VALUES (?, ?, ?)",
-                    (
-                        (scope, key, vectors[key].astype("<f4", copy=False).tobytes())
-                        for key in sorted(vectors.new)
-                    ),
-                )
-        if time.monotonic() >= deadline:
-            raise AnalysisCancelled("Out of time for topic fitting")
-        with db:
-            db.executemany(
-                "DELETE FROM embeddings WHERE scope = ? AND key = ?",
-                ((scope, key) for key in vectors.keys() - vectors.used),
-            )
-        result = cluster_topics(
-            analyzable_comments, embeddings.vectors_by_record(), duplicates=groups
-        )
-        sizes = [len(topic.distinct_message_ids) for topic in result.topics]
-        assigned = sum(sizes)
-        metrics.update(topicCount=len(sizes), assigned=assigned, topicAnalyzedAt=now.isoformat())
-        if len(sizes) >= 2 and assigned >= distinct / 2:
-            metrics["effectiveTopics"] = math.exp(
-                -sum((n / assigned) * math.log(n / assigned) for n in sizes)
-            )
-        with db:
-            db.execute(
-                "INSERT OR REPLACE INTO topic_runs VALUES (?, ?, ?, ?)",
-                (scope, now.isoformat(), json.dumps(topic_inputs), json.dumps(metrics)),
-            )
-    with db:
-        db.execute(
-            "INSERT OR REPLACE INTO analyses VALUES (?, ?, ?)",
-            (scope, fingerprint, json.dumps(metrics)),
-        )
-    return metrics
-
-
 def rankings(entries):
     for entry in entries:
         recent, prior = entry["recent"], entry["prior"]
@@ -484,32 +310,20 @@ def rankings(entries):
         entry["growth"] = (
             entry["increase"] / prior if prior and entry["increase"] is not None else None
         )
-        complete = entry.get("coverage") == "complete"
-        entry["repeatShare"] = (
-            entry["repeated"] / entry["analyzable"]
-            if complete and entry.get("analyzable", 0) >= 100
-            else None
-        )
         entry["eligibility"] = {
             "active": (recent or 0) > 0,
             "emerging": (recent or 0) >= 25 and (entry["increase"] or 0) >= 15,
-            "repeated": (entry["repeatShare"] or 0) > 0,
-            "diverse": complete and entry.get("effectiveTopics") is not None,
         }
 
-    fields = {
-        "active": "recent",
-        "emerging": "increase",
-        "repeated": "repeatShare",
-        "diverse": "effectiveTopics",
-    }
-    return {
+    fields = {"active": "recent", "emerging": "increase"}
+    ranked = {
         category: sorted(
             (entry for entry in entries if entry["eligibility"][category]),
             key=lambda entry: (-entry[field], entry["id"]),
         )[:5]
         for category, field in fields.items()
     }
+    return {**ranked, **{category: [] for category in RETIRED_CATEGORIES}}
 
 
 def is_rate_limit(error):
@@ -520,21 +334,15 @@ def is_rate_limit(error):
     )
 
 
-def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
+def refresh(api, db, today):
     schema(db)
     today_iso = today.isoformat()
-    total_limit = api.budget.limit
-    discovery_limit = min(total_limit, api.budget.used + max(30, total_limit // 4))
-    api.budget.limit = discovery_limit
+    interrupted = False
     try:
         discovered = initial_candidates(api, today)
-    except (BudgetExceeded, requests.RequestException) as error:
-        if is_rate_limit(error):
-            total_limit = api.budget.used
+    except (BudgetExceeded, requests.RequestException):
         discovered = []
-        discovery_interrupted = True
-    else:
-        discovery_interrupted = False
+        interrupted = True
     with db:
         for candidate in discovered:
             db.execute(
@@ -544,34 +352,15 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
         db.execute(
             "DELETE FROM scopes WHERE observed < ?", ((today - timedelta(days=30)).isoformat(),)
         )
-        for table in (
-            "records",
-            "analyses",
-            "embeddings",
-            "attempts",
-            "topic_runs",
-            "scope_progress",
-        ):
-            db.execute(f"DELETE FROM {table} WHERE scope NOT IN (SELECT id FROM scopes)")
-    entries = []
-    existing = dict(
-        db.execute(
-            """SELECT records.scope, COALESCE(scope_progress.complete, 0)
-           FROM records LEFT JOIN scope_progress ON scope_progress.scope = records.scope
-           GROUP BY records.scope"""
-        )
-    )
-    incomplete = {scope for scope, complete in existing.items() if not complete}
+        db.execute("DELETE FROM attempts WHERE scope NOT IN (SELECT id FROM scopes)")
     candidates = [
         json.loads(row[0])
         for row in db.execute(
             """SELECT scopes.candidate FROM scopes LEFT JOIN attempts ON attempts.scope = scopes.id
-            LEFT JOIN scope_progress ON scope_progress.scope = scopes.id
-            ORDER BY (scopes.id IN (SELECT scope FROM records) AND COALESCE(scope_progress.complete, 0) = 0) DESC,
-            attempts.attempted ASC, scopes.observed DESC, scopes.rowid ASC LIMIT 40"""
+            ORDER BY attempts.attempted ASC, scopes.observed DESC, scopes.rowid ASC LIMIT 40"""
         )
     ]
-    interrupted = discovery_interrupted
+    entries = []
     for candidate in candidates:
         try:
             total, activity = activity_inventory(api, candidate, today)
@@ -582,7 +371,6 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
         except requests.RequestException as error:
             interrupted = True
             if is_rate_limit(error):
-                total_limit = api.budget.used
                 break
             continue
         with db:
@@ -590,169 +378,12 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
                 "INSERT OR REPLACE INTO attempts VALUES (?, ?)",
                 (candidate["id"], datetime.now(UTC).isoformat()),
             )
-            if not total:
-                db.execute("DELETE FROM records WHERE scope = ?", (candidate["id"],))
         entry = {key: value for key, value in candidate.items() if key != "objectId"}
-        entry.update(
-            total=total,
-            coverage="paused" if total > MAX_SCOPE else "partial",
-            recent=None,
-            prior=None,
-            history=None,
-        )
+        entry.update(total=total, recent=None, prior=None, history=None)
         if activity is not None:
             entry["history"], entry["recent"], entry["prior"] = activity_counts(activity, today)
         entries.append(entry)
 
-    api.budget.limit = total_limit
-    queue = []
-    reused = 0
-    cached_counts = dict(db.execute("SELECT scope, COUNT(*) FROM records GROUP BY scope"))
-    selected = sorted(
-        (
-            entry
-            for entry in entries
-            if 0 < entry["total"] <= MAX_SCOPE
-            and (entry["total"] >= 50 or entry["recent"] or entry["id"] in cached_counts)
-        ),
-        key=lambda entry: (
-            not (0 < cached_counts.get(entry["id"], 0) < entry["total"]),
-            -(entry["recent"] or 0),
-            entry["total"],
-            entry["id"],
-        ),
-    )
-    available_new = max(0, 20 - len(incomplete))
-    selected = selected[:15]
-    for entry in selected:
-        scope = entry["id"]
-        if scope not in existing:
-            if not available_new:
-                continue
-            available_new -= 1
-        try:
-            rows = comment_headers(
-                api,
-                {
-                    "filter[commentOnId]": next(
-                        candidate["objectId"]
-                        for candidate in candidates
-                        if candidate["id"] == scope
-                    )
-                },
-                MAX_SCOPE + 1,
-            )
-        except PaginationError:
-            continue
-        except BudgetExceeded:
-            break
-        except requests.RequestException as error:
-            if is_rate_limit(error):
-                api.budget.limit = api.budget.used
-                break
-            continue
-        if len(rows) != entry["total"]:
-            continue
-        cached = dict(db.execute("SELECT id, revision FROM records WHERE scope = ?", (scope,)))
-        ids = {row["id"] for row in rows}
-        with db:
-            db.executemany(
-                "DELETE FROM records WHERE scope = ? AND id = ?",
-                ((scope, key) for key in cached.keys() - ids),
-            )
-        pending = [row for row in rows if cached.get(row["id"]) != revision(row)]
-        reused += len(rows) - len(pending)
-        if pending:
-            queue.append((entry, iter(pending), len(pending)))
-        else:
-            entry["coverage"] = "complete"
-
-    # Round-robin details so a single backfill cannot consume all capacity.
-    outstanding = queue
-    while outstanding:
-        following = []
-        for entry, pending, count in outstanding:
-            row = next(pending, None)
-            if row is None:
-                continue
-            try:
-                saved = collect_one(api, db, entry["id"], row)
-            except BudgetExceeded:
-                outstanding = []
-                break
-            except requests.RequestException as error:
-                if is_rate_limit(error):
-                    break
-                saved = False
-            if count == 1 and saved:
-                entry["coverage"] = "complete"
-            else:
-                following.append((entry, pending, count - int(saved)))
-        else:
-            outstanding = following
-            continue
-        break
-    print(f"Reused {reused} unchanged details from the checkpoint.")
-    with db:
-        for entry in selected:
-            db.execute(
-                "INSERT OR REPLACE INTO scope_progress VALUES (?, ?)",
-                (entry["id"], int(entry["coverage"] == "complete")),
-            )
-        # Evict only completed corpora, and only after new records were saved.
-        stored_scopes = db.execute(
-            """SELECT records.scope, COALESCE(scope_progress.complete, 0)
-               FROM records LEFT JOIN scope_progress ON scope_progress.scope = records.scope
-               LEFT JOIN attempts ON attempts.scope = records.scope
-               GROUP BY records.scope
-               ORDER BY COALESCE(scope_progress.complete, 0) ASC, attempts.attempted DESC, records.scope"""
-        ).fetchall()
-        if not interrupted:
-            for scope, complete in stored_scopes[20:]:
-                if complete:
-                    for table in (
-                        "records",
-                        "analyses",
-                        "embeddings",
-                        "topic_runs",
-                        "scope_progress",
-                    ):
-                        db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
-    attachment_deadline = min(api.budget.deadline - 60, time.monotonic() + 90)
-    refresh_attachment_text(
-        db,
-        [
-            entry["id"]
-            for entry in sorted(selected, key=lambda item: item["coverage"] != "complete")
-        ],
-        attachment_deadline,
-    )
-    provider = None
-    tried_provider = False
-    for entry in entries:
-        if entry["coverage"] != "complete" or time.monotonic() >= api.budget.deadline - 60:
-            continue
-        if model_dir and not tried_provider and entry["total"] >= 50:
-            tried_provider = True
-            try:
-                provider = MiniLMProvider(model_dir)
-            except (ImportError, OSError, RuntimeError, ValueError) as error:
-                print(f"Topic model unavailable ({type(error).__name__}).")
-        try:
-            entry.update(
-                analyze(
-                    db,
-                    entry["id"],
-                    provider,
-                    api.budget.deadline - 45,
-                    topic_days=topic_days,
-                    topic_change=topic_change,
-                )
-            )
-        except AnalysisCancelled:
-            break
-        except (OSError, RuntimeError, ValueError) as error:
-            print(f"Analysis deferred for {entry['id']} ({type(error).__name__}).")
     return {
         "schemaVersion": 1,
         "generatedAt": datetime.now(UTC).isoformat(),
@@ -763,51 +394,8 @@ def refresh(api, db, today, model_dir, *, topic_days=7, topic_change=0.10):
         "candidatePoolSize": len(candidates),
         "candidateWindowStart": (today - timedelta(days=7)).isoformat(),
         "candidatePoolTruncated": len(candidates) == 40 or len(entries) < len(candidates),
-        "coverageCounts": dict(Counter(entry["coverage"] for entry in entries)),
         "categories": rankings(entries),
     }
-
-
-def compact_checkpoint(db, max_bytes=MAX_CHECKPOINT_DB):
-    """Keep the checkpoint restorable, shedding older corpora if reclaiming pages is insufficient."""
-
-    def stats():
-        pages = db.execute("PRAGMA page_count").fetchone()[0]
-        free = db.execute("PRAGMA freelist_count").fetchone()[0]
-        page_size = db.execute("PRAGMA page_size").fetchone()[0]
-        return pages * page_size, free * page_size
-
-    size, free = stats()
-    evicted = 0
-    if size - free > max_bytes:
-        scopes = db.execute("""
-            SELECT DISTINCT records.scope
-            FROM records
-            LEFT JOIN scope_progress ON scope_progress.scope = records.scope
-            LEFT JOIN attempts ON attempts.scope = records.scope
-            ORDER BY COALESCE(scope_progress.complete, 0) DESC, attempts.attempted, records.scope
-        """).fetchall()
-        for (scope,) in scopes:
-            with db:
-                for table in (
-                    "records",
-                    "analyses",
-                    "embeddings",
-                    "topic_runs",
-                    "scope_progress",
-                    "attachment_bodies",
-                ):
-                    db.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))
-            evicted += 1
-            size, free = stats()
-            if size - free <= max_bytes:
-                break
-    if size > max_bytes or free * 4 > size:
-        db.execute("VACUUM")
-    if stats()[0] > max_bytes:
-        raise ValueError("Cannot fit the discovery database within the restore limit")
-    if evicted:
-        print(f"Evicted {evicted} stored corpora to keep the discovery checkpoint restorable.")
 
 
 def file_digest(path):
@@ -819,21 +407,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--feed", type=Path, required=True)
-    parser.add_argument("--requests", type=int, default=600)
-    parser.add_argument("--seconds", type=int, default=1500)
-    parser.add_argument("--model-dir", type=Path)
-    parser.add_argument("--topic-days", type=int, default=7)
-    parser.add_argument("--topic-change", type=float, default=0.10)
+    parser.add_argument("--requests", type=int, default=250)
+    parser.add_argument("--seconds", type=int, default=300)
     args = parser.parse_args()
-    if (
-        args.requests < 1
-        or args.seconds < 1
-        or args.topic_days < 1
-        or not 0 < args.topic_change <= 1
-    ):
-        parser.error(
-            "Budgets and topic cadence must be positive, and topic change must be in (0, 1]."
-        )
+    if args.requests < 1 or args.seconds < 1:
+        parser.error("Budgets must be positive.")
     started = time.monotonic()
     args.state.mkdir(parents=True, exist_ok=True)
     args.feed.parent.mkdir(parents=True, exist_ok=True)
@@ -844,19 +422,13 @@ def main():
     ):
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Invalid checkpoint database")
-        schema(db)
-        feed = refresh(
-            api,
-            db,
-            datetime.now(UTC).date(),
-            args.model_dir,
-            topic_days=args.topic_days,
-            topic_change=args.topic_change,
-        )
-        compact_checkpoint(db)
+        feed = refresh(api, db, datetime.now(UTC).date())
+        # Reclaim the pages that older checkpoints filled with comment text.
+        db.execute("VACUUM")
         if feed["incompleteRefresh"] and args.feed.is_file():
             print("Discovery was interrupted. Retaining the previously verified feed.")
             feed = json.loads(args.feed.read_bytes())
+            feed["categories"].update({category: [] for category in RETIRED_CATEGORIES})
         print(
             f"Observed {feed['candidateCount']} candidates using {api.budget.used} requests in {time.monotonic() - started:.1f}s"
         )
