@@ -17,7 +17,6 @@ import discovery_assets  # noqa: E402
 import library_assets  # noqa: E402
 import refresh_library  # noqa: E402
 from automatic_featured import load_package, write_package  # noqa: E402
-from refresh_discovery import BudgetExceeded  # noqa: E402
 
 FIRST, SECOND, THIRD = (f"SYN-2025-000{n}-0001" for n in (1, 2, 3))
 DOCKETS = [{"document": key, "agency": "SYN", "title": key} for key in (FIRST, SECOND, THIRD)]
@@ -197,87 +196,94 @@ def builder(monkeypatch):
 
     def build_entry(docket, previous, **options):
         document = docket["document"]
-        calls.append((document, "api" in options))
-        if "api" in options:
-            options["api"].budget.used += 5
+        calls.append(document)
         if document in failing:
             raise ValueError("synthetic docket failure")
-        return asset(document, days=0, verified="api" in options), {}
+        return asset(document, days=0), {}
 
     monkeypatch.setattr(build_library, "build_entry", build_entry)
     return calls, failing
 
 
-class Client:
-    def __init__(self, _key, limit, _seconds):
-        from types import SimpleNamespace
-
-        self.budget = SimpleNamespace(limit=limit, used=0, get=None)
-
-    def close(self):
-        pass
+def snapshots(path):
+    return {
+        entry["document"]: (entry, json.loads(raw)["dataset"])
+        for entry, raw in load_package(path, **build_library.LIBRARY_LIMITS)
+    }
 
 
-def test_refresh_saves_each_docket_and_takes_the_longest_waiting_first(tmp_path, builder):
+def test_refresh_saves_each_docket_and_keeps_failed_ones(tmp_path, builder):
     calls, failing = builder
     library = package(tmp_path / "featured.zip", asset(FIRST, days=2), asset(SECOND, days=9))
     failing.add(SECOND)
-    before = load_package(library, **build_library.LIBRARY_LIMITS)
-    done, failed, deferred = refresh_library.refresh(library, DOCKETS)
-    assert [document for document, _ in calls] == [THIRD, SECOND, FIRST]
-    assert (done, failed, deferred) == ([THIRD, FIRST], [SECOND], [])
-    after = dict(
-        (entry["document"], raw)
-        for entry, raw in load_package(library, **build_library.LIBRARY_LIMITS)
-    )
-    assert after[SECOND] == dict((entry["document"], raw) for entry, raw in before)[SECOND]
+    before = snapshots(library)
+    done, failed = refresh_library.refresh(library, DOCKETS)
+    assert calls == [THIRD, SECOND, FIRST]
+    assert (done, failed) == ([THIRD, FIRST], [SECOND])
+    after = snapshots(library)
+    assert after[SECOND] == before[SECOND]
     assert set(after) == {FIRST, SECOND, THIRD}
     assert list(tmp_path.iterdir()) == [library]
 
 
-def test_refresh_respects_budgets_and_never_unverifies(tmp_path, builder, monkeypatch):
+def test_official_context_is_added_kept_and_never_fails_a_docket(tmp_path, builder, monkeypatch):
     calls, _ = builder
-    monkeypatch.setattr(refresh_library, "DiscoveryClient", Client)
-    library = package(
-        tmp_path / "featured.zip",
-        asset(FIRST, days=9, verified=True, total=100_000),
-        asset(SECOND, days=8, verified=True),
-    )
-    # The large docket does not fit the request budget, and the smaller ones still run.
-    done, _, deferred = refresh_library.refresh(library, DOCKETS, key="synthetic", requests=100)
-    assert (done, deferred) == ([THIRD, SECOND], [FIRST])
-    assert calls == [(THIRD, True), (SECOND, True)]
+    summary = {"text": "Fictional abstract.", "url": "https://www.regulations.gov/docket/SYN"}
+    lookups = []
 
-    calls.clear()
-    library = package(tmp_path / "featured.zip", asset(FIRST, verified=True), asset(SECOND))
-    done, _, deferred = refresh_library.refresh(library, DOCKETS)
-    assert deferred == [FIRST]
-    assert calls == [(THIRD, False), (SECOND, False)]
+    def context(key, document):
+        lookups.append(document)
+        return {"officialSummary": summary}, document == SECOND
 
-    calls.clear()
-    moment = iter([0, 100, 100, 100])
-    done, _, deferred = refresh_library.refresh(
-        library, DOCKETS, seconds=50, clock=lambda: next(moment)
-    )
-    assert not calls and not done and len(deferred) == 3
+    monkeypatch.setattr(refresh_library, "official_context", context)
+    library = package(tmp_path / "featured.zip", asset(FIRST, days=2), asset(SECOND, days=3))
+    done, failed = refresh_library.refresh(library, DOCKETS, key="synthetic")
+    # A rate limit ends the lookups without failing anything.
+    assert (lookups, len(done), failed) == ([THIRD, SECOND], 3, [])
+    assert snapshots(library)[SECOND][1]["officialSummary"] == summary
+    assert "officialSummary" not in snapshots(library)[FIRST][1]
+
+    # A rebuilt analysis keeps the context found earlier.
+    refresh_library.refresh(library, DOCKETS)
+    assert snapshots(library)[SECOND][1]["officialSummary"] == summary
 
 
-def test_requests_are_spread_to_stay_within_the_hourly_limit():
-    from types import SimpleNamespace
+def test_lookup_errors_give_no_context(monkeypatch):
+    import requests
 
-    now, waits = [0.0], []
+    def unreachable(*_args, **_kwargs):
+        raise requests.ConnectionError
 
-    def sleep(seconds):
-        waits.append(seconds)
-        now[0] += seconds
+    monkeypatch.setattr(requests.Session, "get", unreachable)
+    assert refresh_library.official_context("synthetic", FIRST) == ({}, False)
 
-    session = SimpleNamespace(get=lambda url: url, collection_deadline=5000)
-    refresh_library.Pace(2, clock=lambda: now[0], sleep=sleep).wrap(session)
-    assert [session.get("a"), session.get("b"), session.get("c")] == ["a", "b", "c"]
-    assert waits == [3600]
-    session.get("d")
-    with pytest.raises(BudgetExceeded):
-        session.get("e")
+
+def test_reconfirming_an_unchanged_docket_renews_its_age_but_not_its_date(tmp_path):
+    pytest.importorskip("sklearn")
+    from .test_build_library import ENTRY, FakeS3, Provider, docket_files
+
+    library = tmp_path / "featured.zip"
+    options = {"mirror": FakeS3(docket_files()), "provider": Provider}
+    refresh_library.refresh(library, [ENTRY], **options)
+    [(entry, raw)] = load_package(library, **build_library.LIBRARY_LIMITS)
+    # An old analysis that an earlier workflow marked as verified.
+    dataset = json.loads(raw)
+    dataset["dataset"]["snapshot"] = ago(200)[:10]
+    dataset["dataset"]["fullAnalysis"]["verified"] = ago(200)[:10]
+    raw = json.dumps(dataset).encode()
+    entry |= {
+        "date": ago(200)[:10],
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "verifiedAt": ago(44),
+    }
+    write_package(library, [(entry, raw)])
+
+    options["mirror"].fetched.clear()
+    done, failed = refresh_library.refresh(library, [ENTRY], **options)
+    assert (done, failed, options["mirror"].fetched) == ([ENTRY["document"]], [], [])
+    [(renewed, unchanged)] = load_package(library, **build_library.LIBRARY_LIMITS)
+    assert renewed["verifiedAt"] > ago(1)
+    assert (renewed["date"], unchanged) == (entry["date"], raw)
 
 
 def test_artifacts_come_only_from_completed_master_runs_of_the_workflow(monkeypatch):

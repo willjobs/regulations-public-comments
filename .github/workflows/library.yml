@@ -29,7 +29,7 @@ jobs:
   library:
     if: github.repository == 'willjobs/regulations-public-comments' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 240
     permissions:
       contents: read
       actions: read
@@ -49,16 +49,13 @@ jobs:
         run: uv run --no-sync python -m regulations_public_comments.analytics.setup_model --directory "$RUNNER_TEMP/model"
       - name: Refresh the library
         # Ends before the job limit so that the upload still runs.
-        timeout-minutes: 320
+        timeout-minutes: 210
         env:
+          # Optional. Used only for a few requests for each docket's summary and status.
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
-          REQUEST_BUDGET: ${{ vars.EXPLORER_LIBRARY_REQUESTS || '3500' }}
-          HOURLY_REQUESTS: ${{ vars.EXPLORER_LIBRARY_HOURLY_REQUESTS || '800' }}
-          TIME_BUDGET: ${{ vars.EXPLORER_LIBRARY_SECONDS || '16200' }}
         run: |
           uv run --no-sync python scripts/refresh_library.py "$RUNNER_TEMP/library/featured.zip" \
-            --model-dir "$RUNNER_TEMP/model" --requests "$REQUEST_BUDGET" \
-            --hourly "$HOURLY_REQUESTS" --seconds "$TIME_BUDGET"
+            --model-dir "$RUNNER_TEMP/model"
       - uses: actions/upload-artifact@v4
         # Keep the dockets that were saved, even when the run failed or timed out.
         if: always()

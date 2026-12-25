@@ -79,8 +79,9 @@ The harness recorded zero main-thread tasks of at least 50 ms while its worker r
 
 Two workflows keep the home page current. **Documentation and Explorer Pages** refreshes the
 discovery feed daily at 13:24 UTC and deploys the site. **Explorer library** builds the featured
-analyses weekly, and the Pages workflow deploys them when it finishes. Both use the repository
-secret `REGULATIONS_GOV_API_KEY` and run only on `master`.
+analyses weekly, and the Pages workflow deploys them when it finishes. Both run only on
+`master`. The feed needs the repository secret `REGULATIONS_GOV_API_KEY`. The library uses it only
+for summaries and comment status.
 
 ### Daily discovery feed
 
@@ -182,22 +183,19 @@ holds up to 60 entries.
 the library scripts change on `master`. It restores the published package and runs
 `scripts/refresh_library.py`, which calls the builder one docket at a time and saves after each.
 
-- New dockets go first, then those confirmed longest ago. An unchanged docket is reused without
-  downloading or analyzing it again.
-- Each docket is verified against Regulations.gov when it is refreshed, so comments no longer
-  published are dropped. Requests are spread to at most 800 in any hour, of the key's 1,000.
-  Verification costs about one request for every 250 comments, plus a few for each docket.
-- A run makes at most 3,500 requests and starts no docket after 4.5 hours. Set
-  `EXPLORER_LIBRARY_REQUESTS`, `EXPLORER_LIBRARY_HOURLY_REQUESTS` and `EXPLORER_LIBRARY_SECONDS`
-  to change these. Dockets that do not fit keep their earlier entries and go first next time. A
-  lower request budget therefore rotates verification over several weeks.
-- A docket that fails keeps its earlier entry. The run summary lists failed and deferred dockets.
-  If dockets are deferred after the first build, dispatch the workflow again.
-- Without the API key, verified analyses are left as they are, and new dockets are built without
-  verification.
+- A new or changed docket is built from the archive. An unchanged one is reused, which renews
+  its age without changing its collection date. The package is saved after each docket.
+- New dockets go first, then those confirmed longest ago, so a run that is cut short resumes
+  with the dockets that have waited.
+- Comments that the archive marks withdrawn are dropped. The workflow does not check comments
+  against Regulations.gov.
+- With the API key, a few requests add the agency summary and comment status to each docket. A
+  failed lookup keeps the earlier values and never fails a docket. No key is needed to build.
+- A docket that fails keeps its earlier entry. The run summary lists failed dockets. The refresh
+  step stops after 210 minutes, and what it saved is kept, so dispatch it again to finish.
 
-An entry expires 45 days after it was last confirmed, so a docket that keeps failing eventually
-leaves the site.
+An entry expires 45 days after it was last confirmed against the archive, so a docket that keeps
+failing eventually leaves the site.
 
 ### Storage and deployment
 
@@ -287,11 +285,8 @@ Limitations:
   their writers put in them.
 - Much of a docket can fall outside every topic.
 - Similar wording does not show who wrote a comment or whether submissions were coordinated.
-- The archive can lag behind Regulations.gov, including for withdrawals. With `--verify` and
-  `REGULATIONS_GOV_API_KEY`, the builder lists comment headers (about one request for every
-  250 comments, within `--requests`), drops comments no longer published, and adds the agency
-  summary and docket status. A docket that was published before keeps its earlier entry if
-  verification fails.
+- The archive can lag behind Regulations.gov. Comments it marks withdrawn are dropped, and the
+  workflow does not check for later withdrawals.
 
 A docket is rejected if more than 0.1% of its archive files cannot be read. A failed docket
 keeps its previous entry. An unchanged listing, builder and docket entry reuse the previous
