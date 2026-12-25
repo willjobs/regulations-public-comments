@@ -1,0 +1,234 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte'
+  import { formatDay } from './docket'
+  import {
+    categories,
+    loadDiscovery,
+    loadFeatured,
+    type Category,
+    type Discussion,
+    type Featured,
+  } from './discovery'
+  import LoadingIndicator from './LoadingIndicator.svelte'
+  import { analysisHref, officialDocument, plainClick } from './links'
+  import { documentPattern } from './references'
+  import {
+    docketOf,
+    localMatches,
+    officialSearch,
+    onePerDocket,
+    searchDocuments,
+    SearchLimitError,
+    type DocumentResult,
+  } from './search'
+
+  let {
+    term,
+    submitted,
+    apiKey,
+    personalKey,
+    open,
+    load,
+    onconnect,
+    busy = false,
+  }: {
+    term: string
+    /** Set only when the form is submitted, so typing never sends a request. */
+    submitted?: { term: string }
+    apiKey: string
+    personalKey: boolean
+    open: (id?: string) => void
+    load: (id: string) => void
+    onconnect: () => void
+    busy?: boolean
+  } = $props()
+
+  let featured = $state.raw<Featured[]>([])
+  let rows = $state.raw<Discussion[]>([])
+  let results = $state.raw<DocumentResult[]>()
+  let phase = $state<'idle' | 'loading' | 'done' | 'limit' | 'failed'>('idle')
+
+  onMount(() => {
+    const controller = new AbortController()
+    void loadFeatured(controller.signal)
+      .then((value) => (featured = value))
+      .catch(() => {})
+    void loadDiscovery(controller.signal)
+      .then((feed) => {
+        if (feed) rows = (Object.keys(categories) as Category[]).flatMap((key) => feed.categories[key])
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  })
+
+  // A new submission, edited text or leaving the page aborts the earlier request.
+  $effect(() => {
+    const query = submitted
+    results = undefined
+    phase = 'idle'
+    if (!query) return
+    phase = 'loading'
+    const controller = new AbortController()
+    void searchDocuments(
+      query.term,
+      untrack(() => apiKey),
+      controller.signal,
+    )
+      .then((value) => {
+        if (controller.signal.aborted) return
+        results = value
+        phase = 'done'
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) phase = error instanceof SearchLimitError ? 'limit' : 'failed'
+      })
+    return () => controller.abort()
+  })
+
+  let local = $derived(localMatches(term, featured, rows))
+  let localCount = $derived(local.analyses.length + local.others.length)
+  let remote = $derived(results ? onePerDocket(results, featured) : [])
+  let byDocument = $derived(new Map(remote.map((item) => [item.id, item])))
+  // Documents already listed from Explorer's own data are not repeated.
+  let shown = $derived(
+    new Set([...local.analyses.map((item) => item.document), ...local.others.map((row) => row.id)]),
+  )
+  let further = $derived(remote.filter((item) => !shown.has(item.id)))
+  let analysisByDocument = $derived(new Map(featured.map((item) => [item.document, item])))
+  let analysisByDocket = $derived(new Map(featured.map((item) => [docketOf(item.document), item])))
+  let message = $derived(
+    phase === 'loading'
+      ? 'Searching Regulations.gov…'
+      : phase === 'limit'
+        ? personalKey
+          ? "Your API key's request limit has been reached. Try again later or use the official search."
+          : "The shared demo key's request limit has been reached. Use your own key or the official search."
+        : phase === 'failed'
+          ? 'Regulations.gov could not be searched. Check your connection or use the official search.'
+          : phase === 'done'
+            ? further.length
+              ? `${further.length} more ${further.length === 1 ? 'docket' : 'dockets'} from Regulations.gov.`
+              : remote.length
+                ? 'Regulations.gov returned no other dockets.'
+                : localCount
+                  ? 'No further results from Regulations.gov.'
+                  : 'No results. Try different words.'
+            : localCount
+              ? `${localCount} ${localCount === 1 ? 'match' : 'matches'} in Explorer. Press Search to include Regulations.gov.`
+              : '',
+  )
+
+  function openHere(event: MouseEvent, id: string) {
+    if (!plainClick(event)) return
+    event.preventDefault()
+    if (!busy) open(id)
+  }
+</script>
+
+{#snippet details(item: DocumentResult | undefined)}
+  {#if item}
+    · {item.type}{#if item.posted}
+      · Posted {formatDay(item.posted)}{/if}{#if item.commentEnd}
+      · Comment deadline {formatDay(item.commentEnd)}{/if}
+  {/if}
+{/snippet}
+
+{#snippet officialLink(id: string)}
+  <a class="small" href={officialDocument(id)}>Official page<span class="sr-only"> for {id}</span></a>
+{/snippet}
+
+<section class="topic-search" aria-label="Search results">
+  <p role="status" class="small muted">
+    {#if phase === 'loading'}<LoadingIndicator />{/if}{message}
+  </p>
+  {#if phase === 'limit' || phase === 'failed'}
+    <div class="controls">
+      {#if phase === 'limit' && !personalKey}<button onclick={onconnect}>Use your own API key</button>{/if}
+      <a href={officialSearch(term)}>Search on Regulations.gov</a>
+    </div>
+  {/if}
+  {#if localCount || further.length}
+    <ol>
+      {#each local.analyses as item (item.id)}
+        <li>
+          <a class="result-title" href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>
+            {item.title}
+          </a>
+          <p class="small muted">
+            {item.agency} · Published snapshot {item.date}{@render details(byDocument.get(item.document))}
+          </p>
+          {@render officialLink(item.document)}
+        </li>
+      {/each}
+      {#each local.others as row (row.id)}
+        <li>
+          <button class="link result-title" disabled={busy} onclick={() => load(row.id)}>{row.title}</button>
+          <p class="small muted">
+            {row.agency} · No analysis yet{@render details(byDocument.get(row.id))}
+          </p>
+          {@render officialLink(row.id)}
+        </li>
+      {/each}
+      {#each further as item (item.id)}
+        {const analysis = $derived(analysisByDocument.get(item.id))}
+        {const related = $derived(analysis ? undefined : analysisByDocket.get(item.docket))}
+        <li>
+          {#if analysis}
+            <a
+              class="result-title"
+              href={analysisHref(analysis.id)}
+              onclick={(event) => openHere(event, analysis.id)}
+            >
+              {item.title}
+            </a>
+          {:else if documentPattern.test(item.id)}
+            <button class="link result-title" disabled={busy} onclick={() => load(item.id)}>
+              {item.title}
+            </button>
+          {:else}
+            <!-- Explorer cannot open this ID format, so the title goes to the official record. -->
+            <a class="result-title" href={officialDocument(item.id)}>{item.title}</a>
+          {/if}
+          <p class="small muted">{item.agency} · {item.docket}{@render details(item)}</p>
+          {#if related}
+            <a class="small" href={analysisHref(related.id)} onclick={(event) => openHere(event, related.id)}>
+              Explore our analysis of this docket
+            </a>
+          {/if}
+          {@render officialLink(item.id)}
+        </li>
+      {/each}
+    </ol>
+  {/if}
+</section>
+
+<style>
+  .topic-search {
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    padding: 0.55rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .result-title {
+    display: inline-block;
+    text-align: start;
+    font-weight: 650;
+  }
+  li p {
+    margin: 0.15rem 0;
+  }
+  li > a.small:last-child {
+    display: inline-block;
+    padding-block: 0.2rem;
+  }
+  li > a.small + a.small {
+    margin-inline-start: 1rem;
+  }
+</style>

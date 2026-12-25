@@ -162,7 +162,7 @@ test('a ranked discussion without a snapshot opens inside Explorer only when cho
     'href',
     official,
   )
-  await expect(page.getByRole('button', { name: /Open docket/, exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Search →', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open example' })).toHaveCount(0)
   expect(requests).toEqual([])
 })
@@ -247,4 +247,86 @@ test('every published analysis is an open card with a real link that works in a 
   await title.click({ modifiers: ['ControlOrMeta'] })
   await expect(await popup).toHaveURL(/data=snapshot&featured=second/)
   await expect(page).not.toHaveURL(/featured=second/)
+})
+
+test('a topic search sends one request on submit and keeps local matches when the limit is reached', async ({
+  page,
+  context,
+}) => {
+  const requests: { url: URL; key?: string }[] = []
+  let status = 200
+  await context.route('https://api.regulations.gov/**', (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS')
+      return route.fulfill({
+        status: 204,
+        headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-api-key' },
+      })
+    requests.push({ url: new URL(request.url()), key: request.headers()['x-api-key'] })
+    return route.fulfill({
+      status,
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        data: [
+          {
+            id: 'SYN-2025-0007-0001',
+            type: 'documents',
+            attributes: {
+              title: '<img src=x> Fictional wetland rule',
+              documentType: 'Proposed Rule',
+              docketId: 'SYN-2025-0007',
+              agencyId: 'SYN',
+              postedDate: '2025-04-02T04:00:00Z',
+              commentEndDate: '2025-07-14T03:59:59Z',
+            },
+          },
+        ],
+      },
+    })
+  })
+  await context.route('**/featured.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        datasets: [
+          {
+            id: 'syn',
+            document: 'SYN-2025-0001-0001',
+            title: 'Synthetic wetland analysis',
+            agency: 'SYN',
+            date: '2025-05-01',
+            records: 3,
+            insight: 'A fictional insight.',
+            sha256: '0'.repeat(64),
+          },
+        ],
+      },
+    }),
+  )
+  await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
+  await context.route('**/discovery.json', (route) => route.fulfill({ status: 404 }))
+  await page.goto('./')
+  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  await box.pressSequentially('wetland')
+  const results = page.getByRole('region', { name: 'Search results' })
+  await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await box.press('Enter')
+  await expect(results.getByRole('button', { name: '<img src=x> Fictional wetland rule' })).toBeVisible()
+  await expect(results).toContainText('Comment deadline July 13, 2025')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].key).toBe('DEMO_KEY')
+  expect(requests[0].url.searchParams.get('page[size]')).toBe('25')
+
+  status = 429
+  await box.fill('wetland analysis')
+  await box.press('Enter')
+  await expect(results.getByRole('status')).toContainText('shared demo key')
+  await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
+  await expect(results.getByRole('link', { name: 'Search on Regulations.gov' })).toHaveAttribute(
+    'href',
+    'https://www.regulations.gov/search?filter=wetland%20analysis',
+  )
+  await results.getByRole('button', { name: 'Use your own API key' }).click()
+  await expect(page.locator('#api-key')).toBeFocused()
 })

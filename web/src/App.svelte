@@ -10,6 +10,8 @@
   import DocketSummary from './DocketSummary.svelte'
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
+  import TopicSearch from './TopicSearch.svelte'
+  import { isReference, maxTermLength, normalizeTerm } from './search'
   import Variations from './Variations.svelte'
   import { topicLabels } from './topic-labels'
   import { selectQuotes } from './quotes'
@@ -86,6 +88,8 @@
   let collapse = $state(true)
   let page = $state(0)
   let input = $state('')
+  // Set on submit only. Typing clears it, so a request never follows a keystroke.
+  let topicQuery = $state.raw<{ term: string }>()
   let source = $state.raw<Source>()
   let scope = $state<Collection['scope']>('docket')
   let limit = $state<number | undefined>(500)
@@ -1267,6 +1271,7 @@
   function home() {
     resolveGeneration++
     resolving = false
+    topicQuery = undefined
     source = undefined
     input = ''
     limit = 500
@@ -1326,6 +1331,14 @@
     const generation = ++resolveGeneration
     entryError = ''
     needsConfirm = false
+    topicQuery = undefined
+    if (!isReference(input)) {
+      resolving = false
+      source = undefined
+      if (normalizeTerm(input).length < 2) entryError = 'Enter at least two characters to search.'
+      else topicQuery = { term: input }
+      return
+    }
     resolving = true
     try {
       const reference = adapter.resolve(input)
@@ -1940,10 +1953,9 @@
     </p>
     <h3>How do I look up another docket?</h3>
     <p>
-      Find it on <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
-        Regulations.gov search
-      </a>, then paste its docket or document URL or ID into the box on the home page. You can preview up to
-      {demoLimit} comments without a key.
+      Type a topic into the box on the home page, or paste a docket or document URL or ID. You can also use
+      <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">Regulations.gov search</a>.
+      You can preview up to {demoLimit} comments without a key.
     </p>
     <h3>Collecting more comments</h3>
     <p>
@@ -2057,11 +2069,12 @@
         }}
       >
         <label>
-          <span>Docket ID, document ID, or Regulations.gov URL</span>
+          <span>Topic, docket ID, document ID, or Regulations.gov URL</span>
           <input
             id="docket-reference"
             bind:value={input}
-            placeholder="Enter a docket ID or Regulations.gov URL"
+            placeholder="Try “grazing”, or paste a docket ID or URL"
+            maxlength={isReference(input) ? undefined : maxTermLength}
             oninput={() => {
               if (latestScope || pendingLink) {
                 limit = 500
@@ -2074,22 +2087,40 @@
               resolving = false
               source = undefined
               needsConfirm = false
+              topicQuery = undefined
+              entryError = ''
             }}
             required
           />
         </label>
         <button type="submit" class="primary" disabled={resolving || busy}>
           {#if resolving}<LoadingIndicator />{/if}
-          {resolving ? 'Finding regulation…' : 'Open docket →'}
+          {resolving ? 'Finding regulation…' : 'Search →'}
         </button>
         <button id="open-help" type="button" onclick={(event) => openInstructions(event.currentTarget)}>
           How it works
         </button>
       </form>
+      {#if !isReference(input) && normalizeTerm(input).length >= 2}
+        <TopicSearch
+          term={input}
+          submitted={topicQuery}
+          apiKey={key || 'DEMO_KEY'}
+          personalKey={hasPersonalKey}
+          busy={busy || snapshotLoading}
+          open={(id) => void openSnapshot(undefined, id)}
+          load={(id) => {
+            input = id
+            void resolve()
+          }}
+          onconnect={connectPersonalKey}
+        />
+      {/if}
       <p class="hero-search-help small">
+        Search by topic, or paste a docket or document URL or ID. You can also
         <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
-          Find a docket by topic on Regulations.gov
-        </a>. Copy the docket or document URL back here.
+          search Regulations.gov directly
+        </a>.
       </p>
       <div class="hero-links">
         <button class="link" onclick={() => fileInput.click()}>Import data</button>
