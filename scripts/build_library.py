@@ -1,7 +1,8 @@
 """Build the pre-computed library of featured analyses from the public Mirrulations archive.
 
 Every published comment on a document is analyzed. The published snapshot holds a uniform
-random sample of comments plus exact numbers over all of them.
+random sample of comments plus exact numbers over all of them. Comments with contact details
+are counted but never quoted, listed or linked.
 """
 
 import argparse
@@ -15,7 +16,9 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from urllib.parse import quote
 from xml.etree import ElementTree
@@ -32,6 +35,8 @@ from automatic_featured import (
     write_package,
 )
 from discovery_assets import MAX_SNAPSHOT
+from library_text import analysis_text, has_contact, is_placeholder, shared_wording
+from library_topics import LIBRARY_TOPIC_VERSION, SEED, cluster_messages, topic_keywords
 from prepare_explorer_snapshot import (
     COLORS,
     DOCUMENT_ID,
@@ -39,7 +44,6 @@ from prepare_explorer_snapshot import (
     ROOT,
     explorer_comments,
     explorer_record,
-    screen_rows,
     unit_positions,
 )
 from refresh_discovery import (
@@ -57,15 +61,12 @@ from regulations_public_comments._validation import detail_resource
 from regulations_public_comments.analytics import (
     MiniLMProvider,
     ProjectionSettings,
-    TopicSettings,
-    cluster_topics,
     embed_comments,
     group_similar_comments,
     project_embeddings,
 )
 from regulations_public_comments.analytics.duplicates import DUPLICATE_VERSION
 from regulations_public_comments.analytics.schema import calendar_date, has_text
-from regulations_public_comments.analytics.topics import TOPIC_VERSION
 
 DOCKETS = ROOT / "library/dockets.json"
 MAX_LIBRARY_ENTRIES = 60
@@ -94,6 +95,8 @@ MAX_TOPICS = 12
 MAX_GROUPS = 20
 # Beyond this many distinct messages, larger clusters keep the topic list readable.
 DISTINCT_PER_CLUSTER_STEP = 2000
+MIN_CLUSTER_SIZE = 5
+MIN_SAMPLES = 3
 TOPIC_COLORS = (*COLORS, "#a3324f", "#3f7d3a", "#6b5b2e", "#2b5f9e", "#8a4b7a", "#4f5d66")
 STOP_WORDS = (*MARKUP_TERMS, "ndash", "mdash", "hellip", "apos")
 UNREADABLE = (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, OSError)
@@ -343,10 +346,21 @@ def clip(text, limit):
     return text[: limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
 
 
+@dataclass(frozen=True)
+class Topic:
+    id: str
+    keywords: tuple[str, ...]
+    # Distinct messages, nearest to the centre first.
+    distinct_message_ids: tuple[str, ...]
+    record_ids: tuple[str, ...]
+
+
 def analyze(rows, provider, *, cache=None):
-    """Group all screened comments, then model topics on the distinct messages."""
+    """Group all comments as cleaned text, then model topics on the distinct messages."""
     timings = {}
-    comments = explorer_comments(rows)
+    comments = explorer_comments(
+        [{**row, "comment": analysis_text(row.get("comment") or "")} for row in rows]
+    )
     started = time.monotonic()
     duplicates = group_similar_comments(comments)
     timings["grouping"] = time.monotonic() - started
@@ -364,13 +378,43 @@ def analyze(rows, provider, *, cache=None):
     vectors = embeddings.vectors_by_record()
     timings["embedding"] = time.monotonic() - started
     started = time.monotonic()
-    settings = TopicSettings(
-        min_cluster_size=max(5, round(len(distinct) / DISTINCT_PER_CLUSTER_STEP)),
-        extra_stop_words=STOP_WORDS,
+    placeholders = {comment.id for comment in distinct if is_placeholder(comment.text)}
+    fitted = [c for c in distinct if c.id in vectors and c.id not in placeholders]
+    min_cluster_size = max(MIN_CLUSTER_SIZE, round(len(distinct) / DISTINCT_PER_CLUSTER_STEP))
+    clusters = cluster_messages(
+        [vectors[comment.id] for comment in fitted],
+        min_cluster_size=min_cluster_size,
+        min_samples=MIN_SAMPLES,
     )
-    topics = cluster_topics(comments, vectors, duplicates=duplicates, settings=settings)
+    labels = topic_keywords([comment.text for comment in fitted], clusters, stop_words=STOP_WORDS)
+    members = {group.representative_id: group.record_ids for group in duplicates.groups}
+    topics = []
+    for indices, keywords in zip(clusters, labels, strict=True):
+        if not keywords:
+            continue
+        keys = tuple(fitted[index].id for index in indices)
+        topics.append(
+            Topic(
+                "t-" + hashlib.sha256(encode(sorted(keys))).hexdigest(),
+                tuple(keywords),
+                keys,
+                tuple(sorted(i for key in keys for i in members.get(key, (key,)))),
+            )
+        )
+    topics.sort(key=lambda topic: (-len(topic.record_ids), topic.id))
+    stubs = [i for key in placeholders for i in members.get(key, (key,))]
     timings["topics"] = time.monotonic() - started
-    return comments, duplicates, distinct, embeddings, vectors, topics, timings
+    return {
+        "comments": comments,
+        "duplicates": duplicates,
+        "distinct": distinct,
+        "embeddings": embeddings,
+        "vectors": vectors,
+        "topics": topics,
+        "min_cluster_size": min_cluster_size,
+        "placeholder_messages": len(placeholders),
+        "placeholder_submissions": len(stubs),
+    }, timings
 
 
 def sample_order(comment_id):
@@ -383,26 +427,51 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
     docket = document.rsplit("-", 1)[0]
     today = datetime.now(UTC).date().isoformat()
     published = [row for row in rows if not withdrawn(row)]
-    _, screened = screen_rows(published)
+    # Only these comments may be quoted, listed or linked.
+    screened = [row for row in published if not has_contact(str(row.get("comment") or ""))]
     if not screened:
         raise ValueError("No publishable comments")
-    comments, duplicates, distinct, embeddings, vectors, topics, timings = analyze(
-        screened, provider, cache=cache
+    analysis, timings = analyze(published, provider, cache=cache)
+    comments, duplicates = analysis["comments"], analysis["duplicates"]
+    distinct, embeddings, vectors = (
+        analysis["distinct"],
+        analysis["embeddings"],
+        analysis["vectors"],
     )
     by_id = {comment.id: comment for comment in comments}
+    public = {comment.id: comment for comment in explorer_comments(screened)}
     analyzed = sum(has_text(comment) for comment in comments)
 
-    ranked = sorted(topics.topics, key=lambda topic: (-len(topic.record_ids), topic.id))
-    kept = ranked[:MAX_TOPICS]
+    kept = analysis["topics"][:MAX_TOPICS]
     kept_ids = {topic.id for topic in kept}
-    substitutions = topics.representative_substitutions
+    topic_of = {key: topic.id for topic in analysis["topics"] for key in topic.record_ids}
+    group_by_id = {group.id: group for group in duplicates.groups}
 
     def posted(comment_id):
         value = calendar_date(by_id[comment_id].posted_at)
         return value.isoformat() if value else None
 
     def quoted(comment_id, limit, **extra):
-        return {"id": comment_id, "text": clip(by_id[comment_id].text, limit), **extra}
+        return {"id": comment_id, "text": clip(public[comment_id].text, limit), **extra}
+
+    def quotable(comment_id):
+        """The message itself or a member of its group that has no contact details."""
+        group_id = duplicates.assignments[comment_id]
+        keys = (comment_id,)
+        if group_id:
+            keys += group_by_id[group_id].record_ids
+        return next((key for key in keys if key in public and has_text(public[key])), None)
+
+    def examples(topic):
+        found = (key for message in topic.distinct_message_ids if (key := quotable(message)))
+        return [quoted(key, 600) for key in islice(found, 3)]
+
+    def representative(group):
+        if key := quotable(group.representative_id):
+            return quoted(key, 2000, **({"posted": posted(key)} if posted(key) else {}))
+        if text := shared_wording([by_id[key].text for key in group.record_ids]):
+            return {"sharedWording": True, "text": clip(text, 2000)}
+        return None
 
     full_topics = [
         {
@@ -410,25 +479,23 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
             "keywords": list(topic.keywords),
             "submissions": len(topic.record_ids),
             "messages": len(topic.distinct_message_ids),
-            "examples": [quoted(key, 600) for key in topic.representative_ids[:3]],
+            "examples": examples(topic),
         }
         for topic in kept
     ]
+    largest_groups = [(group, representative(group)) for group in duplicates.groups[:MAX_GROUPS]]
 
     def build_records(limit):
-        sample = heapq.nsmallest(limit, by_id, key=sample_order)
-        return [explorer_record(by_id[key], docket, document) for key in sorted(sample)]
+        sample = heapq.nsmallest(limit, public, key=sample_order)
+        return [explorer_record(public[key], docket, document) for key in sorted(sample)]
 
     records = build_records(CURATED_SAMPLE)
-    group_by_id = {group.id: group for group in duplicates.groups}
 
     def vector_of(comment_id):
         group_id = duplicates.assignments[comment_id]
         if group_id is None:
             return vectors.get(comment_id)
-        group = group_by_id[group_id]
-        key = substitutions.get(group.representative_id, group.representative_id)
-        return vectors.get(key)
+        return vectors.get(group_by_id[group_id].representative_id)
 
     def describe(records):
         shown = [record["id"] for record in records if "text" in record]
@@ -447,7 +514,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 **({"groupId": key} if len(ids) > 1 else {}),
                 "members": ids,
             }
-            if (topic := topics.assignments.get(chosen)) in kept_ids:
+            if (topic := topic_of.get(chosen)) in kept_ids:
                 message["topic"] = topic
             if (vector := vector_of(chosen)) is not None:
                 message_vectors[chosen] = vector
@@ -469,23 +536,22 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 "keywords": list(topic.keywords),
                 "color": TOPIC_COLORS[index % len(TOPIC_COLORS)],
             }
-            nearest = [key for key in topic.representative_ids if key in assigned]
+            nearest = [key for key in topic.distinct_message_ids if key in assigned]
             item["examples"] = (nearest + sorted(assigned - set(nearest)))[:3]
             entries.append(item)
         return messages, entries, projection
 
-    shown_groups = duplicates.groups[:MAX_GROUPS]
     total = len(published)
     excluded = len(published) - len(screened)
     fingerprint = hashlib.sha256(
         encode(
             [
                 DUPLICATE_VERSION,
-                TOPIC_VERSION,
+                LIBRARY_TOPIC_VERSION,
                 embeddings.model.revision,
-                topics.settings.min_cluster_size,
+                analysis["min_cluster_size"],
                 [[c.id, c.text, c.posted_at] for c in comments],
-                [topics.assignments[c.id] for c in comments],
+                [topic_of.get(c.id) for c in comments],
             ]
         )
     ).hexdigest()
@@ -496,18 +562,16 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
         messages, topic_entries, projection = describe(records)
         shown_ids = {record["id"] for record in records}
         groups = []
-        for group in shown_groups:
+        for group, example in largest_groups:
             dates = sorted(date for key in group.record_ids if (date := posted(key)))
             item = {"id": group.id, "count": group.size, "share": round(group.size / analyzed, 4)}
             if dates:
                 item |= {"firstPosted": dates[0], "lastPosted": dates[-1]}
-            key = group.representative_id
-            item["representative"] = quoted(
-                key, 2000, **({"posted": posted(key)} if posted(key) else {})
-            )
+            if example:
+                item["representative"] = example
             item["shown"] = [key for key in group.record_ids if key in shown_ids]
             groups.append(item)
-        limit = len(records) if len(comments) > len(records) else min(CURATED_SAMPLE, total)
+        limit = len(records) if len(public) > len(records) else min(CURATED_SAMPLE, total)
         counts = posted_counts([{"attributes": row} for row in published])
         dataset = {
             "origin": "snapshot",
@@ -518,11 +582,12 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 f"{analyzed:,} comments with inline text. "
                 + (
                     f"The records shown here are {len(records):,} comments chosen at random. "
-                    if len(records) < len(comments)
+                    if len(records) < len(public)
                     else "The records shown here are every comment that passed screening. "
                 )
-                + f"Screening left out {excluded:,} comments with apparent email addresses or "
-                "phone numbers. Withdrawn comments are not counted. Attachment text is not analyzed."
+                + f"{excluded:,} comments with apparent email addresses or phone numbers are "
+                "counted but not shown. They were compared with contact details and signatures "
+                "removed. Withdrawn comments are not counted. Attachment text is not analyzed."
             ),
             "snapshot": today,
             "source": f"https://www.regulations.gov/document/{document}",
@@ -545,7 +610,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 "embeddingRevision": embeddings.model.revision,
                 "passageCount": len(embeddings.passages),
                 "projectionSeed": projection.settings.seed,
-                "topicSeed": topics.settings.seed,
+                "topicSeed": SEED,
             },
             "fullAnalysis": {
                 "comments": total,
@@ -553,11 +618,15 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 "distinct": len(distinct),
                 "repeated": sum(group.size for group in duplicates.groups),
                 "groupCount": len(duplicates.groups),
+                "countedOnly": excluded,
+                "attachmentOnly": {"submissions": analysis["placeholder_submissions"]},
                 "groups": groups,
                 "topics": full_topics,
                 "unassigned": {
-                    "submissions": analyzed - submissions,
-                    "messages": len(distinct) - messages_in_topics,
+                    "submissions": analyzed - submissions - analysis["placeholder_submissions"],
+                    "messages": len(distinct)
+                    - messages_in_topics
+                    - analysis["placeholder_messages"],
                 },
                 "source": "Mirrulations",
                 "collected": today,
@@ -565,10 +634,10 @@ def build_snapshot(entry, rows, provider, *, failed=0, verification=None, cache=
                 "analysisSettings": {
                     "duplicateThreshold": duplicates.settings.threshold,
                     "duplicateMinWords": duplicates.settings.min_words,
-                    "minClusterSize": topics.settings.min_cluster_size,
-                    "minSamples": topics.settings.min_samples,
+                    "minClusterSize": analysis["min_cluster_size"],
+                    "minSamples": MIN_SAMPLES,
                     "topicLimit": MAX_TOPICS,
-                    "topicsFound": len(topics.topics),
+                    "topicsFound": len(analysis["topics"]),
                 },
                 **({"verified": today} if verification else {}),
             },
@@ -612,6 +681,8 @@ def code_version():
         Path(__file__),
         ROOT / "scripts/prepare_explorer_snapshot.py",
         ROOT / "scripts/explorer_attachments.py",
+        ROOT / "scripts/library_text.py",
+        ROOT / "scripts/library_topics.py",
         ROOT / "uv.lock",
         *sorted((ROOT / "src/regulations_public_comments/analytics").glob("*.py")),
     ]

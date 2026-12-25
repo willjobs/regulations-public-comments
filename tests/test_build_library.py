@@ -14,6 +14,8 @@ from regulations_public_comments.analytics import EmbeddingModel, Token
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_library  # noqa: E402
+import library_text  # noqa: E402
+import library_topics  # noqa: E402
 from automatic_featured import load_package, stage  # noqa: E402
 
 pytest.importorskip("sklearn")
@@ -151,19 +153,20 @@ def test_listing_dedupes_filters_and_screens(tmp_path):
     entry, snapshot = results[ENTRY["document"]]
     dataset = snapshot["dataset"]
     full = dataset["fullAnalysis"]
-    # 30 templates, 5 distinct, contact, fallback parent and a blank comment.
+    # 30 templates, 5 distinct, contact, fallback parent and a blank comment. The contact
+    # comment is counted but not shown.
     assert full["comments"] == dataset["provenance"]["sourceTotal"] == 38
     assert sum(count for _, count in dataset["postedCounts"]) == 38
-    assert full["analyzed"] == 36
-    assert (full["distinct"], full["repeated"], full["groupCount"]) == (7, 30, 1)
+    assert full["analyzed"] == 37 and full["countedOnly"] == 1
+    assert (full["distinct"], full["repeated"], full["groupCount"]) == (8, 30, 1)
     assert full["groups"][0]["count"] == 30
-    assert full["groups"][0]["share"] == round(30 / 36, 4)
+    assert full["groups"][0]["share"] == round(30 / 37, 4)
     ids = {record["id"] for record in dataset["records"]}
     assert f"{docket}-0203" in ids
     assert not ids & {f"{docket}-{number}" for number in ("0200", "0201", "0202", "0204")}
     assert "person@example.com" not in json.dumps(snapshot)
     assert "Fictional" not in json.dumps(snapshot)
-    assert entry["insight"] == "30 of 36 analyzed comments closely match one text."
+    assert entry["insight"] == "30 of 37 analyzed comments closely match one text."
     assert full["failed"] == 0 and "verified" not in full
 
 
@@ -317,3 +320,194 @@ def test_insight_does_not_claim_more_than_wording_matches():
         == "9 of 6,452 analyzed comments closely match at least one other comment."
     )
     assert insight([], 0) == "6,452 comments analyzed, with no closely matching wording found."
+
+
+BODY = "We farm near the imaginary river. Please keep the fictional rule as it stands today."
+SIGNED = [
+    "Sincerely, Zelda Quimby zelda@example.com 12 Nowhere Lane Faketon, Vermont 05001",
+    "Sincerely,\nZelda Quimby\nFaketon, VT 05001",
+    "Thank you.Sincerely, zq [email] the lane road Faketon , Colorado 80403",
+    "<br/><br/>Thank you.<br/><br/>Sincerely,<br/>Zelda Quimby<br/>555-010-0199",
+    "Zelda Quimby zelda@example.com 12 Nowhere Ln. Faketon, Vermont 05001",
+    "\nZelda Quimby\n12 Nowhere St.\nFaketon, VT 05001",
+    "Best regards, Ms. Zelda Quimby OR",
+]
+
+
+@pytest.mark.parametrize("signature", SIGNED)
+def test_trailing_signatures_are_removed_for_analysis(signature):
+    assert library_text.analysis_text(f"{BODY} {signature}") == BODY
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        BODY,
+        f"{BODY} Thank you. We will be watching what you do with it.",
+        "Sincerely, I believe that this fictional rule is wrong and should be withdrawn.",
+        "Thank you, but no. The imaginary river must not be sold to anyone at all.",
+        f"Thank you for reading. {BODY} " + "The river matters to all of us. " * 20 + "Truly.",
+        "I moved to Faketon, Vermont 05001 and I do not want this rule to pass.",
+        f"{BODY} Do not do it.",
+        f"{BODY}\nStop the sale of the river.",
+        "Sincerely, Zelda Quimby",
+    ],
+)
+def test_the_signature_rule_never_cuts_the_body(text):
+    assert library_text.analysis_text(text) == text
+
+
+def test_contacts_in_the_body_are_masked_without_losing_the_sentences_around_them():
+    text = f"Write to me at zq@example.com if you have questions about this. {BODY}"
+    assert library_text.analysis_text(text) == (
+        f"Write to me at if you have questions about this. {BODY}"
+    )
+    assert library_text.has_contact("zq&#64;example.com")
+    assert library_text.has_contact("Call (555) 010-0199")
+
+
+def test_placeholders_are_short_pointers_to_a_file():
+    assert library_text.is_placeholder("See attached file(s)")
+    assert library_text.is_placeholder("Please see the enclosed comment letter.")
+    assert not library_text.is_placeholder("I oppose this rule. See attached.")
+    assert not library_text.is_placeholder("Short remark")
+    assert not library_text.is_placeholder("See attached. " + "More words here. " * 10)
+
+
+def test_shared_wording_needs_enough_writers():
+    shared = "This invented sentence is in every copy. So is this second invented sentence."
+    texts = [f"Opening number {n}. {shared} Closing number {n}." for n in range(6)]
+    assert library_text.shared_wording(texts) == shared
+    assert library_text.shared_wording(texts[:4]) is None
+    # A run in fewer than half of the members is not shared.
+    others = [f"Something else entirely, number {n}." for n in range(7)]
+    assert library_text.shared_wording(texts + others) is None
+    assert library_text.shared_wording(["Too short."] * 9) is None
+    # The contact screen applies to shared wording too.
+    assert library_text.shared_wording([f"{shared} Mail zq@example.com now."] * 5) is None
+
+
+class TwoThemes(Provider):
+    """Vectors that separate two invented themes."""
+
+    def tokenize(self, text):
+        theme = 1 if "orchard" in text else 2 if "harbor" in text else 3
+        return [Token(theme * 100 + len(text) % 13, 0, len(text))]
+
+    def encode(self, batch):
+        axes = {1: [1.0, 0.0, 0.0], 2: [0.0, 1.0, 0.0], 3: [0.0, 0.0, 1.0]}
+        return [[value + (ids[0] % 100) / 1000 for value in axes[ids[0] // 100]] for ids in batch]
+
+    model = EmbeddingModel("synthetic", "1" * 40, 3)
+
+
+def themed_text(theme, number):
+    words = "alpha bravo carol delta echo foxtrot golf hotel india juliet kilo lima".split()
+    filler = " ".join(words[(number + step * 5) % 12] for step in range(8))
+    return f"The {theme} floods every spring. {filler} {number}."
+
+
+def signed(number):
+    return f" Sincerely, Zelda{number} Quimby zelda{number}@example.com Faketon, Vermont 05001"
+
+
+def themed_rows():
+    """Two themes, one signed campaign with and one without a contact-free copy."""
+    texts = [themed_text("orchard", n) for n in range(8)]
+    texts += [themed_text("harbor", n) + signed(n) for n in range(8)]
+    lantern = (
+        "Our invented lantern festival depends on this meadow staying open to every visitor "
+        "who walks there. We ask the fictional bureau to keep the current wording in place."
+    )
+    texts += [lantern + signed(n) for n in range(20, 29)]
+    bridge = (
+        "The pretend bridge toll would fall hardest on people who cross it twice a day to "
+        "reach their work at the imaginary cannery on the far bank of the water."
+    )
+    texts += [bridge + signed(n) for n in range(40, 43)]
+    kite = (
+        "Kite flying on the made up bluff has been a family habit for many years and the "
+        "closure would end it without any reason that we have been able to find anywhere."
+    )
+    texts += [kite + signed(50), kite, kite + signed(51)]
+    texts += ["See attached file(s)"] * 3
+    return [
+        build_library.slim_row(json.dumps(resource("SYN-2025-0001", 1000 + n, text)).encode())
+        for n, text in enumerate(texts)
+    ]
+
+
+def test_contact_comments_are_counted_and_never_published():
+    rows = themed_rows()
+    hidden = {row["commentId"] for row in rows if library_text.has_contact(row["comment"])}
+    snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
+    dataset = snapshot["dataset"]
+    full = dataset["fullAnalysis"]
+    assert full["comments"] == full["analyzed"] == len(rows)
+    assert full["countedOnly"] == len(hidden) == 22
+    assert full["attachmentOnly"] == {"submissions": 3}
+    published = json.dumps(snapshot)
+    assert not any(key in published for key in hidden)
+    for private in ("Zelda", "zelda", "Quimby", "Faketon", "Vermont", "05001", "@example"):
+        assert private.casefold() not in published.casefold()
+    groups = {group["count"]: group for group in full["groups"]}
+    # Nine signed copies of one letter have no contact-free member.
+    assert groups[9]["representative"]["sharedWording"] is True
+    assert set(groups[9]["representative"]) == {"sharedWording", "text"}
+    assert groups[9]["representative"]["text"].startswith("Our invented lantern festival")
+    assert groups[9]["shown"] == []
+    # Three copies are too few to publish anything but the count.
+    assert "representative" not in groups[3]
+    topics = full["topics"]
+    assert topics
+    for topic in topics:
+        assert all(set(example) == {"id", "text"} for example in topic["examples"])
+        assert not any(word.startswith("attach") for word in topic["keywords"])
+    total = sum(topic["submissions"] for topic in topics)
+    assert total + full["unassigned"]["submissions"] + 3 == full["analyzed"]
+
+
+def test_a_contact_free_member_represents_its_group():
+    text = (
+        "Kite flying on the made up bluff has been a family habit for many years and the "
+        "closure would end it without any reason that we have been able to find anywhere."
+    )
+    rows = [
+        build_library.slim_row(
+            json.dumps(resource("SYN-2025-0001", 1000 + n, text + tail)).encode()
+        )
+        for n, tail in enumerate([signed(1), "", signed(2)])
+    ]
+    snapshot, _ = build_library.build_snapshot(ENTRY, rows, TwoThemes())
+    (group,) = snapshot["dataset"]["fullAnalysis"]["groups"]
+    assert group["count"] == 3
+    assert group["representative"]["id"] == "SYN-2025-0001-1001"
+    assert group["shown"] == ["SYN-2025-0001-1001"]
+
+
+def test_a_dominant_cluster_is_divided_only_with_support(monkeypatch):
+    np = pytest.importorskip("numpy")
+    random = np.random.default_rng(1)
+    blob = random.normal(0, 0.02, (40, 20))
+    halves = np.eye(20)[0] + blob
+    halves[20:] += np.eye(20)[1] * 0.6
+    monkeypatch.setattr(library_topics, "DOMINANT_SHARE", 0.4)
+    parts = library_topics._split(halves / np.linalg.norm(halves, axis=1, keepdims=True), 5)
+    assert len(set(parts[:20])) == len(set(parts[20:])) == 1 and parts[0] != parts[-1]
+    # Directions scattered evenly about one centre have no parts worth publishing.
+    noise = np.eye(20)[0] * 3 + random.normal(0, 1, (200, 20))
+    assert library_topics._split(noise / np.linalg.norm(noise, axis=1, keepdims=True), 5) is None
+
+    vectors = np.vstack([halves, np.eye(20)[5] + random.normal(0, 0.02, (10, 20))])
+    found = library_topics.cluster_messages(vectors, min_cluster_size=5, min_samples=3)
+    again = library_topics.cluster_messages(vectors, min_cluster_size=5, min_samples=3)
+    assert found == again
+    assert max(map(len, found)) <= 0.4 * len(vectors)
+
+
+def test_keywords_need_support_in_several_messages():
+    texts = [f"orchard flooding zelda{n % 2}" for n in range(6)]
+    texts += [f"harbor dredging number {n}" for n in range(6)]
+    first, second = library_topics.topic_keywords(texts, [range(6), range(6, 12)])
+    assert first == ["orchard flooding"] and any("harbor" in word for word in second)
+    assert not any("zelda" in word for word in first)

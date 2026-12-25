@@ -287,20 +287,58 @@ Use `--only DOCUMENT_ID` to build chosen documents, `--prior` to reuse a package
 elsewhere (the output path is the default) and `--cache` to keep downloaded comment files.
 Raw comments are written nowhere else.
 
-The builder deduplicates comments by ID, keeps those on the document, applies the withdrawal
-and contact filters, then groups repeated wording and models topics over every remaining
-comment. Embeddings cover one representative of each group and every ungrouped comment. The
-snapshot records are the usual 500-comment random sample. `dataset.fullAnalysis` holds the
-exact numbers for all comments, the 20 largest wording groups and up to 12 topics. Submissions
-in other topics count as unassigned. A sampled comment that is the only one shown from its
-group has no `groupId`. `fullAnalysis.groups[].shown` lists the sampled members of each group.
-The web application does not read `fullAnalysis` yet and rejects snapshots that contain it.
+The builder deduplicates comments by ID, keeps those on the document and applies the withdrawal
+filter. Every remaining comment is counted: repeated wording, topics and dates are computed over
+a cleaned copy of its text, with HTML remnants, email addresses, phone numbers and the trailing
+signature removed. Embeddings cover one representative of each group and every ungrouped comment.
+
+### What is published about comments with contact details
+
+A comment with an apparent email address or phone number is counted but never quoted, listed or
+linked. `fullAnalysis.countedOnly` says how many there are. The snapshot records are a random
+sample of up to 500 of the other comments, shown with their submitted text.
+
+- A group's `representative` is `{"id", "text", "posted"}` from a member without contact details.
+  A group with no such member gets `{"sharedWording": true, "text"}`: the longest run of whole
+  sentences of the cleaned text found in at least five members and at least half of them, if it
+  has 40 characters or more. Otherwise the group has a count and no `representative`.
+- Topic `examples` come only from comments without contact details and can be empty.
+- A topic keyword must occur in at least five distinct messages.
+
+### Signature rule
+
+Signatures are only looked for in the last 400 characters. One starts at a closing such as
+"Sincerely," or "Thank you.", or at the sentence or line that holds a contact detail or a state
+name and ZIP code. What follows may hold at most 40 words and no ordinary prose (common words
+such as "the", "not" or "please", or four lowercase words in a row). One exception covers street
+names: after "Sincerely" or "Respectfully", a tail with a contact detail that ends in a ZIP code
+is removed even if it holds such words. A comment that would be left empty is kept as it is. The
+rule misses signatures without a closing, contact detail or ZIP code, and addresses that end in a
+non-US postal code.
+
+### Topics
+
+Comments of at most 25 words that only point to an attached file are left out of topic modeling
+and counted in `fullAnalysis.attachmentOnly.submissions`. HDBSCAN clusters the other distinct
+messages. A cluster holding more than 40% of them is divided with k-means, taking the number of
+parts (2 to 8) with the best cosine silhouette, and is left whole if no silhouette reaches 0.1.
+Keywords favor terms common inside a topic and rare in the others. Seeds are fixed. A docket
+that is one campaign can have one topic.
+
+`dataset.fullAnalysis` holds the exact numbers for all comments, the 20 largest wording groups
+and up to 12 topics. Submissions in other or in no topics count as unassigned. Topic,
+unassigned and attachment-only submissions add up to `analyzed`. A sampled comment that is the
+only one shown from its group has no `groupId`. `fullAnalysis.groups[].shown` lists the sampled
+members of each group.
 
 Limitations:
 
 - Only inline comment text is analyzed. Attachments are not read.
-- Comments with an apparent email address or phone number are left out entirely. This can
-  remove much of a docket where commenters sign with contact details.
+- The contact screen looks for email addresses and North American phone number formats. Other
+  forms, such as "name at example dot com" or digits without separators, are not detected.
+- Comments without contact details are published as submitted, including any name or address
+  their writers put in them.
+- Much of a docket can fall outside every topic.
 - Similar wording does not show who wrote a comment or whether submissions were coordinated.
 - The archive can lag behind Regulations.gov, including for withdrawals. With `--verify` and
   `REGULATIONS_GOV_API_KEY`, the builder lists comment headers (about one request for every
