@@ -41,6 +41,8 @@ export type Featured = {
   sourceTotal?: number
   insight: string
   sha256: string
+  /** A static page for link previews, relative to the site root. */
+  page?: string
 }
 
 type Feed = {
@@ -128,7 +130,8 @@ export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
         !count(row.records) ||
         (row.sourceTotal !== undefined && (!count(row.sourceTotal) || row.sourceTotal < row.records)) ||
         !nonempty(row.insight) ||
-        !/^[0-9a-f]{64}$/.test(row.sha256),
+        !/^[0-9a-f]{64}$/.test(row.sha256) ||
+        (row.page !== undefined && row.page !== `analyses/${row.id}/`),
     ) ||
     new Set(value.datasets.map((row: Featured) => row.id)).size !== value.datasets.length
   )

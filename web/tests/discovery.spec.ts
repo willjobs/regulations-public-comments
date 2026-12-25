@@ -330,3 +330,46 @@ test('a topic search sends one request on submit and keeps local matches when th
   await results.getByRole('button', { name: 'Use your own API key' }).click()
   await expect(page.locator('#api-key')).toBeFocused()
 })
+
+test('the title follows the view and sharing uses the preview page only for a plain overview', async ({
+  page,
+  context,
+}) => {
+  const snapshot = JSON.parse(await readFile('tests/fixtures/snapshot.json', 'utf8'))
+  const bytes = JSON.stringify(snapshot)
+  const dataset = snapshot.dataset
+  await context.route('**/featured.json', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        datasets: [
+          {
+            id: 'syn',
+            document: dataset.source.split('/').at(-1),
+            title: dataset.title,
+            agency: 'SYN',
+            date: dataset.snapshot,
+            records: dataset.records.length,
+            sourceTotal: dataset.provenance.sourceTotal,
+            insight: 'A fictional insight.',
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            page: 'analyses/syn/',
+          },
+        ],
+      },
+    }),
+  )
+  await context.route('**/featured/*.json', (route) => route.fulfill({ body: bytes }))
+  await page.goto('./?data=snapshot&featured=syn')
+  await expect(page).toHaveTitle(`${dataset.title}: Overview | Public Comment Explorer`)
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: /Share/ })
+  await expect(dialog.getByRole('textbox')).toHaveValue(
+    new URL('analyses/syn/', page.url().split('?')[0]).href,
+  )
+  await dialog.getByRole('button', { name: 'Close share' }).click()
+  await page.getByRole('button', { name: 'Topics', exact: true }).click()
+  await expect(page).toHaveTitle(`${dataset.title}: Topics | Public Comment Explorer`)
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(dialog.getByRole('textbox')).toHaveValue(/view=topics/)
+})

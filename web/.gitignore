@@ -8,3 +8,4 @@ test-results/
 /public/discovery.json
 /public/featured.json
 /public/featured/
+/public/analyses/

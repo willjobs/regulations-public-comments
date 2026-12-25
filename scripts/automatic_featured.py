@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import sqlite3
@@ -19,6 +20,7 @@ from refresh_discovery import DOCUMENT_ID, file_digest
 from regulations_public_comments.analytics import AnalysisCancelled, MiniLMProvider
 
 MAX_FEATURED = 5
+SITE_URL = "https://willjobs.com/regulations-public-comments/"
 MAX_AGE = timedelta(days=14)
 
 
@@ -306,6 +308,33 @@ def prepare_package(database, scopes, model_dir, prior, destination, *, seconds=
     print(f"Prepared {len(assets)} automatic featured snapshots.")
 
 
+def analysis_page(entry):
+    """A static address with its own title and description that forwards to the analysis."""
+    title = html.escape(f"{entry['title']} | Public Comment Explorer")
+    description = html.escape(entry["insight"])
+    canonical = f"{SITE_URL}analyses/{entry['id']}/"
+    target = html.escape(f"../../?data=snapshot&featured={entry['id']}")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content="{description}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{description}">
+<meta property="og:url" content="{canonical}">
+<link rel="canonical" href="{canonical}">
+<meta http-equiv="refresh" content="0; url={target}">
+</head>
+<body>
+<p><a href="{target}">Open this analysis in Public Comment Explorer</a></p>
+</body>
+</html>
+"""
+
+
 def stage(package, public):
     assets = load_package(package)
     if not assets:
@@ -314,12 +343,16 @@ def stage(package, public):
     directory.mkdir(parents=True, exist_ok=True)
     for entry, raw in assets:
         (directory / f"{entry['id']}-{entry['sha256']}.json").write_bytes(raw)
+        page = public / "analyses" / entry["id"]
+        page.mkdir(parents=True, exist_ok=True)
+        (page / "index.html").write_text(analysis_page(entry), encoding="utf-8")
     (public / "featured.json").write_bytes(
         encode(
             {
                 "schemaVersion": 1,
                 "datasets": [
                     {key: value for key, value in entry.items() if key != "inputFingerprint"}
+                    | {"page": f"analyses/{entry['id']}/"}
                     for entry, _ in assets
                 ],
             }

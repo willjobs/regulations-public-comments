@@ -106,6 +106,7 @@
   let ready = $state(false)
   let snapshotSmartReady = $state(false)
   let featuredId = $state<string | undefined>()
+  let featuredPage: string | undefined
   let latestScope = $state(false)
   let showSyntheticExample = $state(false)
   let sample = $derived(
@@ -748,7 +749,12 @@
     const level = analysisLevel(params)
     if (level && (level === 'groups' ? grouped : stage === 'topics'))
       params.set('analysis', analysisVersion(dataset, level))
-    shareLink = new URL(location.pathname + '?' + params.toString(), location.origin).href
+    // The static page has link-preview details but can only open the unchanged Overview.
+    const plain = [...params.keys()].every((name) => ['data', 'featured', 'format', 'version'].includes(name))
+    shareLink =
+      dataset.origin === 'snapshot' && featuredPage && plain
+        ? new URL(featuredPage, new URL(location.pathname, location.origin)).href
+        : new URL(location.pathname + '?' + params.toString(), location.origin).href
     shareStatus = ''
     shareDialog?.showModal()
   }
@@ -876,6 +882,13 @@
     if (semantic) void analyze(false)
     else analysisIssue = 'Analysis stopped. You can restart it when ready.'
   }
+
+  $effect(() => {
+    const label = view === 'Repeated messages' ? 'Repeated wording' : view
+    document.title = dataset
+      ? `${dataset.title}: ${label} | Public Comment Explorer`
+      : 'Public Comment Explorer'
+  })
 
   onMount(() => {
     const params = new URLSearchParams(location.search)
@@ -1212,6 +1225,7 @@
       reset()
       dataset = loaded
       featuredId = selectedId
+      featuredPage = item?.page
       stage = 'topics'
       if (link) {
         restoreSelection(link)
@@ -1911,7 +1925,7 @@
       >
         How it works
       </button>
-      <a href="./docs/" aria-label="Documentation">About</a>
+      <a href="./docs/" aria-label="About and documentation">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
         aria-expanded={keyOpen}
@@ -2475,7 +2489,11 @@
           {sampled ? 'sampled' : 'loaded'} records
         </strong>
         {#if query && view === 'Comments'}
-          <button class="chip" onclick={() => setQuery('')} aria-label="Clear search">
+          <button
+            class="chip"
+            onclick={() => setQuery('')}
+            aria-label={`Remove search: Comment search · ${query}`}
+          >
             Comment search · {query} ×
           </button>
         {/if}

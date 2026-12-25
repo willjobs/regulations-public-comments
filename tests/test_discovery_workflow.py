@@ -367,6 +367,9 @@ def test_automatic_featured_prepares_reuses_and_retires_snapshot(tmp_path, monke
     assert entry["document"] == scope
     assert entry["sourceTotal"] == source_total
     assert "inputFingerprint" not in entry
+    assert entry["page"] == f"analyses/{entry['id']}/"
+    page = (tmp_path / "public" / entry["page"] / "index.html").read_text(encoding="utf-8")
+    assert f"0; url=../../?data=snapshot&amp;featured={entry['id']}" in page
     public_snapshot = tmp_path / f"public/featured/{entry['id']}-{entry['sha256']}.json"
     assert json.loads(public_snapshot.read_bytes())["dataset"]["officialSummary"] == summary
 
@@ -1139,3 +1142,18 @@ def test_snapshot_topics_record_their_nearest_representatives():
     for topic in dataset["topics"]:
         assert 1 <= len(topic["examples"]) <= 3
         assert all(assigned[key] == topic["id"] for key in topic["examples"])
+
+
+def test_analysis_page_escapes_official_text():
+    import automatic_featured
+
+    page = automatic_featured.analysis_page(
+        {"id": "syn-2025-0001-0001", "title": '<script>"x"&', "insight": '"><img src=x>'}
+    )
+    assert "<script>" not in page
+    assert "<img" not in page
+    assert "&lt;script&gt;&quot;x&quot;&amp;" in page
+    assert (
+        'href="https://willjobs.com/regulations-public-comments/analyses/syn-2025-0001-0001/"'
+        in (page)
+    )
