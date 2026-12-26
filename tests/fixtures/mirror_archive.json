@@ -1,0 +1,177 @@
+{
+ "description": "Synthetic Mirrulations archive read by both the Python and TypeScript mirror parsers. Bodies are strings; one is deliberately truncated.",
+ "docket": "SYN-2025-0009",
+ "title": "A fictional docket",
+ "documents": {
+  "SYN-2025-0009-0001": "A fictional proposed rule",
+  "SYN-2025-0009-0002": "A fictional notice"
+ },
+ "files": [
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0003.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "28c1df251c30da09c4038dca1364e6e5",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0003\", \"type\": \"comments\", \"attributes\": {\"comment\": \"I support this fictional rule.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 3\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 3\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0004(1).json",
+   "lastModified": "2025-03-10T00:00:00.000Z",
+   "etag": "7b6a458e75177b11d96d0d8354cd8c3d",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0004\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Revised wording.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-09T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 4\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 4\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0004.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "73b2b4561116cf9c03cfbe9b0e1ed422",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0004\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Older wording.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 4\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 4\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0005(1).json",
+   "lastModified": "2025-03-11T00:00:00.000Z",
+   "etag": "df92d7be5991bc9cc13f99a1a11ed397",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0005\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Later withdrawn.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 5\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": true, \"firstName\": \"Fictional\", \"lastName\": \"Person 5\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0005.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "b6b930355371e17dafce4ba2bff10b37",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0005\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Later withdrawn.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 5\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 5\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0006.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "91bdb02e351bd0d85870f548e0266f61",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0006\", \"type\": \"comments\", \"attributes\": {\"comment\": \"About the notice.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 6\", \"commentOn\": \"0900000000000a02\", \"commentOnDocumentId\": \"SYN-2025-0009-0002\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 6\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0007.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "46f1c1cf4537f049b34a669ee99f694d",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0007\", \"type\": \"comments\", \"attributes\": {\"comment\": \"No parent ID, only the internal ID.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 7\", \"commentOn\": \"0900000000000a01\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 7\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0008.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "a72c5b6fa7a7a0c12298566a5603bc05",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0008\", \"type\": \"comments\", \"attributes\": {\"comment\": \"See attached — café “letter”.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 8\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 8\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}, \"relationships\": {\"attachments\": {\"data\": [{\"id\": \"SYN-2025-0009-0008-a1\", \"type\": \"attachments\"}]}}}, \"included\": [{\"id\": \"SYN-2025-0009-0008-a1\", \"type\": \"attachments\", \"attributes\": {\"title\": \"Letter\", \"fileFormats\": [{\"fileUrl\": \"https://downloads.regulations.gov/SYN-2025-0009-0008/attachment_1.pdf\", \"format\": \"pdf\", \"size\": 1234}]}}]}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0009.json",
+   "lastModified": "2025-01-11T00:00:00.000Z",
+   "etag": "6325d07b97a8c1e36737bb65ff88b093",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0009\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Posted earlier.\", \"postedDate\": \"2025-01-10T05:00:00Z\", \"receiveDate\": \"2025-01-10T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 9\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 9\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0010.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "3dfa6243ac07cfcefe39f763a5b4a15c",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0010\", \"attributes\":"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0011.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "f2867e6b9eda74a76d839f2c7d5f1fee",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0011\", \"type\": \"comments\", \"attributes\": {\"comment\": null, \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 11\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 11\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0012(10).json",
+   "lastModified": "2025-03-09T00:00:00.000Z",
+   "etag": "615e7065e948620b1b10e6489253ad8f",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0012\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Restored to the docket.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-08T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 12\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 12\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0012(2).json",
+   "lastModified": "2025-03-07T00:00:00.000Z",
+   "etag": "beecf52dde321b8941c9a921860bc261",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0012\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Withdrawn for a time.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-06T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 12\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": true, \"firstName\": \"Fictional\", \"lastName\": \"Person 12\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0012.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "87bb4c37cfc1ff63108c49637e1aae90",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0012\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Original.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 12\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 12\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/docket/SYN-2025-0009(1).json",
+   "lastModified": "2025-03-02T00:00:00.000Z",
+   "etag": "1844e2d5d2d2879ecf50d11cdf2df431",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009\", \"type\": \"dockets\", \"attributes\": {\"title\": \"A fictional docket\", \"modifyDate\": \"2025-03-01T00:00:00Z\", \"agencyId\": \"SYN\"}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/docket/SYN-2025-0009.json",
+   "lastModified": "2025-01-02T00:00:00.000Z",
+   "etag": "ab8f39b8c7cb6ea2440261e71d0500be",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009\", \"type\": \"dockets\", \"attributes\": {\"title\": \"A fictional docket (old title)\", \"modifyDate\": \"2025-01-01T00:00:00Z\", \"agencyId\": \"SYN\"}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/documents/SYN-2025-0009-0001.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "a0c75d13c37e36830df2068a8d59b229",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0001\", \"type\": \"documents\", \"attributes\": {\"title\": \"A fictional proposed rule\", \"objectId\": \"0900000000000a01\", \"docketId\": \"SYN-2025-0009\", \"documentType\": \"Proposed Rule\", \"modifyDate\": \"2025-03-01T00:00:00Z\"}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/documents/SYN-2025-0009-0002.json",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "88abdf5a3014d929cf020f96456a0393",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0002\", \"type\": \"documents\", \"attributes\": {\"title\": \"A fictional notice\", \"objectId\": \"0900000000000a02\", \"docketId\": \"SYN-2025-0009\", \"documentType\": \"Proposed Rule\", \"modifyDate\": \"2025-03-01T00:00:00Z\"}}}"
+  }
+ ],
+ "expected": {
+  "readingOrder": [
+   "SYN-2025-0009-0004",
+   "SYN-2025-0009-0003",
+   "SYN-2025-0009-0012",
+   "SYN-2025-0009-0009",
+   "SYN-2025-0009-0006",
+   "SYN-2025-0009-0007",
+   "SYN-2025-0009-0011",
+   "SYN-2025-0009-0008",
+   "SYN-2025-0009-0010",
+   "SYN-2025-0009-0005"
+  ],
+  "docketIds": [
+   "SYN-2025-0009-0004",
+   "SYN-2025-0009-0003",
+   "SYN-2025-0009-0012",
+   "SYN-2025-0009-0009",
+   "SYN-2025-0009-0006",
+   "SYN-2025-0009-0007",
+   "SYN-2025-0009-0011",
+   "SYN-2025-0009-0008"
+  ],
+  "documentIds": {
+   "SYN-2025-0009-0001": [
+    "SYN-2025-0009-0004",
+    "SYN-2025-0009-0003",
+    "SYN-2025-0009-0012",
+    "SYN-2025-0009-0009",
+    "SYN-2025-0009-0007",
+    "SYN-2025-0009-0011",
+    "SYN-2025-0009-0008"
+   ],
+   "SYN-2025-0009-0002": [
+    "SYN-2025-0009-0006"
+   ]
+  },
+  "withdrawnIds": [
+   "SYN-2025-0009-0005"
+  ],
+  "unreadableIds": [
+   "SYN-2025-0009-0010"
+  ],
+  "text": {
+   "SYN-2025-0009-0003": "I support this fictional rule.",
+   "SYN-2025-0009-0004": "Revised wording.",
+   "SYN-2025-0009-0012": "Restored to the docket."
+  },
+  "since": {
+   "date": "2025-02-01",
+   "excludedIds": [
+    "SYN-2025-0009-0009"
+   ],
+   "skippableWithoutReading": [
+    "SYN-2025-0009-0009"
+   ]
+  }
+ }
+}
