@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Dataset } from '../src/contracts'
 import { readSnapshot } from '../src/snapshot'
+import { emptyMirror } from './fixtures/mirror'
 
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
   page,
@@ -428,6 +429,7 @@ test('an older sample keeps one short note in a single column on the home page',
 
 test('Back restores a home search without sending it again', async ({ page, context }) => {
   const searches: string[] = []
+  await emptyMirror(context)
   const found = (id: string, title: string) => ({
     id,
     type: 'documents',

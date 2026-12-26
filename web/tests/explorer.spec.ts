@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
+import { emptyMirror } from './fixtures/mirror'
 
 async function capture(page: Page, info: TestInfo, name: string) {
   if (process.env.EXPLORER_SCREENSHOTS) {
@@ -126,6 +127,7 @@ async function api(page: Page, previewCap = false) {
   let fail = true
   let holdSecond: (() => Promise<void>) | undefined
   const fetched: string[] = []
+  await emptyMirror(page)
   await page.route('https://api.regulations.gov/v4/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -237,6 +239,7 @@ test.describe('iPhone docket lookup', () => {
   test('recovers from a fatal worker error and opens the IRS document', async ({ page }) => {
     const document = 'IRS-2026-1321-0206'
     const title = 'Synthetic IRS document'
+    await emptyMirror(page)
     await page.route(`https://api.regulations.gov/v4/documents/${document}`, (route) => {
       const headers = {
         'Access-Control-Allow-Origin': '*',

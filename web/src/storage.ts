@@ -1,5 +1,5 @@
 import type { Passage } from './worker/inference'
-import type { Collection } from './contracts'
+import type { Collection, MirrorProgress } from './contracts'
 
 export type RawRow = Record<string, unknown> & { commentId: string }
 type StoredRow = { row: RawRow; order: number }
@@ -25,6 +25,7 @@ export interface Checkpoint {
   complete: boolean
   expected?: number
   issue?: string
+  mirror?: MirrorProgress
 }
 
 function open() {

@@ -19,6 +19,7 @@ const keys = [
   'scope',
   'limit',
   'since',
+  'via',
   'view',
   'q',
   'mode',
@@ -230,7 +231,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
   return state
 }
 
-export type CollectionSpec = Pick<Collection, 'source' | 'scope' | 'limit' | 'since'>
+export type CollectionSpec = Pick<Collection, 'source' | 'scope' | 'limit' | 'since' | 'via'>
 
 export function readCollectionSpec(params: URLSearchParams): CollectionSpec | undefined {
   if (params.get('data') !== 'live') return
@@ -241,10 +242,12 @@ export function readCollectionSpec(params: URLSearchParams): CollectionSpec | un
   if (!/^[a-z0-9-]+$/i.test(sourceId) || !Number.isInteger(limit) || limit < 1 || limit > 100000) return
   if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) return
   if (scope !== 'docket' && scope !== 'document') return
+  const via = params.get('via')
+  if (via !== null && via !== 'api' && via !== 'mirror') return
   try {
     const source = parseSource(sourceId)
     if (scope === 'document' && source.kind !== 'document') return
-    return { source, limit, since, scope }
+    return { source, limit, since, scope, ...(via === 'mirror' ? { via } : {}) }
   } catch {
     return
   }
@@ -256,6 +259,7 @@ export function writeCollectionSpec(params: URLSearchParams, spec: CollectionSpe
   params.set('scope', spec.scope)
   params.set('limit', String(spec.limit))
   if (spec.since) params.set('since', spec.since)
+  if (spec.via === 'mirror') params.set('via', spec.via)
   return params
 }
 
@@ -266,7 +270,8 @@ export function sameCollection(first: CollectionSpec, second: CollectionSpec) {
       ? first.source.docket === second.source.docket
       : first.source.id === second.source.id) &&
     first.limit === second.limit &&
-    first.since === second.since
+    first.since === second.since &&
+    (first.via ?? 'api') === (second.via ?? 'api')
   )
 }
 

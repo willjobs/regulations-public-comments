@@ -153,11 +153,34 @@ export interface Collection {
   persist: boolean
   startedAt?: string
   preview?: boolean
+  /** Where the records come from. Absent means the official API. */
+  via?: 'api' | 'mirror'
+}
+
+/** How far a load from the Mirrulations archive has read. Saved with its checkpoint. */
+export interface MirrorProgress {
+  /** Comments the archive holds for the docket. */
+  archived: number
+  /** The newest date on which a file was archived. */
+  updated?: string
+  /** Comments read or skipped, in sample order. */
+  checked: number
+  withdrawn: number
+  /** Files fetched so far. A comment can have several copies. */
+  files: number
+  /** Comments the archive marks as ones it failed to fetch. */
+  unavailable: number
+  /** Comments whose files can never be read. */
+  damaged: number
+  /** Comments that failed for a passing reason and are tried again on resume. */
+  retry: string[]
+  /** The sample-order digest of the last checked comment. */
+  after: string
 }
 
 export type Stage = 'loaded' | 'browsing' | 'groups' | 'smart' | 'topics'
 export type AdapterEvent =
   | { type: 'stage'; stage: Stage; dataset: Dataset }
-  | { type: 'progress'; collected: number; expected?: number }
+  | { type: 'progress'; collected: number; expected?: number; mirror?: MirrorProgress }
   | { type: 'activity'; message: string }
   | { type: 'error'; reason: string }

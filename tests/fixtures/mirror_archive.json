@@ -104,6 +104,18 @@
    "body": "HTTP 502"
   },
   {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0014(1).json",
+   "lastModified": "2025-03-07T00:00:00.000Z",
+   "etag": "bb11ec8c8f5ecd08ec9eeabdfa1d4bbf",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0014\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Archived first.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 14\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 14\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0014(2).json",
+   "lastModified": "2025-03-08T00:00:00.000Z",
+   "etag": "111af7b4e7b3d5128e09e388282f2356",
+   "body": "{\"data\": {\"id\": \"SYN-2025-0009-0014\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Archived last.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 14\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 14\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
+  },
+  {
    "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/docket/SYN-2025-0009(1).json",
    "lastModified": "2025-03-02T00:00:00.000Z",
    "etag": "1844e2d5d2d2879ecf50d11cdf2df431",
@@ -139,6 +151,7 @@
    "SYN-2025-0009-0011",
    "SYN-2025-0009-0008",
    "SYN-2025-0009-0010",
+   "SYN-2025-0009-0014",
    "SYN-2025-0009-0005"
   ],
   "docketIds": [
@@ -149,7 +162,8 @@
    "SYN-2025-0009-0006",
    "SYN-2025-0009-0007",
    "SYN-2025-0009-0011",
-   "SYN-2025-0009-0008"
+   "SYN-2025-0009-0008",
+   "SYN-2025-0009-0014"
   ],
   "documentIds": {
    "SYN-2025-0009-0001": [
@@ -159,7 +173,8 @@
     "SYN-2025-0009-0009",
     "SYN-2025-0009-0007",
     "SYN-2025-0009-0011",
-    "SYN-2025-0009-0008"
+    "SYN-2025-0009-0008",
+    "SYN-2025-0009-0014"
    ],
    "SYN-2025-0009-0002": [
     "SYN-2025-0009-0006"
@@ -177,7 +192,8 @@
   "text": {
    "SYN-2025-0009-0003": "I support this fictional rule.",
    "SYN-2025-0009-0004": "Revised wording.",
-   "SYN-2025-0009-0012": "Restored to the docket."
+   "SYN-2025-0009-0012": "Restored to the docket.",
+   "SYN-2025-0009-0014": "Archived last."
   },
   "since": {
    "date": "2025-02-01",

@@ -149,7 +149,11 @@ def test_document_matches_the_shared_expectations(document_id, tmp_path):
 
 def api_downloader(archive):
     """An API downloader that answers with the newest copy of each resource in the fixture."""
-    newest = {"SYN-2025-0009-0004": "(1)", "SYN-2025-0009-0012": "(10)"}
+    newest = {
+        "SYN-2025-0009-0004": "(1)",
+        "SYN-2025-0009-0012": "(10)",
+        "SYN-2025-0009-0014": "(2)",
+    }
     bodies = {
         name: json.loads(archive.files[key(name + newest.get(name, ""))])
         for name in EXPECTED["documentIds"][DOCUMENT]
