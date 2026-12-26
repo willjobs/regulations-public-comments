@@ -405,6 +405,9 @@ async function list(
   for (const files of groups.values()) reads += distinctCopies(files).length
   return {
     groups,
+    marked,
+    /** Newest archive time in the listing, in milliseconds. */
+    latest: Number.isFinite(updated) ? updated : 0,
     /** Marked IDs with no JSON file. */
     unavailable: [...marked].filter((id) => !groups.has(id)),
     /** Files to fetch to read every comment. */
@@ -414,6 +417,39 @@ async function list(
 }
 
 export type Listing = Awaited<ReturnType<typeof list>>
+
+const hex = async (text: string) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+
+/**
+ * One short digest of the comment IDs, the contents of their copies and the unavailable markers.
+ * It changes when a comment or copy is added or removed, and not when the same bytes are uploaded again.
+ */
+export function listingFingerprint({ groups, marked }: Listing) {
+  const lines = [...groups].map(
+    ([id, files]) => `${id} ${[...new Set(files.map((file) => file.etag))].sort().join(' ')}`,
+  )
+  for (const id of marked) lines.push(`${id}_UNAVAILABLE`)
+  return hex(lines.sort().join('\n'))
+}
+
+/**
+ * Whether the archive has changed since a collection was read from it. A collection saved without
+ * a fingerprint is compared by time.
+ */
+export async function archiveChanged(
+  docket: string,
+  { fingerprint }: { fingerprint?: string },
+  startedAt: string,
+  signal?: AbortSignal,
+) {
+  const listing = await listComments(docket, { signal, fresh: true })
+  return fingerprint
+    ? (await listingFingerprint(listing)) !== fingerprint
+    : listing.latest > Date.parse(startedAt)
+}
 
 // One docket's comment list is shared by the count shown before loading, loading and resuming.
 let shared:
@@ -560,6 +596,8 @@ export interface ReadOptions {
   progress: MirrorProgress
   signal: AbortSignal
   fresh?: boolean
+  /** When the collection was first started. Used by checkpoints saved without listing times. */
+  startedAt?: string
   onActivity?: (message: string) => void
   onRow: (row: RawRow) => void
   /** Called after each ID in order. Rows passed to `onRow` are covered by `progress`. */
@@ -595,12 +633,32 @@ export async function readComments(options: ReadOptions) {
     // Files that failed for a passing reason are tried first. Then continue from where the run stopped.
     const retry = new Set(progress.retry)
     progress.retry = progress.retry.filter((id) => listing.groups.has(id))
+    const fingerprint = await listingFingerprint(listing)
+    // Comments added since an earlier run can sort before the place where it stopped. Read those
+    // archived since then. An unchanged listing has none.
+    let late: typeof order = []
+    if (!progress.after) progress.fingerprint = fingerprint
+    else if (progress.fingerprint !== fingerprint) {
+      const read = progress.seen ?? (Date.parse(options.startedAt ?? '') || 0)
+      // A little overlap covers files uploaded while the archive was being listed.
+      late = order.filter(
+        ({ id, digest }) =>
+          digest <= progress.after &&
+          !saved.has(id) &&
+          !retry.has(id) &&
+          listing.groups.get(id)!.some((file) => file.modified > read - 60_000),
+      )
+      progress.checked = order.filter(({ digest }) => digest <= progress.after).length
+    }
     const queue = [
       ...order.filter(({ id }) => retry.has(id)).map((entry) => ({ ...entry, again: true })),
+      ...late.map((entry) => ({ ...entry, again: true })),
       ...order
         .filter(({ id, digest }) => digest > progress.after && !retry.has(id))
         .map((entry) => ({ ...entry, again: false })),
     ]
+    let repeats = queue.filter(({ again }) => again).length
+    if (!late.length) progress.seen = listing.latest
     const request = limiter(mirrorConfig.concurrency)
 
     const read = async (id: string): Promise<Outcome> => {
@@ -657,8 +715,10 @@ export async function readComments(options: ReadOptions) {
           }
         }
       }
-      if (again) progress.retry = progress.retry.filter((other) => other !== id)
-      else {
+      if (again) {
+        progress.retry = progress.retry.filter((other) => other !== id)
+        if (!--repeats) progress.seen = listing.latest
+      } else {
         progress.checked++
         progress.after = digest
       }
@@ -677,7 +737,7 @@ export async function readComments(options: ReadOptions) {
     if (failed && failed === attempted && !saved.size)
       throw new MirrorError('No archive files could be read. Check your connection and retry.')
     // Retried rows arrive late. The caller restores sample order so that shared links still match.
-    return { order: retry.size ? order : undefined }
+    return { order: retry.size || late.length ? order : undefined }
   } finally {
     signal.removeEventListener('abort', abort)
     run.abort()

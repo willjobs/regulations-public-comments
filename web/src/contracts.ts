@@ -157,8 +157,26 @@ export interface Collection {
   via?: 'api' | 'mirror'
 }
 
+/** What a check against the official API changed. */
+export interface OfficialCheck {
+  on: string
+  added: number
+  updated: number
+  removed: number
+  withdrawn: number
+  /** Comments that could not be compared or fetched, and were kept as they were. */
+  unchecked: number
+  /** More comments were loaded from the archive after the check, so it covers only some. */
+  beforeMore?: boolean
+}
+
 /** How far a load from the Mirrulations archive has read. Saved with its checkpoint. */
 export interface MirrorProgress {
+  /** Digest of the archive listing that the first run read. */
+  fingerprint?: string
+  /** Newest archive time, in milliseconds, whose additions have been read. */
+  seen?: number
+  verified?: OfficialCheck
   /** Comments the archive holds for the docket. */
   archived: number
   /** The newest date on which a file was archived. */

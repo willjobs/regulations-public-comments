@@ -1,4 +1,5 @@
 import type { AdapterEvent, Collection, Dataset, MirrorProgress, Source } from './contracts'
+import { applyCheck, describeCheck, keepUnlisted, manyRemovals, planCheck, type Header } from './check'
 import { example } from './fixture'
 import { normalizeRow } from './files'
 import { emptyProgress, lookupMirror, readComments, unreadableCount } from './mirror'
@@ -27,6 +28,22 @@ export interface CollectionFreshness {
   counts: [string, number | null][] | null
   latest: string
 }
+
+type HeaderPage =
+  | { found: number }
+  | { documents: number; unresolved: number }
+  | { document: number; relationships: Record<string, string>; rows: Omit<Header, 'relationships'>[] }
+
+/** What a check asks the visitor to agree to before going on. */
+export type CheckQuestion =
+  | { kind: 'listing'; requests: number; documents: number }
+  | { kind: 'changes'; requests: number; removed: number; withdrawn: number; many: boolean }
+
+// Listings and fetches up to these sizes go ahead without asking.
+const listingRequestsUnasked = 20
+const detailRequestsUnasked = 5
+// Comments in one page of a header listing, as in the package.
+const headersPerPage = 250
 
 type Next = {
   row: RawRow | null
@@ -81,7 +98,13 @@ function recorder(
         emit({
           type: 'stage',
           stage: 'loaded',
-          dataset: collectionDataset(request, [...saved.values()], !complete || !!issue, expected, mirror),
+          dataset: collectionDataset(
+            request,
+            [...saved.values()],
+            !complete || (!!issue && !mirror),
+            expected,
+            mirror,
+          ),
         })
       if (storageIssue) emit({ type: 'error', reason: storageIssue })
     },
@@ -199,6 +222,117 @@ export const adapter = {
     return { complete: finished, missing, expected, issue }
   },
 
+  /**
+   * Compare a collection from the archive with the official API. It lists comment headers, then
+   * fetches details only for comments that are missing or changed. It changes nothing itself.
+   */
+  async checkOfficial(
+    request: Collection,
+    saved: ReadonlyMap<string, RawRow>,
+    {
+      key,
+      progress,
+      signal,
+      fetched,
+      confirm,
+      report,
+    }: {
+      key: string
+      progress: MirrorProgress
+      signal: AbortSignal
+      /** Details fetched by earlier attempts, so that a retry does not request them again. */
+      fetched: Map<string, { modified: string | null; row: RawRow | null }>
+      /** Ask before spending many requests or removing many comments. Reject to stop. */
+      confirm: (question: CheckQuestion) => Promise<'continue' | 'keep'>
+      report: (message: string) => void
+    },
+  ) {
+    const client = acquisitionWorker()
+    const cancel = () => {
+      if (acquisition === client) closeAcquisition()
+      else client.close()
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      signal.throwIfAborted()
+      report('Listing comments on Regulations.gov')
+      await client.run('listHeaders', { request, key }, report)
+      const headers = new Map<string, Header>()
+      let documents = 0
+      for (;;) {
+        const { page } = await client.run<{ page: HeaderPage | null }>('next', null)
+        signal.throwIfAborted()
+        if (!page) break
+        if ('found' in page) report(`Listing documents · ${page.found.toLocaleString()} found`)
+        else if ('documents' in page) {
+          documents = page.documents
+          // At least one request for each document, and more for long comment lists. A document
+          // load that read everything knows its own size. Otherwise the docket's is the most it can be.
+          const comments =
+            request.scope === 'document' && progress.checked >= progress.archived
+              ? saved.size
+              : progress.archived
+          const requests = documents + page.unresolved + Math.floor(comments / headersPerPage)
+          if (requests > listingRequestsUnasked) {
+            await confirm({ kind: 'listing', requests, documents })
+            signal.throwIfAborted()
+          }
+        } else {
+          for (const row of page.rows) headers.set(row.id, { ...row, relationships: page.relationships })
+          report(
+            `Listing comments · document ${page.document.toLocaleString()} of ${documents.toLocaleString()} · ${headers.size.toLocaleString()} listed`,
+          )
+        }
+      }
+      await client.run('closeCollection', null)
+      let plan = await planCheck(headers, saved, {
+        since: request.since,
+        stretch: progress.checked < progress.archived ? progress.after : undefined,
+      })
+      const wanted = [...plan.missing, ...plan.changed]
+      const items = wanted.filter((header) => fetched.get(header.id)?.modified !== header.modified)
+      const removals = plan.removed.length + plan.withdrawn.length
+      const many = manyRemovals(removals, saved.size)
+      if (many || items.length > detailRequestsUnasked) {
+        const choice = await confirm({
+          kind: 'changes',
+          requests: items.length,
+          removed: plan.removed.length,
+          withdrawn: plan.withdrawn.length,
+          many,
+        })
+        signal.throwIfAborted()
+        if (choice === 'keep') plan = keepUnlisted(plan)
+      }
+      if (items.length) {
+        await client.run('fetchDetails', {
+          key,
+          items: items.map(({ id, relationships }) => ({ id, relationships })),
+        })
+        for (const [index, header] of items.entries()) {
+          report(`Fetching comment ${(index + 1).toLocaleString()} of ${items.length.toLocaleString()}`)
+          const { row } = await client.run<{ row: RawRow | null }>('next', null)
+          signal.throwIfAborted()
+          fetched.set(header.id, { modified: header.modified, row })
+        }
+        await client.run('closeCollection', null)
+      }
+      return await applyCheck(
+        plan,
+        saved,
+        new Map(wanted.map(({ id }) => [id, fetched.get(id)?.row ?? null])),
+        request.since,
+        new Date().toLocaleDateString('en-CA'),
+      )
+    } catch (error) {
+      if (acquisition === client) closeAcquisition()
+      signal.throwIfAborted()
+      throw error
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  },
+
   /** Load from the Mirrulations archive. It needs no key and no Python worker. */
   async collectMirror(
     request: Collection,
@@ -246,6 +380,7 @@ export const adapter = {
         progress,
         signal,
         fresh,
+        startedAt: request.startedAt,
         onActivity: (message) => emit({ type: 'activity', message }),
         onRow: (row) => {
           saved.set(row.commentId, row)
@@ -275,7 +410,7 @@ export const adapter = {
       issue =
         [
           saved.size >= request.limit && progress.checked < progress.archived
-            ? 'The record limit was reached. These comments are a random sample of the archive.'
+            ? `The record limit was reached. These comments are a random sample of ${request.scope === 'document' ? "this document's comments" : 'the archive'}.`
             : '',
           unreadable
             ? `${unreadable.toLocaleString()} ${unreadable === 1 ? 'comment' : 'comments'} could not be read from the archive.`
@@ -320,6 +455,7 @@ export function collectionDataset(
     description: [
       fromMirror ? mirrorDescription(mirror, sample) : 'Regulations.gov public records',
       expected === undefined ? '' : `${expected.toLocaleString()} API-reported public records`,
+      fromMirror && mirror?.verified ? describeCheck(mirror.verified).replace(/:.*|\.$/, '') : '',
       since ? `Posted on or after ${since}` : '',
     ]
       .filter(Boolean)
@@ -328,7 +464,7 @@ export function collectionDataset(
     records: rows.map(normalizeRow),
     origin: 'live',
     checkpointId: request.persist ? request.id : undefined,
-    partial,
+    partial: partial || sample,
     messages: [],
     topics: [],
     smartQueries: {},
@@ -350,6 +486,9 @@ export function collectionDataset(
             randomSample: sample,
             withdrawnLeftOut: mirror?.withdrawn,
             unreadableComments: mirror ? unreadableCount(mirror) : undefined,
+            ...(mirror?.verified?.beforeMore
+              ? { partlyCheckedAgainstRegulationsGov: mirror.verified.on }
+              : { checkedAgainstRegulationsGov: mirror?.verified?.on }),
           }
         : {}),
     },
@@ -362,7 +501,6 @@ function mirrorDescription(mirror: MirrorProgress | undefined, sample: boolean) 
   return [
     'Public comments from the Mirrulations archive of Regulations.gov',
     mirror?.updated ? `Archive last updated ${mirror.updated}` : '',
-    mirror ? `${count(mirror.archived)} comments in the docket's archive` : '',
     sample ? 'Partial load: a random sample' : '',
     mirror?.withdrawn ? `${count(mirror.withdrawn)} withdrawn left out` : '',
     unreadable ? `${count(unreadable)} unreadable or unavailable` : '',

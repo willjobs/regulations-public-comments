@@ -198,6 +198,87 @@ class CollectionSession:
         self.downloader.close()
 
 
+class HeaderSession:
+    """List comment headers for every document in scope, one API page per step.
+
+    The downloader's paginator raises when a listing is incomplete, so a listing that
+    reaches its end names every comment the API has for these documents.
+    """
+
+    def __init__(self, payload):
+        self.downloader = BrowserDownloader(payload["key"])
+        self.iterator = self._pages(payload["request"])
+
+    def _pages(self, request):
+        source = request["source"]
+        seen = set()
+        if request["scope"] == "document":
+            document = self.downloader._get_document(source["id"])
+            yield {"documents": 1, "unresolved": 0}
+            yield from self._document(document, seen, 1)
+            return
+        docket = source["docket"]
+        # List every document first, so that the cost is known before listing comments.
+        documents = []
+        for page in self.downloader._docket_document_pages(docket):
+            documents.extend(page)
+            yield {"found": len(documents)}
+        unresolved = sum(not item["attributes"].get("objectId") for item in documents)
+        yield {"documents": len(documents), "unresolved": unresolved}
+        for index, resource in enumerate(documents, 1):
+            document = self.downloader._resolve_docket_parent(resource, docket)
+            yield from self._document(document, seen, index)
+
+    def _document(self, document, seen, index):
+        object_id, relationships = self.downloader._document_context(document)
+        context = {"document": index, "relationships": relationships}
+        yield {**context, "rows": []}
+        for page in self.downloader._comment_header_pages(object_id, relationships, seen):
+            rows = []
+            for resource in page:
+                attributes = resource["attributes"]
+                rows.append(
+                    {
+                        "id": resource["id"],
+                        "modified": attributes.get("lastModifiedDate"),
+                        "posted": attributes.get("postedDate"),
+                        "withdrawn": attributes.get("withdrawn") is True,
+                    }
+                )
+            yield {**context, "rows": rows}
+
+    def next(self):
+        return {"page": next(self.iterator, None)}
+
+    def close(self):
+        self.iterator.close()
+        self.downloader.close()
+
+
+class DetailSession:
+    """Fetch the details of chosen comments, one per step."""
+
+    def __init__(self, payload):
+        self.downloader = BrowserDownloader(payload["key"])
+        self.iterator = iter(payload["items"])
+
+    def next(self):
+        item = next(self.iterator, None)
+        if item is None:
+            return {"id": None, "row": None}
+        rows = self.downloader._iter_normalized_details(
+            "comments",
+            (item["id"],),
+            skip_duplicates=True,
+            skip_missing=True,
+            relationships=item["relationships"],
+        )
+        return {"id": item["id"], "row": next(rows, None)}
+
+    def close(self):
+        self.downloader.close()
+
+
 class AnalysisSession:
     def __init__(self, records):
         self.comments = tuple(Comment(**record) for record in records)
@@ -347,10 +428,16 @@ def dispatch(action, serialized, buffer):
                 with BrowserDownloader(data["key"]) as downloader:
                     downloader.get_requests_remaining()
                 result = True
-            case "collect":
+            case "collect" | "listHeaders" | "fetchDetails":
                 if collection is not None:
                     collection.close()
-                collection = CollectionSession(data)
+                    collection = None
+                sessions = {
+                    "collect": CollectionSession,
+                    "listHeaders": HeaderSession,
+                    "fetchDetails": DetailSession,
+                }
+                collection = sessions[action](data)
                 result = None
             case "next":
                 result = collection.next()
@@ -402,7 +489,7 @@ def dispatch(action, serialized, buffer):
             message = "Regulations.gov could not find this record."
         elif code:
             message = f"Regulations.gov returned HTTP {code}."
-        elif action in ("resolve", "validate", "collect", "next"):
+        elif action in ("resolve", "validate", "collect", "next", "listHeaders", "fetchDetails"):
             from regulations_public_comments import IncompleteDownloadError
 
             message = (

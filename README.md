@@ -4,7 +4,9 @@ Explore public comments in the browser, or use the command-line and Python tools
 
 ## Public Comment Explorer
 
-[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Browse activity and text patterns across observed discussions, open a published analysis or the key-free example, import a CSV or JSON export, or collect comments for a Regulations.gov docket.
+[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Browse activity and text patterns across observed discussions, open a published analysis or the key-free example, import a CSV or JSON export, or load the comments for a Regulations.gov docket.
+
+Comments load without an API key from the [Mirrulations](https://registry.opendata.aws/mirrulations/) archive, a public copy of Regulations.gov. The archive can lag behind, so it may miss new comments or still show ones that have since been changed or withdrawn. Regulations.gov is the official source. With your own API key you can check a loaded collection against it, or collect from it directly.
 
 - When were comments posted, and when did submissions peak?
 - How many submissions repeat the same wording, and what do those messages say?

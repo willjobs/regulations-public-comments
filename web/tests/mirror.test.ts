@@ -6,7 +6,9 @@ import type { AdapterEvent, Collection, MirrorProgress } from '../src/contracts'
 import { sampleKind } from '../src/coverage'
 import { encodeExport, parseImport } from '../src/files'
 import {
+  archiveChanged,
   clearListings,
+  emptyProgress,
   fileUrl,
   listComments,
   lookupMirror,
@@ -503,4 +505,129 @@ test('keeps collections and links without a source on the official API', () => {
   const dataset = collectionDataset(saved, [{ commentId: 'SYN-2025-0009-0001' }], false, 1)
   expect(dataset.description).toContain('Regulations.gov public records')
   expect(dataset.provenance).not.toHaveProperty('via')
+})
+
+describe('changes to the archive', () => {
+  const docket = 'SYN-2025-0100'
+  const later = (file: File) => ({ ...file, lastModified: '2025-04-01T00:00:00.000Z' })
+
+  async function changed(progress: MirrorProgress, files: File[]) {
+    clearListings()
+    bucket(files)
+    return archiveChanged(docket, progress, '2025-03-10T00:00:00Z')
+  }
+
+  test('notices new comments, new copies and markers, but not the same bytes uploaded again', async () => {
+    const files = synthetic(20)
+    bucket(files)
+    const { mirror } = await load(collection({}, docket))
+    expect(mirror.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+
+    expect(await changed(mirror, files)).toBe(false)
+    expect(await changed(mirror, files.map(later))).toBe(false)
+    expect(await changed(mirror, synthetic(21))).toBe(true)
+    expect(await changed(mirror, files.slice(1))).toBe(true)
+    const copy = { ...files[0], key: files[0].key.replace('.json', '(1).json'), etag: 'edited' }
+    expect(await changed(mirror, [...files, copy])).toBe(true)
+    const marker = { ...files[0], key: files[0].key.replace('.json', '_UNAVAILABLE'), etag: 'marker' }
+    expect(await changed(mirror, [...files, marker])).toBe(true)
+  })
+
+  test('compares a collection saved without a fingerprint by time', async () => {
+    const files = synthetic(5)
+    const old = emptyProgress()
+    expect(await changed(old, files)).toBe(false)
+    expect(await changed(old, [later(files[0]), ...files.slice(1)])).toBe(true)
+  })
+
+  /** A run that stopped partway, here at a smaller limit. */
+  async function stoppedAfter(count: number, request: Collection, files: File[]) {
+    bucket(files)
+    const saved = new Map<string, RawRow>()
+    const first = await load({ ...request, limit: count }, { saved })
+    return { saved, progress: first.mirror }
+  }
+
+  /** An ID whose digest sorts before the given one. */
+  async function earlierId(digest: string) {
+    for (let n = 1000; ; n++) {
+      const id = `${docket}-${n}`
+      if ((await readingOrder([id]))[0].digest < digest) return id
+    }
+  }
+
+  test.each([true, false])(
+    'reads a comment added before the saved position (fingerprint saved: %s)',
+    async (fingerprint) => {
+      const files = synthetic(30)
+      const request = collection({ startedAt: '2025-03-10T00:00:00Z' }, docket)
+      const { saved, progress } = await stoppedAfter(10, request, files)
+      if (!fingerprint) {
+        delete progress.fingerprint
+        delete progress.seen
+      }
+      const id = await earlierId(progress.after)
+      const [template] = synthetic(1)
+      const added = later({
+        ...template,
+        key: template.key.replace(`${docket}-0001.json`, `${id}.json`),
+        etag: id,
+        body: template.body.replace(`${docket}-0001`, id),
+      })
+      clearListings()
+      const { reads } = bucket([...files, added])
+      const result = await load(request, { saved, progress, resume: true })
+
+      expect(result.saved.size).toBe(31)
+      expect(result.mirror).toMatchObject({ checked: 31, archived: 31 })
+      const order = (await readingOrder(result.saved.keys())).map((entry) => entry.id)
+      expect([...result.saved.keys()]).toEqual(order)
+      // Loaded comments are not read again.
+      expect(reads()).toHaveLength(21)
+    },
+  )
+
+  test('loading more gives the same comments as one bigger load', async () => {
+    const files = synthetic(60)
+    bucket(files)
+    const whole = await load(collection({ limit: 45 }, docket))
+    clearListings()
+    const { reads } = bucket(files)
+    const first = await load(collection({ limit: 20 }, docket))
+    const before = reads().length
+    const loaded = new Set(first.saved.keys())
+    const more = await load(collection({ limit: 45 }, docket), {
+      saved: first.saved,
+      progress: first.mirror,
+      resume: true,
+    })
+    expect([...more.saved.keys()]).toEqual([...whole.saved.keys()])
+    // Only the added comments are fetched, apart from reads already in flight at the first limit.
+    expect(
+      reads()
+        .slice(before)
+        .map(commentId)
+        .filter((id) => loaded.has(id!)),
+    ).toEqual([])
+  })
+
+  test('a load that read every comment is not partial, even with unreadable ones', async () => {
+    const files = synthetic(5)
+    files[0] = { ...files[0], body: 'not json' }
+    bucket(files)
+    const request = collection({}, docket)
+    const result = await load(request)
+    const dataset = collectionDataset(request, [...result.saved.values()], false, undefined, result.mirror)
+    expect(dataset.partial).toBe(false)
+    expect(result.issue).toBe('1 comment could not be read from the archive.')
+    const published = result.events.filter((event) => event.type === 'stage').at(-1)!
+    expect(published.dataset.partial).toBe(false)
+  })
+
+  test('describes a document sample as a sample of its comments', async () => {
+    const [id] = Object.keys(fixture.documents)
+    bucket(fixture.files)
+    const result = await load({ ...documentCollection(id), limit: 1 })
+    expect(result.issue).toContain("a random sample of this document's comments")
+  })
 })

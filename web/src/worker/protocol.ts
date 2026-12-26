@@ -13,6 +13,8 @@ export type Action =
   | 'validate'
   | 'collect'
   | 'next'
+  | 'listHeaders'
+  | 'fetchDetails'
   | 'closeCollection'
   | 'load'
   | 'groups'

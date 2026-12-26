@@ -741,6 +741,10 @@ button.brand:hover:enabled {
   border-radius: 8px;
   padding: 1rem;
 }
+.resolved form > * + * {
+  margin-top: 0.75rem;
+}
+
 .resolved h3 {
   margin-top: 0;
 }
