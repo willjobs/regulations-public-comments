@@ -262,7 +262,10 @@ test('every published analysis is an open card with a real link that works in a 
     route.fulfill({
       json: {
         schemaVersion: 1,
-        datasets: [card('first', 'SYN-2025-0001-0001'), card('second', 'SYN-2025-0002-0001')],
+        datasets: [
+          { ...card('first', 'SYN-2025-0001-0001'), commentEnd: '2024-07-22' },
+          card('second', 'SYN-2025-0002-0001'),
+        ],
       },
     }),
   )
@@ -283,6 +286,9 @@ test('every published analysis is an open card with a real link that works in a 
   const title = more.getByRole('link', { name: 'Synthetic analysis second' })
   await expect(title).toHaveAttribute('href', './?data=snapshot&featured=second')
   await expect(more.getByRole('link')).toHaveCount(2)
+  // Cards give the docket's deadline, never the day the analysis was built.
+  await expect(more.getByText('Comments closed July 22, 2024')).toBeVisible()
+  await expect(more.getByText('2025-05-01')).toHaveCount(0)
   await expect(page.getByText('No recent docket highlights are available right now.')).toBeVisible()
   // Only the lead snapshot is downloaded. Other cards use the manifest.
   expect(downloads).toHaveLength(1)

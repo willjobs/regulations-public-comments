@@ -247,6 +247,12 @@ def analysis_page(entry):
 """
 
 
+def comment_deadline(raw):
+    """The feed field for the official comment deadline, when the snapshot has one."""
+    end = json.loads(raw)["dataset"].get("officialStatus", {}).get("commentEnd")
+    return {"commentEnd": end} if end else {}
+
+
 def stage(package, public, **limits):
     stage_assets(load_package(package, **limits), public)
 
@@ -270,10 +276,11 @@ def stage_assets(assets, public):
                     {
                         key: value
                         for key, value in entry.items()
-                        if key not in ("inputFingerprint", "verifiedAt")
+                        if key not in ("inputFingerprint", "verifiedAt", "commentEnd")
                     }
+                    | comment_deadline(raw)
                     | {"page": f"analyses/{entry['id']}/"}
-                    for entry, _ in assets
+                    for entry, raw in assets
                 ],
             }
         )

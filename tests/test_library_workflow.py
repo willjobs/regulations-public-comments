@@ -206,6 +206,24 @@ def test_stage_keeps_published_analyses_until_the_library_has_them(site, tmp_pat
     assert feed(public) == [SECOND]
 
 
+def test_stage_lists_the_official_comment_deadline(site, tmp_path):
+    from automatic_featured import with_status
+
+    root, _ = site
+    status = {"documentType": "Proposed Rule", "commentEnd": "2024-07-22"}
+    library = package(tmp_path / "library.zip", with_status(asset(FIRST), status))
+    publish(root, with_status(asset(SECOND), {**status, "commentEnd": "2025-01-14"}))
+    library_assets.stage(library, tmp_path / "public", base=BASE, dockets=dockets_file(tmp_path))
+    rows = json.loads((tmp_path / "public/featured.json").read_bytes())["datasets"]
+    assert [row.get("commentEnd") for row in rows] == ["2024-07-22", "2025-01-14"]
+
+    # The snapshot decides, so a deadline that it no longer has is not kept from the older feed.
+    entry, raw = asset(SECOND)
+    publish(tmp_path / "bare", asset(FIRST), ({**entry, "commentEnd": "2025-01-14"}, raw))
+    rows = json.loads((tmp_path / "bare/featured.json").read_bytes())["datasets"]
+    assert not any("commentEnd" in row for row in rows)
+
+
 def test_stage_ignores_altered_or_old_published_analyses(site, tmp_path):
     root, _ = site
     publish(root, asset(FIRST), asset(SECOND, days=60))

@@ -109,7 +109,7 @@ test('the home page library shows eight analyses, filters them and reveals the r
   await page.goto('./')
   const list = page.getByRole('list', { name: 'Published analyses' })
   await expect(list.getByRole('listitem')).toHaveCount(8)
-  await expect(list.getByRole('listitem').first()).toContainText('SYN · 6,452 comments · 2025-05-01')
+  await expect(list.getByRole('listitem').first()).toContainText('SYN · 6,452 comments')
   const filter = page.getByRole('searchbox', { name: /Filter analyses/ })
   await filter.fill('rule 10')
   await expect(list.getByRole('listitem')).toHaveCount(1)
