@@ -5,7 +5,8 @@
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { archiveChanged, clearListings, listComments, unreadableCount } from './mirror'
   import CheckPanel from './CheckPanel.svelte'
-  import { describeCheck } from './check'
+  import SourceChoice from './SourceChoice.svelte'
+  import { describeCheck, requestsPerHour } from './check'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
   import type {
@@ -154,6 +155,8 @@
   let storeIssue = $state('')
   let needsConfirm = $state(false)
   let confirmVia = $state<'api' | 'mirror'>('api')
+  // Where to load from when the archive has the regulation.
+  let loadFrom = $state<'api' | 'mirror'>('mirror')
   // What the archive knows about the resolved reference. It applies only while `id` matches.
   let archive = $state.raw<{
     id: string
@@ -178,6 +181,9 @@
   let exportIssue = $state('')
   let keyOpen = $state(false)
   let keyDraft = $state('')
+  let keyShown = $state(false)
+  let keyAccepted = $state(false)
+  let keyStatus = $state<HTMLParagraphElement>()
   let remember = $state(false)
   let connection = $state(false)
   let checking = $state(false)
@@ -228,6 +234,7 @@
     if (storedKey === 'DEMO_KEY') localStorage.removeItem(keyName)
     else {
       key = storedKey
+      keyDraft = storedKey
       connection = !!storedKey
       remember = !!storedKey
     }
@@ -770,6 +777,7 @@
 
   async function openCollectionLink(link: NonNullable<typeof pendingLink>) {
     pendingLink = link
+    loadFrom = 'mirror'
     source = link.spec.source
     input = source.id
     scope = link.spec.scope
@@ -1519,6 +1527,7 @@
   }
 
   async function prepareFullDocument(url: string) {
+    loadFrom = 'mirror'
     if (dataset) {
       source = { ...adapter.resolve(url), officialSummary: dataset.officialSummary }
       scope = 'document'
@@ -1551,6 +1560,7 @@
 
   async function resolve() {
     const generation = ++resolveGeneration
+    loadFrom = 'mirror'
     entryError = ''
     needsConfirm = false
     topicQuery = undefined
@@ -2031,9 +2041,21 @@
       if (busy || resolving) stopUsingKey()
     }
     key = candidate
-    keyDraft = ''
+    keyDraft = candidate
+    keyShown = false
+    keyAccepted = true
     connection = true
     if (refreshFor && activeCollection?.id === refreshFor) void refreshCollection()
+    rememberKey()
+    // The validate button goes away, so move focus from it to the result.
+    await tick()
+    if (document.activeElement === document.body) keyStatus?.focus()
+  }
+
+  /** Store or forget the connected key, following the checkbox. */
+  function rememberKey() {
+    if (!connection) return
+    keyIssue = ''
     try {
       if (remember) localStorage.setItem(keyName, key)
       else localStorage.removeItem(keyName)
@@ -2059,6 +2081,8 @@
     refreshFor = ''
     key = ''
     keyDraft = ''
+    keyShown = false
+    keyAccepted = false
     keyIssue = ''
     try {
       localStorage.removeItem(keyName)
@@ -2252,6 +2276,7 @@
         onclick={() => {
           menuOpen = false
           keyOpen = !keyOpen
+          keyShown = false
         }}
       >
         <span class={['status-dot', { connected: connection }]}></span>{connection
@@ -2347,9 +2372,11 @@
   {#if keyOpen}
     <section class="connection" aria-label="API connection">
       <h2>API connection</h2>
-      <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
-      {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
-      <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
+      {#if !connection}
+        <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
+        {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
+        <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
+      {/if}
       <form
         class="controls"
         onsubmit={(event) => {
@@ -2357,18 +2384,57 @@
           void validate()
         }}
       >
-        <label>
-          API key <input id="api-key" type="password" bind:value={keyDraft} autocomplete="off" required />
-        </label>
+        <div class="key-field">
+          <label for="api-key">API key</label>
+          <div>
+            <input
+              id="api-key"
+              type={keyShown ? 'text' : 'password'}
+              value={keyDraft}
+              oninput={(event) => (keyDraft = event.currentTarget.value)}
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            />
+            <button
+              type="button"
+              aria-label={keyShown ? 'Hide key' : 'Show key'}
+              title={keyShown ? 'Hide key' : 'Show key'}
+              onclick={() => (keyShown = !keyShown)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+                {#if keyShown}<path d="m4 4 16 16" />{/if}
+              </svg>
+            </button>
+          </div>
+        </div>
         <label class="check">
-          <input type="checkbox" bind:checked={remember} /> Remember API key on this device
+          <input type="checkbox" bind:checked={remember} onchange={rememberKey} /> Remember API key on this device
         </label>
-        <button disabled={checking} class="primary">
-          {#if checking}<LoadingIndicator />{/if}
-          {checking ? 'Checking…' : connection ? 'Change key' : 'Validate key'}
-        </button>
+        {#if !connection || checking || keyDraft.trim() !== key}
+          <button disabled={checking} class="primary">
+            {#if checking}<LoadingIndicator />{/if}
+            {checking ? 'Checking…' : 'Validate key'}
+          </button>
+        {/if}
         {#if connection}<button type="button" onclick={disconnect}>Disconnect</button>{/if}
       </form>
+      <div role="status">
+        {#if connection && !checking && !keyIssue}
+          {#if keyDraft.trim() === key}
+            <p class="success" tabindex="-1" bind:this={keyStatus}>
+              <span aria-hidden="true">✓</span>
+              {keyAccepted ? 'Your key works and is connected.' : 'Your saved key is connected.'}
+              You can now load comments from Regulations.gov.
+            </p>
+          {:else}
+            <p class="muted">Your current key stays connected until you validate the new one.</p>
+          {/if}
+        {/if}
+      </div>
       {#if keyIssue}<p role="alert" class="notice">{keyIssue}</p>{/if}
     </section>
   {/if}
@@ -2479,7 +2545,14 @@
           <h3>{source.title}</h3>
           <p><a href={source.url}>Open official {source.kind}</a></p>
           {#if source.officialSummary}<DocketSummary summary={source.officialSummary} />{/if}
-          {#if mirrorOffered}
+          {#if mirrorOffered}<SourceChoice bind:value={loadFrom} disabled={busy} />{/if}
+          {#if mirrorOffered && loadFrom === 'api'}
+            <p class="muted" role="status">
+              Regulations.gov has the most current comments but is slower. Each comment takes one request, and
+              a key allows about {requestsPerHour.toLocaleString()} an hour.
+              {#if !latestScope}A limited load takes the first comments listed. It is not a random sample.{/if}
+            </p>
+          {:else if mirrorOffered}
             {const total = $derived(archiveStatus?.count)}
             {const wanted = $derived(typeof limit === 'number' ? limit : 0)}
             <p class="muted" role="status">
@@ -2514,7 +2587,7 @@
           <form
             onsubmit={(event) => {
               event.preventDefault()
-              if (mirrorOffered) void collect(false, false, 'mirror')
+              if (mirrorOffered && loadFrom === 'mirror') void collect(false, false, 'mirror')
               else if (hasPersonalKey) void collect()
             }}
           >
@@ -2554,7 +2627,7 @@
               {#if latestScope}
                 <p class="muted">
                   Collect all available public records for this document.
-                  {mirrorOffered ? '' : 'A personal API key is required.'}
+                  {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
                   Collections above the browser limit of 100,000 records remain partial.
                 </p>
               {/if}
@@ -2575,10 +2648,17 @@
             {/snippet}
             {#if mirrorOffered}
               <div class="controls">
-                <button class="primary" disabled={busy || checkingCollectionCache || !archiveStatus}>
-                  {needsConfirm && confirmVia === 'mirror' ? 'Confirm load' : 'Load comments'}
-                </button>
-                {#if !latestScope && archiveStatus?.count !== undefined && typeof limit === 'number' && archiveStatus.count > limit && limit < browserLimit}
+                {#if loadFrom === 'mirror' || hasPersonalKey}
+                  <button
+                    class="primary"
+                    disabled={busy || checkingCollectionCache || (loadFrom === 'mirror' && !archiveStatus)}
+                  >
+                    {needsConfirm && confirmVia === loadFrom ? 'Confirm load' : 'Load comments'}
+                  </button>
+                {:else}
+                  <button type="button" class="primary" onclick={connectPersonalKey}>Connect API key</button>
+                {/if}
+                {#if loadFrom === 'mirror' && !latestScope && archiveStatus?.count !== undefined && typeof limit === 'number' && archiveStatus.count > limit && limit < browserLimit}
                   <button
                     type="button"
                     disabled={busy || checkingCollectionCache}
@@ -2593,29 +2673,8 @@
                   </button>
                 {/if}
               </div>
-              {#if confirmVia === 'mirror'}{@render confirmation()}{/if}
+              {#if confirmVia === loadFrom}{@render confirmation()}{/if}
               {@render options()}
-              {#if confirmVia === 'api'}{@render confirmation()}{/if}
-              <div class="controls">
-                {#if hasPersonalKey}
-                  <button
-                    type="button"
-                    class="link"
-                    disabled={busy || checkingCollectionCache}
-                    onclick={(event) => {
-                      if (event.currentTarget.form?.reportValidity()) void collect()
-                    }}
-                  >
-                    {needsConfirm && confirmVia === 'api'
-                      ? 'Confirm collection'
-                      : 'Collect from Regulations.gov'}
-                  </button>
-                {:else}
-                  <button type="button" class="link" onclick={connectPersonalKey}>
-                    Connect API key to use Regulations.gov
-                  </button>
-                {/if}
-              </div>
             {:else}
               {@render options()}
               {@render confirmation()}
@@ -2810,9 +2869,14 @@
             {/if}
             {#if unreadable}Comments that could not be read: {unreadable.toLocaleString()}.{/if}
           </p>
-          {#if mirrorProgress.verified}
-            <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
-          {/if}
+          <div role="status">
+            {#if mirrorProgress.verified}
+              <p class={mirrorProgress.verified.beforeMore ? 'small muted' : 'success'}>
+                {#if !mirrorProgress.verified.beforeMore}<span aria-hidden="true">✓</span>{/if}
+                {describeCheck(mirrorProgress.verified)}
+              </p>
+            {/if}
+          </div>
           {#if !busy && !request}
             {#if sampled && records.length < browserLimit}
               <div class="controls">
@@ -2834,6 +2898,13 @@
               />
             {/key}
           {/if}
+        {/if}
+        {#if activeCollection && activeCollection.via !== 'mirror' && dataset.origin === 'live'}
+          <p class="small muted">
+            Loaded directly from Regulations.gov, the official source{activeCollection.preview
+              ? ''
+              : ', so there is no archive copy to check'}.
+          </p>
         {/if}
         {#if dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
@@ -2868,40 +2939,39 @@
               <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
               <button onclick={() => (latestScope = false)}>Keep browsing</button>
             {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
-              <p>
-                This loads the comments on this document from the Mirrulations archive, a public copy of
-                Regulations.gov. No key is needed. The archive can lag behind Regulations.gov{archiveStatus?.updated
-                  ? ` (archive last updated ${archiveStatus.updated})`
-                  : ''}.
-                {#if archiveStatus?.count !== undefined}
-                  It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
-                {/if}
-              </p>
+              <SourceChoice bind:value={loadFrom} disabled={busy} />
+              {#if loadFrom === 'mirror'}
+                <p>
+                  This loads the comments on this document from a public copy of Regulations.gov, which can
+                  lag behind it{archiveStatus?.updated
+                    ? ` (archive last updated ${archiveStatus.updated})`
+                    : ''}.
+                  {#if archiveStatus?.count !== undefined}
+                    It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
+                  {/if}
+                </p>
+              {:else}
+                <p>
+                  This collects the current comments on this document. Each comment takes one request, and a
+                  key allows about {requestsPerHour.toLocaleString()} an hour.
+                </p>
+              {/if}
               <label class="check">
                 <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
               </label>
               <div class="controls">
-                <button
-                  class="primary"
-                  disabled={busy}
-                  onclick={() => void collect(false, false, 'mirror', true)}
-                >
-                  Load from the archive
-                </button>
-                <button onclick={() => (latestScope = false)}>Keep browsing</button>
-                {#if hasPersonalKey}
+                {#if loadFrom === 'mirror' || hasPersonalKey}
                   <button
-                    class="link"
+                    class="primary"
                     disabled={busy}
-                    onclick={() => void collect(false, false, 'api', true)}
+                    onclick={() => void collect(false, false, loadFrom, true)}
                   >
-                    Collect from Regulations.gov
+                    Load comments
                   </button>
                 {:else}
-                  <button class="link" onclick={connectPersonalKey}>
-                    Connect API key to use Regulations.gov
-                  </button>
+                  <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
                 {/if}
+                <button onclick={() => (latestScope = false)}>Keep browsing</button>
               </div>
             {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
               <p>

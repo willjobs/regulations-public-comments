@@ -1,12 +1,11 @@
 <script lang="ts">
+  import { requestsPerHour } from './check'
   import { onDestroy, tick, untrack } from 'svelte'
   import { adapter, type CheckQuestion } from './adapter'
   import { SvelteMap } from 'svelte/reactivity'
   import LoadingIndicator from './LoadingIndicator.svelte'
   import type { Collection, MirrorProgress, OfficialCheck } from './contracts'
   import type { RawRow } from './storage'
-
-  const requestsPerHour = 1000
 
   let {
     collection,

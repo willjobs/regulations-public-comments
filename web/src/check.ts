@@ -43,6 +43,9 @@ export function modifiedLater(header: Header, row: RawRow) {
   return !Number.isFinite(ours) || official > ours
 }
 
+/** The hourly limit of a standard API key. */
+export const requestsPerHour = 1000
+
 /** Removals above this number, or this share of the collection, need the visitor's agreement. */
 export const manyRemovals = (removals: number, loaded: number) => removals > Math.max(5, loaded * 0.02)
 

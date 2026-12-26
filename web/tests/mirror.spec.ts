@@ -303,11 +303,65 @@ test('a visitor with a key gets the same archive lookup, with the official API a
   const state = await archive(context)
   await addKey(page)
   await open(page)
-  await expect(page.getByRole('button', { name: 'Collect from Regulations.gov' })).toBeVisible()
+  await expect(page.getByRole('radio', { name: /Mirrulations archive/ })).toBeChecked()
+  await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeVisible()
   await page.getByLabel('Record limit').fill('5')
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('5 of 5 sampled records')).toBeVisible()
   expect(state.api).toEqual([])
+})
+
+test('choosing Regulations.gov asks for a key, confirms it and loads from the API', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000)
+  await archive(context)
+  const api = await officialApi(context, comments(1, 5))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page, docket, { promiseIntegration: true })
+  test.skip(
+    !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
+    'This browser does not support JSPI acquisition.',
+  )
+  await page.getByRole('radio', { name: /Regulations.gov/ }).check()
+  await expect(page.getByText(/Each comment takes one request/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Load comments' })).toHaveCount(0)
+  expect(await overflows(page)).toBe(false)
+  await page.getByRole('button', { name: 'Connect API key', exact: true }).click()
+
+  const key = page.getByLabel('API key', { exact: true })
+  await expect(key).toBeFocused()
+  await key.fill('valid_key_for_fixture')
+  await expect(key).toHaveAttribute('type', 'password')
+  await page.getByRole('button', { name: 'Show key' }).click()
+  await expect(key).toHaveAttribute('type', 'text')
+  await page.getByRole('button', { name: 'Validate key' }).click()
+  const accepted = page.getByText(/Your key works and is connected/)
+  await expect(accepted).toBeVisible({ timeout: 45_000 })
+  await expect(accepted).toBeFocused()
+  // The key stays in the box, hidden again, and there is nothing left to validate.
+  await expect(key).toHaveValue('valid_key_for_fixture')
+  await expect(key).toHaveAttribute('type', 'password')
+  await expect(page.getByRole('button', { name: 'Validate key' })).toHaveCount(0)
+  expect(await overflows(page)).toBe(false)
+  const stored = () => page.evaluate(() => localStorage.getItem('public-comment-explorer.api-key.v1'))
+  expect(await stored()).toBeNull()
+  await page.getByLabel('Remember API key').check()
+  expect(await stored()).toBe('valid_key_for_fixture')
+  await page.getByLabel('Remember API key').uncheck()
+  expect(await stored()).toBeNull()
+  await key.fill('another_key_for_fixture')
+  await expect(page.getByText(/current key stays connected/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Validate key' })).toBeVisible()
+  await key.fill('valid_key_for_fixture')
+
+  await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeChecked()
+  await page.getByRole('button', { name: 'Load comments' }).click()
+  await expect(page.getByText('5 of 5 loaded records')).toBeVisible({ timeout: 45_000 })
+  await expect(page.getByText(/Loaded directly from Regulations.gov/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Check against Regulations.gov/ })).toHaveCount(0)
+  expect(api.requests).toBeGreaterThan(0)
 })
 
 test('a check is offered only with a key', async ({ page, context }) => {

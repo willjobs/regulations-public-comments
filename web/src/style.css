@@ -722,6 +722,42 @@ button.brand:hover:enabled {
 .hero-guide button {
   min-height: 36px;
 }
+.key-field {
+  display: grid;
+  flex: 0 1 26rem;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.key-field > div {
+  display: flex;
+  gap: 0.35rem;
+}
+.key-field input {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+.key-field button {
+  flex: none;
+  padding-inline: 0.65rem;
+}
+.key-field svg {
+  display: block;
+  width: 1.3rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.success {
+  width: fit-content;
+  margin-block: 0.75rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid #2f7d5b;
+  border-radius: 6px;
+  background: #e6f5ed;
+  color: #14482f;
+  font-weight: 600;
+}
 .hero-links {
   display: flex;
   flex-wrap: wrap;

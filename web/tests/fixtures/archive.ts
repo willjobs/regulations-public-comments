@@ -140,6 +140,8 @@ export async function officialApi(
     state.requests++
     const url = new URL(route.request().url())
     const json = (body: object) => route.fulfill({ headers: cors, json: body })
+    // The document that the package requests to test a key.
+    if (url.pathname === '/v4/documents/FDA-2009-N-0501-0012') return json({ data: {} })
     if (url.pathname === '/v4/documents') return json(page(documents))
     if (url.pathname === '/v4/comments') {
       state.commentLists++
