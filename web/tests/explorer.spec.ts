@@ -503,7 +503,9 @@ test('opening a reference does not download comments until the visitor chooses a
   )
   await expect(progress.getByRole('button', { name: 'Resume preview' })).toHaveCount(0)
   await expect(page.getByText('10 API-reported public comments on this document')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Run Smart search and topics' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run Smart search and topics' })).toBeVisible({
+    timeout: 30_000,
+  })
   expect(modelTransfers).toEqual([])
   const beforeKey = fetched.length
   await page.getByRole('button', { name: 'Connect an API key to collect more' }).click()

@@ -248,7 +248,18 @@ export const adapter = {
     },
   ) {
     const client = acquisitionWorker()
+    // Nothing runs in the worker while a question is open, so stopping there can leave it ready.
+    let asking = false
+    const ask = async (question: CheckQuestion) => {
+      asking = true
+      try {
+        return await confirm(question)
+      } finally {
+        asking = false
+      }
+    }
     const cancel = () => {
+      if (asking) return
       if (acquisition === client) closeAcquisition()
       else client.close()
     }
@@ -274,7 +285,7 @@ export const adapter = {
               : progress.archived
           const requests = documents + page.unresolved + Math.floor(comments / headersPerPage)
           if (requests > listingRequestsUnasked) {
-            await confirm({ kind: 'listing', requests, documents })
+            await ask({ kind: 'listing', requests, documents })
             signal.throwIfAborted()
           }
         } else {
@@ -294,7 +305,7 @@ export const adapter = {
       const removals = plan.removed.length + plan.withdrawn.length
       const many = manyRemovals(removals, saved.size)
       if (many || items.length > detailRequestsUnasked) {
-        const choice = await confirm({
+        const choice = await ask({
           kind: 'changes',
           requests: items.length,
           removed: plan.removed.length,
@@ -325,7 +336,8 @@ export const adapter = {
         new Date().toLocaleDateString('en-CA'),
       )
     } catch (error) {
-      if (acquisition === client) closeAcquisition()
+      // Keep a working worker, so that a retry does not wait for Python to start again.
+      await client.run('closeCollection', null).catch(() => {})
       signal.throwIfAborted()
       throw error
     } finally {
