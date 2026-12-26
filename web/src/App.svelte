@@ -166,6 +166,9 @@
   let navigationReady = $state(false)
   let localDatasetId = $state('')
   let lastNavigation = ''
+  let openAtTop = false
+  // Where the visitor was on the home page, to return to with Back.
+  let homeScroll = $state<number>()
   let activeCollection = $state.raw<Collection>()
   let pendingLink = $state.raw<{ params: URLSearchParams; spec: CollectionSpec }>()
   let checkingCollectionCache = $state(false)
@@ -556,7 +559,17 @@
     observedUrl = location.href
     lastNavigation = navigationKey
     shareStatus = ''
+    // Scrolling after the new history entry exists keeps the home page's own position.
+    if (openAtTop) window.scrollTo(0, 0)
+    openAtTop = false
   })
+
+  /** Call before an analysis replaces the home page. A loading message can shift the page after a click. */
+  function leaveHome(position = window.scrollY) {
+    if (dataset) return
+    history.replaceState({ ...history.state, homeScroll: position }, '')
+    openAtTop = true
+  }
 
   function restoreSelection(params: URLSearchParams) {
     if (!dataset) return
@@ -641,6 +654,7 @@
     observedUrl = url.href
     const params = url.searchParams
     const local = history.state?.explorer
+    homeScroll = history.state?.homeScroll
     importLink = undefined
     if (params.has('format') && params.get('format') !== '1') {
       home()
@@ -674,7 +688,7 @@
         else entryError = 'This imported collection link is invalid.'
       }
     } else if (params.get('data') === 'example') {
-      if (dataset?.origin !== 'synthetic') openExample()
+      if (dataset?.origin !== 'synthetic') openExample(true)
       restoreSelection(params)
     } else if (params.get('data') === 'snapshot') {
       if (dataset?.origin === 'snapshot' && featuredId === (params.get('featured') ?? undefined))
@@ -1269,7 +1283,8 @@
     view = 'Overview'
   }
 
-  function openExample() {
+  function openExample(fromLink = false) {
+    if (!fromLink) leaveHome()
     abandonCollection()
     request = undefined
     issue = ''
@@ -1280,6 +1295,7 @@
 
   async function openSnapshot(link?: URLSearchParams, selectedId = link?.get('featured') ?? undefined) {
     if (snapshotController) return
+    const position = window.scrollY
     const controller = new AbortController()
     snapshotController = controller
     snapshotLoading = true
@@ -1291,6 +1307,7 @@
       if (selectedId && !item) throw new Error('Featured analysis unavailable')
       const loaded = await loadPublishedSnapshot(item, controller.signal)
       if (controller.signal.aborted) return
+      if (!link) leaveHome(position)
       abandonCollection()
       request = undefined
       issue = ''
@@ -1346,6 +1363,7 @@
 
   function goHome() {
     menuOpen = false
+    homeScroll = undefined
     importLink = undefined
     if (missingImport || (!dataset && new URLSearchParams(location.search).has('data'))) {
       history.pushState(null, '', selectionUrl(new URLSearchParams()))
@@ -2216,7 +2234,7 @@
       </p>
       <div class="hero-links">
         <button class="link" onclick={() => fileInput.click()}>Import data</button>
-        {#if !sample}<button class="link" onclick={openExample}>Try a sample</button>{/if}
+        {#if !sample}<button class="link" onclick={() => openExample()}>Try a sample</button>{/if}
       </div>
       {#if importLink}
         <p class="notice" role="status">Import the matching CSV or JSON file to open this shared view.</p>
@@ -2316,7 +2334,7 @@
         </div>
         <div class="featured-details">
           <p>{sample.records.length} fictional comments · No API key needed</p>
-          <button class="primary" onclick={openExample}>Open example</button>
+          <button class="primary" onclick={() => openExample()}>Open example</button>
         </div>
         <ActivityPreview
           records={sample.records}
@@ -2336,6 +2354,7 @@
         document.getElementById('find-regulation')?.scrollIntoView()
       }}
       bind:showSyntheticExample
+      returnTo={homeScroll}
       busy={busy || snapshotLoading}
     />
   {/if}
