@@ -22,11 +22,14 @@
     load,
     busy,
     showSyntheticExample = $bindable(false),
+    returnTo,
   }: {
     open: (id?: string) => void
     load: (id: string) => void
     busy: boolean
     showSyntheticExample: boolean
+    /** The scroll position to restore once the page has its full height again. */
+    returnTo?: number
   } = $props()
   const categoryKeys = Object.keys(categories) as Category[]
   let category = $state<Category>()
@@ -43,6 +46,7 @@
   const firstShown = 8
   let filter = $state('')
   let showAll = $state(false)
+  let returned = false
   let found = $derived.by(() => {
     const words = filter.toLocaleLowerCase().split(/\s+/).filter(Boolean)
     return featured.filter((item) => {
@@ -136,6 +140,22 @@
         if (!controller.signal.aborted) featuredPending = false
       })
     return () => controller.abort()
+  })
+
+  // The browser restores the position before this content loads, when the page is still too short.
+  onMount(() => {
+    const stop = () => (returned = true)
+    const events = ['wheel', 'touchmove', 'keydown']
+    for (const event of events) window.addEventListener(event, stop, { passive: true, once: true })
+    return () => {
+      for (const event of events) window.removeEventListener(event, stop)
+    }
+  })
+  $effect(() => {
+    if (returned || returnTo === undefined || feedPending || featuredPending || leadPending) return
+    returned = true
+    const top = returnTo
+    void tick().then(() => window.scrollTo(0, top))
   })
 </script>
 

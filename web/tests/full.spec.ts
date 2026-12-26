@@ -119,3 +119,33 @@ test('the home page library shows eight analyses, filters them and reveals the r
   await expect(list.getByRole('link', { name: 'Fictional rule 8' })).toBeFocused()
   expect(downloads).toHaveLength(1)
 })
+
+for (const width of [390, 1280]) {
+  test(`an analysis opens at the top and Back returns to the same place at ${width} px`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width, height: 600 })
+    await publish(context, 11)
+    await page.goto('./')
+    const scrolled = () => page.evaluate(() => Math.round(window.scrollY))
+    const card = page.getByRole('list', { name: 'Published analyses' }).getByRole('link').first()
+    await card.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+    const before = await scrolled()
+    expect(before).toBeGreaterThan(200)
+
+    await card.click()
+    await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible()
+    await expect.poll(scrolled).toBe(0)
+
+    await page.goBack()
+    await expect(card).toBeVisible()
+    await expect.poll(scrolled).toBe(before)
+
+    await card.click()
+    await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible()
+    await page.getByRole('button', { name: 'Public Comment Explorer', exact: true }).click()
+    await expect(card).toBeVisible()
+    await expect.poll(scrolled).toBe(0)
+  })
+}
