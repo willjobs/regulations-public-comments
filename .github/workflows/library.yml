@@ -12,6 +12,8 @@ on:
       - scripts/library_text.py
       - scripts/library_topics.py
       - scripts/refresh_library.py
+      - src/regulations_public_comments/analytics/_words.py
+      - src/regulations_public_comments/analytics/word_baseline.json
   schedule:
     - cron: "17 2 * * 6"
   workflow_dispatch:

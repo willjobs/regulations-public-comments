@@ -206,10 +206,12 @@ read attachments.
 
 A stored analysis is reused while the docket's entry and archive listings (comments, attachments
 and the archive's extracted text) are unchanged, along with the library analysis, extraction,
-topic, duplicate and embedding model versions. Code and dependency
+topic, duplicate, standout word and embedding model versions. Code and dependency
 changes alone rebuild nothing. Bump `LIBRARY_ANALYSIS_VERSION` in `scripts/build_library.py`
 with any change to what the analysis or the screening of comments puts out, including one that a
-dependency upgrade brings. To rebuild without a version change, dispatch the workflow with
+dependency upgrade brings. Bump `WORDS_VERSION` in
+`src/regulations_public_comments/analytics/_words.py` with any change to how words are chosen or
+to the typical shares, which `scripts/build_word_baseline.py` writes. To rebuild without a version change, dispatch the workflow with
 **Ignore the stored library**.
 
 A first build of the 15 listed dockets, about 300,000 comments with 10,000 attachments, is estimated at

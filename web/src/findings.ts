@@ -1,7 +1,7 @@
-import type { CommentRecord, Message, PostedCounts, Topic } from './contracts'
+import type { CommentRecord, Message, PostedCounts, StandoutWord, Topic } from './contracts'
 import { postedNote, type SampleKind } from './coverage'
 import { excerpt } from './excerpt'
-import { percent, unassigned } from './selectors'
+import { dominantTexts, percent, textCount, unassigned, wholePercent } from './selectors'
 import { topicLabels } from './topic-labels'
 
 type Evidence =
@@ -10,13 +10,15 @@ type Evidence =
 
 export type Finding = {
   id: string
-  family: 'wording' | 'activity' | 'topics' | 'coverage'
+  family: 'wording' | 'words' | 'activity' | 'topics' | 'coverage'
   score: number
   text: string
-  method: string
+  method?: string
   evidence: Evidence
   action: string
   excerpt?: string
+  /** Terms to show as links to the comments that use them. */
+  words?: { term: string; query: string; share: number }[]
 }
 
 type Inputs = {
@@ -24,6 +26,8 @@ type Inputs = {
   index: Map<string, Message>
   topics?: Topic[]
   grouped: boolean
+  /** Words that stand out. Pass only for a whole collection, which they were chosen from. */
+  words?: StandoutWord[]
   postedEvidence: boolean
   reportedTotal?: number
   includesAttachmentText?: boolean
@@ -59,12 +63,25 @@ function leaders(counts: Map<string, number>) {
   return { max, keys }
 }
 
+export function wordsFinding(words: StandoutWord[], total: number): Finding {
+  return {
+    id: 'words',
+    family: 'words',
+    score: 78,
+    text: 'Words that stand out',
+    evidence: { kind: 'records' },
+    action: 'Read comments',
+    words: words.map(({ term, query, count }) => ({ term, query, share: wholePercent(count, total) })),
+  }
+}
+
 /** Summarize the exact analytical selection. Order and prose depend only on the input. */
 export function summarizeFindings({
   records,
   index,
   topics,
   grouped,
+  words,
   postedEvidence,
   reportedTotal,
   includesAttachmentText = false,
@@ -125,14 +142,19 @@ export function summarizeFindings({
     }
   }
 
-  if (inline >= 10 && repeated / inline >= 0.5) {
+  const dominant = words && dominantTexts([...groups.values()], inline)
+  if (words?.length && !dominant) candidates.push(wordsFinding(words, inline))
+
+  if (dominant || (inline >= 10 && repeated / inline >= 0.5)) {
     const largest = leaders(groups)
     const group = largest.keys.length === 1 ? largest.keys[0] : undefined
     candidates.push({
       id: 'repetition',
       family: 'wording',
       score: 80 + repeated / inline,
-      text: `${number.format(repeated)} of ${number.format(inline)} ${submissions} with ${textLabel} belong to repeated-wording groups.`,
+      text: dominant
+        ? `${wholePercent(dominant.matching, inline)}% of ${submissions} with ${textLabel} closely match ${textCount(dominant.texts)}.`
+        : `${number.format(repeated)} of ${number.format(inline)} ${submissions} with ${textLabel} belong to repeated-wording groups.`,
       method: `Counts each selected submission with ${textLabel} once. Similar wording alone cannot establish coordination or intent.`,
       evidence: group ? { kind: 'group', value: group } : { kind: 'groups' },
       action: group
@@ -142,7 +164,7 @@ export function summarizeFindings({
     })
   }
 
-  if (grouped && inline >= 10 && repeated >= 2 && repeated / inline < 0.5) {
+  if (grouped && !dominant && inline >= 10 && repeated >= 2 && repeated / inline < 0.5) {
     candidates.push({
       id: 'distinct-messages',
       family: 'wording',

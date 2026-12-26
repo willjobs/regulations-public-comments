@@ -74,6 +74,14 @@ export interface FullTopic {
 }
 
 /** Exact numbers over every comment on a document, when the loaded records are a sample of them. */
+/** A term that is common here and rare in other dockets, with the comments that use it. */
+export interface StandoutWord {
+  term: string
+  /** What to search for to find the term. */
+  query: string
+  count: number
+}
+
 export interface FullAnalysis {
   comments: number
   analyzed: number
@@ -87,6 +95,7 @@ export interface FullAnalysis {
   /** Attachments whose text was analyzed, and those that could not be read. */
   attachmentText?: { submissions: number; files: number; unreadable: number }
   groups: FullGroup[]
+  words?: StandoutWord[]
   topics: FullTopic[]
   unassigned: { submissions: number; messages: number }
   source: 'Mirrulations'
@@ -105,6 +114,7 @@ export interface Dataset {
   postedCounts?: PostedCounts
   records: CommentRecord[]
   messages: Message[]
+  words?: StandoutWord[]
   topics: Topic[]
   smartQueries: Record<string, string[]>
   origin: 'synthetic' | 'import' | 'live' | 'snapshot'
