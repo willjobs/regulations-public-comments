@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { neutral } from './colors'
   import type { CommentRecord, Dataset, Message } from './contracts'
   import { commentExcerpt, inMapArea, topicLabel, unassigned, type MapArea } from './selectors'
 
@@ -62,18 +63,18 @@
         (selectedArea && inMapArea(message.point, selectedArea))
       ctx.beginPath()
       ctx.arc(x, y, active ? radius + 2 : radius, 0, 2 * Math.PI)
-      ctx.fillStyle = colors.get(message.topic ?? unassigned) ?? '#788781'
+      ctx.fillStyle = colors.get(message.topic ?? unassigned) ?? neutral
       ctx.globalAlpha = selectedTopic && (message.topic ?? unassigned) !== selectedTopic ? 0.25 : 1
       ctx.fill()
       if (active) {
-        ctx.strokeStyle = '#213c38'
+        ctx.strokeStyle = '#2a1029'
         ctx.lineWidth = 2
         ctx.stroke()
       }
     }
     ctx.globalAlpha = 1
     if (area) {
-      ctx.strokeStyle = '#213c38'
+      ctx.strokeStyle = '#2a1029'
       ctx.strokeRect(area.x, area.y, area.endX - area.x, area.endY - area.y)
     }
   })

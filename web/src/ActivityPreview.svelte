@@ -63,7 +63,7 @@
     ctx.scale(ratio, ratio)
     const baseline = height - 6
     const step = width / bins.counts.length
-    ctx.strokeStyle = '#dad3c5'
+    ctx.strokeStyle = '#e3b488'
     for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
       const y = baseline - fraction * (baseline - 8)
       ctx.beginPath()
@@ -71,7 +71,7 @@
       ctx.lineTo(width, y)
       ctx.stroke()
     }
-    ctx.fillStyle = '#517953'
+    ctx.fillStyle = '#8c1d58'
     for (const [index, count] of bins.counts.entries()) {
       const bar = (count / bins.peak) * (baseline - 8)
       ctx.fillRect(index * step, baseline - bar, Math.max(1, step - 2), bar)

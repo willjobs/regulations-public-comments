@@ -163,7 +163,7 @@
         {leadCoverage}
         · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
       </p>
-      <p>{featuredLead?.insight ?? lead?.description}</p>
+      <p>{featuredLead?.insight.replaceAll("'", '’') ?? lead?.description}</p>
       {#if legacyLead}<p class="muted small">{legacyNote}</p>{/if}
       {#if leadQuote}
         <figure class="lead-quote">
@@ -215,7 +215,7 @@
           <p class="muted small">
             {item.agency} · {comments(item.sourceTotal ?? item.records)} · {item.date}
           </p>
-          <p class="small">{item.insight}</p>
+          <p class="small">{item.insight.replaceAll("'", '’')}</p>
         </li>
       {/each}
     </ul>

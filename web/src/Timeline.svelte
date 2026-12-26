@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { neutral, palette } from './colors'
   import { legacyNote, postedNote, sampleKind } from './coverage'
   import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
@@ -51,7 +52,6 @@
     startDate = selectedField === field ? start : ''
     endDate = selectedField === field ? end : ''
   })
-  const gray = '#788781'
   let sample = $derived(sampleKind(dataset))
   // An unfiltered random sample charts the exact published totals instead of its own records.
   let totals = $derived(
@@ -101,31 +101,31 @@
             label: topicLabel(dataset, topic.id),
             color: topic.color,
           })),
-          { id: unassigned, label: 'No clear topic', color: gray },
+          { id: unassigned, label: 'No clear topic', color: neutral },
         ]
       : breakdown === 'group' && grouped
         ? [
             ...groupLeaders.map((id, i) => ({
               id,
               label: `Group represented by ${id}`,
-              color: ['#286753', '#9b5229', '#475f92'][i],
+              color: palette[i],
             })),
-            { id: 'other', label: `Other ${textLabel}`, color: gray },
+            { id: 'other', label: `Other ${textLabel}`, color: neutral },
           ]
         : [
-            ...(grouped ? [{ id: 'repeat', label: 'Repeated-text group', color: '#286753' }] : []),
+            ...(grouped ? [{ id: 'repeat', label: 'Repeated-text group', color: palette[0] }] : []),
             {
               id: 'other',
               label: grouped
                 ? 'Outside repeated-text groups'
                 : textLabel[0].toUpperCase() + textLabel.slice(1),
-              color: gray,
+              color: neutral,
             },
           ]),
-    { id: 'missing', label: `No ${textLabel}`, color: '#c59b55' },
+    { id: 'missing', label: `No ${textLabel}`, color: '#d99a3d' },
   ])
   let legend = $derived(
-    totals ? [{ id: 'published', label: 'Published comments', color: '#286753' }] : recordLegend,
+    totals ? [{ id: 'published', label: 'Published comments', color: palette[0] }] : recordLegend,
   )
   let bins = $derived.by(() => {
     if (!dated.length) return []
