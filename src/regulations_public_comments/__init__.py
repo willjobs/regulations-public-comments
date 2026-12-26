@@ -10,11 +10,13 @@ from ._errors import (
     PaginationError,
     get_download_failure,
 )
+from ._mirror_downloader import MirrulationsDownloader
 from ._models import DownloadSummary, ExportRow, ResourceType
 from .downloader import CommentsDownloader
 
 __all__ = [
     "CommentsDownloader",
+    "MirrulationsDownloader",
     "DownloadSummary",
     "ExportRow",
     "DownloadFailure",

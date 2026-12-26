@@ -3,9 +3,24 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
+  import { archiveChanged, clearListings, listComments, unreadableCount, withoutLoaded } from './mirror'
+  import CheckPanel from './CheckPanel.svelte'
+  import SourceChoice from './SourceChoice.svelte'
+  import SuccessMessage from './SuccessMessage.svelte'
+  import { describeCheck, requestsPerHour } from './check'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
-  import type { Collection, CommentRecord, Dataset, Message, Source, Stage } from './contracts'
+  import type {
+    AdapterEvent,
+    Collection,
+    CommentRecord,
+    Dataset,
+    Message,
+    MirrorProgress,
+    OfficialCheck,
+    Source,
+    Stage,
+  } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
   import DocketSummary from './DocketSummary.svelte'
@@ -69,6 +84,10 @@
   const dayMs = 86_400_000
   const keyName = 'public-comment-explorer.api-key.v1'
   const pageSize = 10
+  // Measured in Chromium against the public archive.
+  const filesPerSecond = 40
+  const browserLimit = 100_000
+  const loadStep = 500
   // Fewer examples open under a topic row, so later topics stay within reach.
   const inlineExamples = 3
   const stages: Record<Stage, string> = {
@@ -136,6 +155,21 @@
   let key = $state('')
   let storeIssue = $state('')
   let needsConfirm = $state(false)
+  let confirmVia = $state<'api' | 'mirror'>('api')
+  // Where to load from when the archive has the regulation.
+  let loadFrom = $state<'api' | 'mirror'>('mirror')
+  // What the archive knows about the resolved reference. It applies only while `id` matches.
+  let archive = $state.raw<{
+    id: string
+    status: 'found' | 'missing' | 'failed'
+    count?: number
+    files?: number
+    updated?: string
+  }>()
+  let archiveController: AbortController | undefined
+  let mirrorProgress = $state.raw<MirrorProgress>()
+  let checkRunning = $state(false)
+  let runningVia: 'api' | 'mirror' = 'api'
   let entryError = $state('')
   let controller: AbortController | undefined
   let busy = $state(false)
@@ -148,6 +182,13 @@
   let exportIssue = $state('')
   let keyOpen = $state(false)
   let keyDraft = $state('')
+  let keyShown = $state(false)
+  let keyAccepted = $state(false)
+  let keyStatus = $state<HTMLParagraphElement>()
+  let keyToggle: HTMLButtonElement
+  let keyClose = $state<HTMLButtonElement>()
+  // The check whose result is shown as a passing message. Later it is under About this dataset.
+  let newCheck = $state.raw<OfficialCheck>()
   let remember = $state(false)
   let connection = $state(false)
   let checking = $state(false)
@@ -198,6 +239,7 @@
     if (storedKey === 'DEMO_KEY') localStorage.removeItem(keyName)
     else {
       key = storedKey
+      keyDraft = storedKey
       connection = !!storedKey
       remember = !!storedKey
     }
@@ -207,9 +249,18 @@
 
   let records = $derived(dataset?.records ?? [])
   let hasPersonalKey = $derived(!!key && key !== 'DEMO_KEY')
+  let archiveStatus = $derived(source && archive?.id === source.id ? archive : undefined)
+  // A shared link names its own source, so the archive is offered before the lookup returns.
+  let mirrorOffered = $derived(
+    !!source &&
+      (archiveStatus
+        ? archiveStatus.status === 'found' && archiveStatus.count !== 0
+        : pendingLink?.spec.via === 'mirror'),
+  )
   let previewLimit = $derived(pendingLink ? (limit ?? 0) : demoLimit)
   let canPreview = $derived(
     !hasPersonalKey &&
+      !mirrorOffered &&
       !latestScope &&
       Number.isInteger(previewLimit) &&
       previewLimit >= 1 &&
@@ -731,6 +782,7 @@
 
   async function openCollectionLink(link: NonNullable<typeof pendingLink>) {
     pendingLink = link
+    loadFrom = 'mirror'
     source = link.spec.source
     input = source.id
     scope = link.spec.scope
@@ -739,6 +791,8 @@
     needsConfirm = false
     entryError = ''
     checkingCollectionCache = true
+    archive = undefined
+    archiveController?.abort()
     try {
       const saved = await loadCheckpoint((request) => sameCollection(request, link.spec))
       if (pendingLink !== link || !saved) return
@@ -752,19 +806,80 @@
       // A fresh download is still available when browser storage is inaccessible.
     } finally {
       if (pendingLink === link || !pendingLink) checkingCollectionCache = false
+      if (pendingLink === link && link.spec.via === 'mirror') void describeArchive(link.spec.source)
     }
+  }
+
+  /** Get the title and comment count of a shared archive link. */
+  async function describeArchive(reference: Source) {
+    const generation = resolveGeneration
+    try {
+      const found = await adapter.lookupMirror(reference)
+      if (generation !== resolveGeneration || source?.id !== reference.id) return
+      if (found) {
+        source = found
+        archive = { id: found.id, status: 'found' }
+        void countArchive(found)
+      } else archive = { id: reference.id, status: 'missing' }
+    } catch {
+      if (generation === resolveGeneration && source?.id === reference.id)
+        archive = { id: reference.id, status: 'failed' }
+    }
+  }
+
+  async function countArchive(found: Source) {
+    archiveController?.abort()
+    const controller = new AbortController()
+    archiveController = controller
+    try {
+      const listing = await listComments(found.docket, { signal: controller.signal })
+      if (controller.signal.aborted || archive?.id !== found.id) return
+      archive = {
+        id: found.id,
+        status: 'found',
+        count: listing.groups.size,
+        files: listing.reads,
+        updated: listing.updated,
+      }
+    } catch {
+      // Loading lists the archive again and reports any failure.
+    }
+  }
+
+  /** Files to fetch for this many comments. Some comments have several copies. */
+  function filesFor(comments: number) {
+    const { count, files } = archiveStatus ?? {}
+    return count && files ? Math.ceil((Math.min(comments, count) * files) / count) : comments
+  }
+
+  /** Files left to read in the archive, at the rate seen so far. */
+  function remainingFiles({ archived, checked, files }: MirrorProgress) {
+    return Math.ceil((archived - checked) * (checked ? Math.max(1, files / checked) : 1))
+  }
+
+  function loadTime(files: number) {
+    const seconds = Math.max(1, Math.ceil(files / filesPerSecond))
+    if (seconds < 90) return `about ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+    return `about ${Math.round(seconds / 60).toLocaleString()} minutes`
   }
 
   function restoreCheckpoint(saved: Checkpoint & { rows: RawRow[] }, params?: URLSearchParams) {
     localDatasetId = crypto.randomUUID()
     request = saved.request
+    mirrorProgress = saved.mirror
     persist = true
     liveRows = new Map(saved.rows.map((row) => [row.commentId, row]))
     collected = saved.rows.length
     expected = saved.expected ?? 0
     if (collected || saved.complete) {
       activeCollection = saved.request
-      dataset = collectionDataset(saved.request, saved.rows, !saved.complete || !!saved.issue, saved.expected)
+      dataset = collectionDataset(
+        saved.request,
+        saved.rows,
+        !saved.complete || (!!saved.issue && !saved.mirror),
+        saved.expected,
+        saved.mirror,
+      )
       stage = 'loaded'
       if (params) restoreSelection(params)
     }
@@ -1043,6 +1158,16 @@
     void focusHeading('api-key')
   }
 
+  async function closeConnection() {
+    keyOpen = false
+    keyShown = false
+    keyAccepted = false
+    await tick()
+    // On a narrow screen the button that opened this is inside the closed menu.
+    const opener = keyToggle.getClientRects().length ? keyToggle : menuToggle
+    opener.focus()
+  }
+
   async function clearLocalData() {
     if (busy) return
     try {
@@ -1129,6 +1254,8 @@
   onDestroy(() => {
     snapshotController?.abort()
     freshnessController?.abort()
+    archiveController?.abort()
+    clearListings()
     clearTimeout(queryTimer)
     cancelImport()
     closeAnalysis()
@@ -1382,6 +1509,7 @@
 
   function home() {
     resolveGeneration++
+    archiveController?.abort()
     resolving = false
     topicQuery = undefined
     source = undefined
@@ -1414,13 +1542,19 @@
   }
 
   async function prepareFullDocument(url: string) {
+    loadFrom = 'mirror'
     if (dataset) {
       source = { ...adapter.resolve(url), officialSummary: dataset.officialSummary }
       scope = 'document'
       latestScope = true
-      limit = 100000
+      limit = browserLimit
       since = ''
       needsConfirm = true
+      confirmVia = 'api'
+      // The archive needs no key, so look there first.
+      archive = undefined
+      resolveGeneration++
+      void describeArchive(source)
       return
     }
     input = url
@@ -1441,6 +1575,7 @@
 
   async function resolve() {
     const generation = ++resolveGeneration
+    loadFrom = 'mirror'
     entryError = ''
     needsConfirm = false
     topicQuery = undefined
@@ -1461,10 +1596,23 @@
         await openSnapshot(undefined, match.id)
         return
       }
-      const resolved = await adapter.lookup(reference, key || 'DEMO_KEY')
+      // The archive needs no key. The official API is asked only when the archive cannot help.
+      archive = undefined
+      let resolved: Source | undefined
+      let status: 'found' | 'missing' | 'failed' = 'missing'
+      try {
+        resolved = await adapter.lookupMirror(reference)
+        if (resolved) status = 'found'
+      } catch {
+        status = 'failed'
+      }
+      if (generation !== resolveGeneration) return
+      resolved ??= await adapter.lookup(reference, key || 'DEMO_KEY')
       if (generation !== resolveGeneration) return
       source = resolved
       scope = latestScope && resolved.kind === 'document' ? 'document' : 'docket'
+      archive = { id: resolved.id, status }
+      if (status === 'found') void countArchive(resolved)
     } catch (error) {
       if (generation !== resolveGeneration) return
       source = undefined
@@ -1515,6 +1663,19 @@
     const attempt = { ...previous, id: collection.id, at: Date.now() }
     try {
       localStorage.setItem(freshnessKey, JSON.stringify(attempt))
+      // The archive needs no key. It is compared with the listing read at load time.
+      if (collection.via === 'mirror') {
+        const changed = await archiveChanged(
+          collection.source.docket,
+          mirrorProgress ?? {},
+          collection.startedAt,
+          run.signal,
+        )
+        if (run.signal.aborted || activeCollection?.id !== collection.id) return
+        updatesAvailable ||= changed
+        localStorage.setItem(freshnessKey, JSON.stringify({ ...attempt, available: updatesAvailable }))
+        return
+      }
       const fresh = await adapter.freshness(collection, key || 'DEMO_KEY', run.signal)
       if (run.signal.aborted || activeCollection?.id !== collection.id) return
       const counts = fresh.counts ? JSON.stringify(fresh.counts) : undefined
@@ -1544,7 +1705,8 @@
     const previous = activeCollection
     if (!previous || busy) return
     refreshIssue = ''
-    if (!key || key === 'DEMO_KEY') {
+    const fromMirror = previous.via === 'mirror'
+    if (!fromMirror && (!key || key === 'DEMO_KEY')) {
       refreshFor = previous.id
       keyOpen = true
       void focusHeading('api-key')
@@ -1562,55 +1724,47 @@
     const rows = new Map<string, RawRow>()
     const run = new AbortController()
     controller = run
+    runningVia = fromMirror ? 'mirror' : 'api'
     busy = true
     activity = 'Refreshing comments'
     refreshStatus = 'Refreshing comments…'
     try {
-      const result = await adapter.collect(
-        replacement,
-        key,
-        rows,
-        run.signal,
-        (event) => {
-          if (controller === run && event.type === 'progress')
-            refreshStatus = `Refreshing comments… ${event.collected.toLocaleString()} downloaded.`
-        },
-        { publishDataset: false },
-      )
+      const report = (event: AdapterEvent) => {
+        if (controller === run && event.type === 'progress')
+          refreshStatus = `Refreshing comments… ${event.collected.toLocaleString()} downloaded.`
+      }
+      const result = fromMirror
+        ? await adapter.collectMirror(replacement, rows, run.signal, report, {
+            publishDataset: false,
+            fresh: true,
+          })
+        : await adapter.collect(replacement, key, rows, run.signal, report, { publishDataset: false })
       if (controller !== run) return
-      if (run.signal.aborted || !result.complete || result.missing)
+      // A few unreadable archive files must not block every later refresh.
+      if (run.signal.aborted || !result.complete || (result.missing && !fromMirror))
         throw new Error(result.issue || 'Refresh paused.')
       const { expected: refreshExpected, issue: collectionIssue } = result
+      const refreshedMirror = 'mirror' in result ? (result.mirror as MirrorProgress) : undefined
       const next = { ...replacement, persist: !!savedId }
       const refreshedRows = [...rows.values()]
       if (savedId) {
         savingRefresh = true
         refreshStatus = 'Saving refreshed comments…'
         await saveCheckpoint(
-          { request: next, complete: true, expected: refreshExpected, issue: collectionIssue },
+          {
+            request: next,
+            complete: true,
+            expected: refreshExpected,
+            issue: collectionIssue,
+            mirror: refreshedMirror,
+          },
           refreshedRows,
           'replace',
           { replaceId: savedId },
         )
       }
       if (controller !== run) return
-      const params = new SvelteURLSearchParams(navigation)
-      if (dataset) params.set('version', datasetVersion(dataset))
-      request = undefined
-      activeCollection = next
-      liveRows = rows
-      collected = rows.size
-      expected = refreshExpected ?? 0
-      dataset = collectionDataset(next, refreshedRows, !!collectionIssue, refreshExpected)
-      stage = 'loaded'
-      issue = collectionIssue ?? ''
-      updatesAvailable = false
-      restoreSelection(params)
-      const refreshed = new SvelteURLSearchParams(navigation)
-      refreshed.set('version', datasetVersion(dataset))
-      history.replaceState(history.state, '', selectionUrl(refreshed))
-      observedUrl = location.href
-      lastNavigation = navigationKey
+      showReplacement(next, rows, collectionIssue, refreshExpected, refreshedMirror)
       refreshStatus = 'Comments refreshed.'
       void analyze()
     } catch (error) {
@@ -1627,13 +1781,84 @@
     }
   }
 
-  async function collect(resume = false, preview = false) {
+  /** Show a new set of rows for the open collection and keep the visitor's selections. */
+  function showReplacement(
+    next: Collection,
+    rows: Map<string, RawRow>,
+    reason: string | undefined,
+    total: number | undefined,
+    mirror: MirrorProgress | undefined,
+  ) {
+    const params = new SvelteURLSearchParams(navigation)
+    if (dataset) params.set('version', datasetVersion(dataset))
+    request = undefined
+    activeCollection = next
+    liveRows = rows
+    collected = rows.size
+    expected = total ?? 0
+    mirrorProgress = mirror
+    dataset = collectionDataset(next, [...rows.values()], !!reason && !mirror, total, mirror)
+    stage = 'loaded'
+    issue = reason ?? ''
+    updatesAvailable = false
+    restoreSelection(params)
+    const replaced = new SvelteURLSearchParams(navigation)
+    replaced.set('version', datasetVersion(dataset))
+    history.replaceState(history.state, '', selectionUrl(replaced))
+    observedUrl = location.href
+    lastNavigation = navigationKey
+  }
+
+  /** Keep the result of a check against the official API. The collection changes only if it saves. */
+  async function applyCheck(checked: RawRow[], check: OfficialCheck) {
+    const collection = activeCollection
+    if (!collection || !mirrorProgress) return
+    const rows = new Map(checked.map((row) => [row.commentId, row]))
+    const mirror = { ...withoutLoaded(mirrorProgress, rows), verified: check }
+    const reason =
+      mirror.checked < mirror.archived
+        ? `These comments are a random sample of ${collection.scope === 'document' ? "this document's comments" : 'the archive'}.`
+        : undefined
+    if (dataset?.checkpointId)
+      await saveCheckpoint(
+        { request: collection, complete: true, issue: reason, mirror },
+        checked,
+        'replace',
+        { replaceId: collection.id },
+      )
+    if (activeCollection !== collection) return
+    const selected = analysisSelectionKeys.some((name) => navigation.has(name))
+    showReplacement(collection, rows, reason, undefined, mirror)
+    newCheck = check
+    // The check is expected to change the records. Warn only when it cleared a selection.
+    if (!selected) restoreIssue = ''
+    void analyze()
+  }
+
+  /** Continue a sample from where it stopped, without reading loaded comments again. */
+  function loadMore(all: boolean) {
+    const collection = activeCollection
+    if (!collection || !mirrorProgress || busy || checkRunning) return
+    const wanted = all ? mirrorProgress.archived : Math.max(collection.limit, records.length) + loadStep
+    // A cleared saved copy stays cleared.
+    request = { ...collection, persist: !!dataset?.checkpointId, limit: Math.min(browserLimit, wanted) }
+    pendingLink = undefined
+    refreshStatus = ''
+    // Added rows come from the archive, so an earlier check now covers only some of the collection.
+    const { verified } = mirrorProgress
+    mirrorProgress = { ...mirrorProgress, verified: verified && { ...verified, beforeMore: true } }
+    void collect(true)
+    // The button goes away while loading, so move focus to the progress and its pause button.
+    void focusHeading('collection-progress')
+  }
+
+  async function collect(resume = false, preview = false, via: 'api' | 'mirror' = 'api', confirmed = false) {
     if (busy || checkingCollectionCache) return
     const link = pendingLink
     const preserveSnapshot = dataset?.origin === 'snapshot' && latestScope
     if (!resume) {
       if (!source) return
-      if (preview ? !canPreview : !hasPersonalKey) {
+      if (via === 'api' && (preview ? !canPreview : !hasPersonalKey)) {
         connectPersonalKey()
         return
       }
@@ -1645,8 +1870,9 @@
         recordLimit > 100000
       )
         return
-      if (recordLimit > 500 && !needsConfirm) {
+      if (!confirmed && recordLimit > 500 && (!needsConfirm || confirmVia !== via)) {
         needsConfirm = true
+        confirmVia = via
         return
       }
       request = {
@@ -1658,6 +1884,7 @@
         persist,
         startedAt: new Date().toISOString(),
         ...(preview ? { preview: true } : {}),
+        ...(via === 'mirror' ? { via } : {}),
       }
       if (!preserveSnapshot) {
         reset()
@@ -1665,6 +1892,7 @@
         stage = undefined
       }
       pendingLink = link
+      mirrorProgress = undefined
       liveRows = new Map()
       collected = 0
       expected = 0
@@ -1672,37 +1900,43 @@
     }
     const current = request
     if (!current) return
-    if (!current.preview && !hasPersonalKey) {
+    const fromMirror = current.via === 'mirror'
+    if (!current.preview && !fromMirror && !hasPersonalKey) {
       connectPersonalKey()
       return
     }
     closeAnalysis()
     const run = new AbortController()
     controller = run
+    runningVia = fromMirror ? 'mirror' : 'api'
     issue = ''
     entryError = ''
     busy = true
     activity = 'Preparing collection'
     try {
-      const result = await adapter.collect(
-        current,
-        current.preview ? 'DEMO_KEY' : key,
-        liveRows,
-        run.signal,
-        (event) => {
-          if (controller !== run) return
-          if (event.type === 'stage') {
-            activeCollection = current
-            dataset = event.dataset
-            stage = event.stage
-          } else if (event.type === 'progress') {
-            collected = event.collected
-            expected = event.expected ?? 0
-          } else if (event.type === 'activity') activity = event.message
-          else issue = event.reason
-        },
-        { resume, publishDataset: !preserveSnapshot },
-      )
+      const update = (event: AdapterEvent) => {
+        if (controller !== run) return
+        if (event.type === 'stage') {
+          activeCollection = current
+          dataset = event.dataset
+          stage = event.stage
+        } else if (event.type === 'progress') {
+          collected = event.collected
+          expected = event.expected ?? 0
+          if (event.mirror) mirrorProgress = event.mirror
+        } else if (event.type === 'activity') activity = event.message
+        else issue = event.reason
+      }
+      const result = fromMirror
+        ? await adapter.collectMirror(current, liveRows, run.signal, update, {
+            resume,
+            progress: mirrorProgress,
+            publishDataset: !preserveSnapshot,
+          })
+        : await adapter.collect(current, current.preview ? 'DEMO_KEY' : key, liveRows, run.signal, update, {
+            resume,
+            publishDataset: !preserveSnapshot,
+          })
       if (controller === run) {
         if (current.persist) hasCheckpoint = true
         if (result.complete) {
@@ -1710,7 +1944,15 @@
           if (preserveSnapshot) {
             reset()
             activeCollection = current
-            dataset = collectionDataset(current, [...liveRows.values()], !!result.issue, result.expected)
+            const mirror = 'mirror' in result ? (result.mirror as MirrorProgress) : undefined
+            mirrorProgress = mirror
+            dataset = collectionDataset(
+              current,
+              [...liveRows.values()],
+              !!result.issue && !mirror,
+              result.expected,
+              mirror,
+            )
             stage = 'loaded'
           }
         }
@@ -1810,9 +2052,21 @@
       if (busy || resolving) stopUsingKey()
     }
     key = candidate
-    keyDraft = ''
+    keyDraft = candidate
+    keyShown = false
+    keyAccepted = true
     connection = true
     if (refreshFor && activeCollection?.id === refreshFor) void refreshCollection()
+    rememberKey()
+    // The validate button goes away, so move focus from it to the result.
+    await tick()
+    if (document.activeElement === document.body) keyStatus?.focus()
+  }
+
+  /** Store or forget the connected key, following the checkbox. */
+  function rememberKey() {
+    if (!connection) return
+    keyIssue = ''
     try {
       if (remember) localStorage.setItem(keyName, key)
       else localStorage.removeItem(keyName)
@@ -1823,7 +2077,8 @@
 
   function stopUsingKey() {
     freshnessController?.abort()
-    stop()
+    // Loading from the archive uses no key.
+    if (runningVia !== 'mirror') stop()
     closeAcquisition()
     resolveGeneration++
     resolving = false
@@ -1837,6 +2092,8 @@
     refreshFor = ''
     key = ''
     keyDraft = ''
+    keyShown = false
+    keyAccepted = false
     keyIssue = ''
     try {
       localStorage.removeItem(keyName)
@@ -2026,10 +2283,13 @@
       <a href="./docs/" aria-label="About and documentation">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
+        bind:this={keyToggle}
         aria-expanded={keyOpen}
         onclick={() => {
           menuOpen = false
           keyOpen = !keyOpen
+          keyShown = false
+          keyAccepted = false
         }}
       >
         <span class={['status-dot', { connected: connection }]}></span>{connection
@@ -2067,11 +2327,17 @@
     <p>
       Type a topic into the box on the home page, or paste a docket or document URL or ID. You can also use
       <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">Regulations.gov search</a>.
-      You can preview up to {demoLimit} comments without a key.
+      Comments load without a key from the
+      <a href="https://registry.opendata.aws/mirrulations/" target="_blank" rel="noopener">
+        Mirrulations archive
+      </a>, a public copy of Regulations.gov. The archive can lag behind Regulations.gov, so it may miss new
+      comments or still show ones that were changed or withdrawn since. If the archive lacks a docket, you can
+      preview up to {demoLimit} comments without a key.
     </p>
-    <h3>Collecting more comments</h3>
+    <h3>Checking against Regulations.gov</h3>
     <p>
-      Larger collections need your own
+      Regulations.gov is the official source. To check a loaded collection against it, or to collect from it
+      directly, you need your own
       <a href="https://open.gsa.gov/api/regulationsgov/#getting-started" target="_blank" rel="noopener">
         free Regulations.gov API key
       </a>.
@@ -2118,10 +2384,15 @@
   />
   {#if keyOpen}
     <section class="connection" aria-label="API connection">
-      <h2>API connection</h2>
-      <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
-      {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
-      <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
+      <div class="connection-head">
+        <h2>API connection</h2>
+        <button type="button" bind:this={keyClose} onclick={() => void closeConnection()}>Close</button>
+      </div>
+      {#if !connection}
+        <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
+        {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
+        <p><a href="https://open.gsa.gov/api/regulationsgov/">Get a key from GSA</a></p>
+      {/if}
       <form
         class="controls"
         onsubmit={(event) => {
@@ -2129,18 +2400,62 @@
           void validate()
         }}
       >
-        <label>
-          API key <input id="api-key" type="password" bind:value={keyDraft} autocomplete="off" required />
-        </label>
+        <div class="key-field">
+          <label for="api-key">API key</label>
+          <div>
+            <input
+              id="api-key"
+              type={keyShown ? 'text' : 'password'}
+              value={keyDraft}
+              oninput={(event) => (keyDraft = event.currentTarget.value)}
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            />
+            <button
+              type="button"
+              aria-label={keyShown ? 'Hide key' : 'Show key'}
+              title={keyShown ? 'Hide key' : 'Show key'}
+              onclick={() => (keyShown = !keyShown)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+                {#if keyShown}<path d="m4 4 16 16" />{/if}
+              </svg>
+            </button>
+          </div>
+        </div>
         <label class="check">
-          <input type="checkbox" bind:checked={remember} /> Remember API key on this device
+          <input type="checkbox" bind:checked={remember} onchange={rememberKey} /> Remember API key on this device
         </label>
-        <button disabled={checking} class="primary">
-          {#if checking}<LoadingIndicator />{/if}
-          {checking ? 'Checking…' : connection ? 'Change key' : 'Validate key'}
-        </button>
+        {#if !connection || checking || keyDraft.trim() !== key}
+          <button disabled={checking} class="primary">
+            {#if checking}<LoadingIndicator />{/if}
+            {checking ? 'Checking…' : 'Validate key'}
+          </button>
+        {/if}
         {#if connection}<button type="button" onclick={disconnect}>Disconnect</button>{/if}
       </form>
+      <div role="status">
+        {#if connection && !checking && !keyIssue}
+          {#if keyDraft.trim() !== key}
+            <p class="muted">Your current key stays connected until you validate the new one.</p>
+          {:else if keyAccepted}
+            <SuccessMessage
+              bind:element={keyStatus}
+              ondone={() => {
+                // Focus must not be lost with the message.
+                if (document.activeElement === keyStatus) keyClose?.focus()
+                keyAccepted = false
+              }}
+            >
+              Your key works and is connected. You can now load comments from Regulations.gov.
+            </SuccessMessage>
+          {/if}
+        {/if}
+      </div>
       {#if keyIssue}<p role="alert" class="notice">{keyIssue}</p>{/if}
     </section>
   {/if}
@@ -2251,7 +2566,41 @@
           <h3>{source.title}</h3>
           <p><a href={source.url}>Open official {source.kind}</a></p>
           {#if source.officialSummary}<DocketSummary summary={source.officialSummary} />{/if}
-          {#if !hasPersonalKey}<p class="muted">
+          {#if mirrorOffered}<SourceChoice bind:value={loadFrom} disabled={busy} />{/if}
+          {#if mirrorOffered && loadFrom === 'api'}
+            <p class="muted" role="status">
+              Regulations.gov has the most current comments but is slower. Each comment takes one request, and
+              a key allows about {requestsPerHour.toLocaleString()} an hour.
+              {#if !latestScope}A limited load takes the first comments listed. It is not a random sample.{/if}
+            </p>
+          {:else if mirrorOffered}
+            {const total = $derived(archiveStatus?.count)}
+            {const wanted = $derived(typeof limit === 'number' ? limit : 0)}
+            <p class="muted" role="status">
+              The Mirrulations archive, a public copy of Regulations.gov, has
+              {total === undefined
+                ? 'this regulation.'
+                : `${total.toLocaleString()} ${total === 1 ? 'comment' : 'comments'} in this docket${archiveStatus?.updated ? ` (archive last updated ${archiveStatus.updated})` : ''}.`}
+              No key is needed.
+              {#if latestScope}
+                All comments on this document will load.
+              {:else if total !== undefined && scope === 'document'}
+                A partial load is a random sample of this document's comments.
+              {:else if total !== undefined && total <= wanted}
+                {since ? 'Every comment posted on or after that date will load.' : 'All of them will load.'}
+              {:else if total !== undefined}
+                This loads a random sample of up to {wanted.toLocaleString()}.
+              {/if}
+            </p>
+          {:else if archiveStatus}
+            <p class="muted" role="status">
+              {archiveStatus.status === 'failed'
+                ? 'The Mirrulations archive could not be reached.'
+                : 'The Mirrulations archive has no comments for this regulation.'}
+              You can collect from Regulations.gov.
+            </p>
+          {/if}
+          {#if !hasPersonalKey && !mirrorOffered}<p class="muted">
               {canPreview
                 ? `Preview up to ${previewLimit} comments without a key. The request limit may give you fewer.`
                 : 'This collection requires a personal Regulations.gov API key.'}
@@ -2259,76 +2608,119 @@
           <form
             onsubmit={(event) => {
               event.preventDefault()
-              if (hasPersonalKey) void collect()
+              if (mirrorOffered && loadFrom === 'mirror') void collect(false, false, 'mirror')
+              else if (hasPersonalKey) void collect()
             }}
           >
-            <div class="controls">
-              <label>
-                Collection scope <select
-                  disabled={latestScope}
-                  bind:value={scope}
-                  onchange={() => (needsConfirm = false)}
-                >
-                  <option value="docket">Whole docket</option>{#if source.kind === 'document'}<option
-                      value="document"
-                    >
-                      This document
-                    </option>{/if}
-                </select>
-              </label>
-              {#if !latestScope && (hasPersonalKey || pendingLink)}<label>
-                  Record limit <input
-                    type="number"
-                    min="1"
-                    max="100000"
-                    bind:value={limit}
-                    oninput={() => (needsConfirm = false)}
-                    required
-                  />
-                </label>
+            {#snippet options()}
+              <div class="controls">
                 <label>
-                  Posted on or after <input
-                    type="date"
-                    bind:value={since}
-                    oninput={() => (needsConfirm = false)}
-                  />
-                </label>{/if}
-            </div>
-            {#if latestScope}
-              <p class="muted">
-                Collect all available public records for this document. A personal API key is required.
-                Collections above the browser limit of 100,000 records remain partial.
-              </p>
-            {/if}
-            <label class="check">
-              <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-            </label>
-            {#if needsConfirm && typeof limit === 'number'}<p class="notice">
-                {latestScope
-                  ? 'A full collection may take time and use substantial API quota and device storage.'
-                  : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
-              </p>{/if}
-            <div class="controls">
-              {#if hasPersonalKey}
-                <button class="primary" disabled={busy || checkingCollectionCache}>
-                  {needsConfirm ? 'Confirm collection' : 'Collect comments'}
-                </button>
-              {:else}
-                {#if canPreview}
+                  Collection scope <select
+                    disabled={latestScope}
+                    bind:value={scope}
+                    onchange={() => (needsConfirm = false)}
+                  >
+                    <option value="docket">Whole docket</option>{#if source?.kind === 'document'}<option
+                        value="document"
+                      >
+                        This document
+                      </option>{/if}
+                  </select>
+                </label>
+                {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
+                    Record limit <input
+                      type="number"
+                      min="1"
+                      max={browserLimit}
+                      bind:value={limit}
+                      oninput={() => (needsConfirm = false)}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Posted on or after <input
+                      type="date"
+                      bind:value={since}
+                      oninput={() => (needsConfirm = false)}
+                    />
+                  </label>{/if}
+              </div>
+              {#if latestScope}
+                <p class="muted">
+                  Collect all available public records for this document.
+                  {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
+                  Collections above the browser limit of 100,000 records remain partial.
+                </p>
+              {/if}
+              <label class="check">
+                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+              </label>
+            {/snippet}
+            {#snippet confirmation()}
+              {#if needsConfirm && typeof limit === 'number'}<p class="notice" role="status">
+                  {confirmVia === 'mirror'
+                    ? scope === 'document'
+                      ? `Finding up to ${limit.toLocaleString()} comments on this document may mean checking ${archiveStatus?.count === undefined ? 'every comment in the docket' : `up to ${(archiveStatus.files ?? archiveStatus.count).toLocaleString()} files, ${loadTime(archiveStatus.files ?? archiveStatus.count)}`}.`
+                      : `Loading up to ${limit.toLocaleString()} comments may take ${loadTime(filesFor(limit))}.`
+                    : latestScope
+                      ? 'A full collection may take time and use substantial API quota and device storage.'
+                      : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
+                </p>{/if}
+            {/snippet}
+            {#if mirrorOffered}
+              <div class="controls">
+                {#if loadFrom === 'mirror' || hasPersonalKey}
                   <button
                     class="primary"
+                    disabled={busy || checkingCollectionCache || (loadFrom === 'mirror' && !archiveStatus)}
+                  >
+                    {needsConfirm && confirmVia === loadFrom ? 'Confirm load' : 'Load comments'}
+                  </button>
+                {:else}
+                  <button type="button" class="primary" onclick={connectPersonalKey}>Connect API key</button>
+                {/if}
+                {#if loadFrom === 'mirror' && !latestScope && archiveStatus?.count !== undefined && typeof limit === 'number' && archiveStatus.count > limit && limit < browserLimit}
+                  <button
                     type="button"
                     disabled={busy || checkingCollectionCache}
-                    onclick={() => void collect(false, true)}
+                    onclick={() => {
+                      limit = Math.min(browserLimit, archiveStatus?.count ?? browserLimit)
+                      void collect(false, false, 'mirror', true)
+                    }}
                   >
-                    Preview a few comments
+                    Load all {scope === 'document' ? 'on this document' : 'comments'} ({loadTime(
+                      archiveStatus.files ?? archiveStatus.count,
+                    )})
                   </button>
                 {/if}
-                <button type="button" onclick={connectPersonalKey}>
-                  Connect API key to collect comments
-                </button>
-              {/if}
-            </div>
+              </div>
+              {#if confirmVia === loadFrom}{@render confirmation()}{/if}
+              {@render options()}
+            {:else}
+              {@render options()}
+              {@render confirmation()}
+              <div class="controls">
+                {#if hasPersonalKey}
+                  <button class="primary" disabled={busy || checkingCollectionCache}>
+                    {needsConfirm ? 'Confirm collection' : 'Collect comments'}
+                  </button>
+                {:else}
+                  {#if canPreview}
+                    <button
+                      class="primary"
+                      type="button"
+                      disabled={busy || checkingCollectionCache}
+                      onclick={() => void collect(false, true)}
+                    >
+                      Preview a few comments
+                    </button>
+                  {/if}
+                  <button type="button" onclick={connectPersonalKey}>
+                    Connect API key to collect comments
+                  </button>
+                {/if}
+              </div>
+            {/if}
           </form>
         </div>
       {/if}
@@ -2372,13 +2764,21 @@
       {#if busy}
         <p role="status">
           <LoadingIndicator />
-          {expected
-            ? `${collected.toLocaleString()} loaded · ${expected.toLocaleString()} API-reported public comments on this document`
-            : collected
-              ? loadedCommentCount
-              : activity}{stage ? ` · ${stages[stage]}` : ''}
+          {mirrorProgress?.checked && (request ?? activeCollection)?.via === 'mirror'
+            ? `${collected.toLocaleString()} loaded · ${(request ?? activeCollection)?.scope === 'document' ? `${mirrorProgress.files.toLocaleString()} files checked · ` : ''}${mirrorProgress.archived.toLocaleString()} comments in the archive`
+            : expected
+              ? `${collected.toLocaleString()} loaded · ${expected.toLocaleString()} API-reported public comments on this document`
+              : collected
+                ? loadedCommentCount
+                : activity}{stage ? ` · ${stages[stage]}` : ''}
         </p>
         {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
+          ></progress>{:else if mirrorProgress?.archived && request?.via === 'mirror'}<progress
+            max={request.scope === 'document'
+              ? mirrorProgress.archived
+              : Math.min(request.limit, mirrorProgress.archived)}
+            value={request.scope === 'document' ? mirrorProgress.checked : collected}
+            aria-label="Records collected"
           ></progress>{/if}
         <button onclick={stop} disabled={savingRefresh}>
           {isPreview ? 'Pause preview' : 'Pause collection'}
@@ -2473,12 +2873,68 @@
               &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
             </span>{/if}{dataset.partial && !full ? ' · Partial collection' : ''}
         </p>
+        {#if activeCollection?.via === 'mirror' && mirrorProgress && dataset.origin === 'live'}
+          {const unreadable = $derived(unreadableCount(mirrorProgress))}
+          {const sampled = $derived(mirrorProgress.checked < mirrorProgress.archived)}
+          <p class="small muted">
+            From the Mirrulations archive{mirrorProgress.updated
+              ? ` (archive last updated ${mirrorProgress.updated})`
+              : ''}.
+            {#if !busy && sampled}
+              It holds {mirrorProgress.archived.toLocaleString()}
+              {mirrorProgress.archived === 1 ? 'comment' : 'comments'} for this docket. This partial load is a random
+              sample{activeCollection.scope === 'document' ? " of this document's comments" : ''}.
+            {/if}
+            {#if mirrorProgress.withdrawn}
+              Withdrawn comments left out: {mirrorProgress.withdrawn.toLocaleString()}.
+            {/if}
+            {#if unreadable}Comments that could not be read: {unreadable.toLocaleString()}.{/if}
+          </p>
+          <div role="status">
+            {#if mirrorProgress.verified?.beforeMore}
+              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+            {:else if newCheck && mirrorProgress.verified === newCheck}
+              <SuccessMessage ondone={() => (newCheck = undefined)}>{describeCheck(newCheck)}</SuccessMessage>
+            {/if}
+          </div>
+          {#if !busy && !request}
+            {#if sampled && records.length < browserLimit}
+              <div class="controls">
+                <button disabled={checkRunning} onclick={() => loadMore(false)}>Load {loadStep} more</button>
+                <button disabled={checkRunning} onclick={() => loadMore(true)}>
+                  Load all ({loadTime(remainingFiles(mirrorProgress))})
+                </button>
+              </div>
+            {/if}
+            {#key activeCollection.id}
+              <CheckPanel
+                collection={activeCollection}
+                rows={() => liveRows}
+                progress={mirrorProgress}
+                apiKey={hasPersonalKey ? key : ''}
+                bind:running={checkRunning}
+                onconnect={connectPersonalKey}
+                onapply={applyCheck}
+              />
+            {/key}
+          {/if}
+        {/if}
+        {#if activeCollection && activeCollection.via !== 'mirror' && dataset.origin === 'live'}
+          <p class="small muted">
+            Loaded directly from Regulations.gov, the official source{activeCollection.preview
+              ? ''
+              : ', so there is no archive copy to check'}.
+          </p>
+        {/if}
         {#if dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
         {:else}
           <details class="dataset-details">
             <summary>About this dataset</summary>
             <p class="small muted">{dataset.description}</p>
+            {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
+              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+            {/if}
             {#if full}
               <ul class="small muted">
                 <li>
@@ -2502,7 +2958,45 @@
                   </li>{/if}
               </ul>
             {/if}
-            {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
+            {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm && !archiveStatus}
+              <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
+              <button onclick={() => (latestScope = false)}>Keep browsing</button>
+            {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
+              <SourceChoice bind:value={loadFrom} disabled={busy} />
+              {#if loadFrom === 'mirror'}
+                <p>
+                  This loads the comments on this document from a public copy of Regulations.gov, which can
+                  lag behind it{archiveStatus?.updated
+                    ? ` (archive last updated ${archiveStatus.updated})`
+                    : ''}.
+                  {#if archiveStatus?.count !== undefined}
+                    It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
+                  {/if}
+                </p>
+              {:else}
+                <p>
+                  This collects the current comments on this document. Each comment takes one request, and a
+                  key allows about {requestsPerHour.toLocaleString()} an hour.
+                </p>
+              {/if}
+              <label class="check">
+                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+              </label>
+              <div class="controls">
+                {#if loadFrom === 'mirror' || hasPersonalKey}
+                  <button
+                    class="primary"
+                    disabled={busy}
+                    onclick={() => void collect(false, false, loadFrom, true)}
+                  >
+                    Load comments
+                  </button>
+                {:else}
+                  <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
+                {/if}
+                <button onclick={() => (latestScope = false)}>Keep browsing</button>
+              </div>
+            {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
               <p>
                 This collects current public comments on this document only, up to 100,000 records.
                 {#if snapshotTotal !== undefined}
@@ -2545,8 +3039,13 @@
         {/if}
         {#if activeCollection && !activeCollection.preview}
           <div class="controls">
-            <button disabled={busy} onclick={() => void refreshCollection()}>Refresh data</button>
+            <button disabled={busy || checkRunning} onclick={() => void refreshCollection()}>
+              Refresh data
+            </button>
             <span role="status">{refreshStatus || (updatesAvailable ? 'Updates available' : '')}</span>
+            {#if activeCollection.via === 'mirror' && mirrorProgress?.verified}
+              <span class="small muted">Refreshing drops the results of the check.</span>
+            {/if}
           </div>
           {#if refreshIssue}<p role="alert">{refreshIssue}</p>{/if}
         {/if}

@@ -43,7 +43,7 @@ EXPLORER_BASE_URL="$EXPLORER_URL" EXPLORER_LIVE=1 \
   npm run test:e2e -- --grep 'opt-in live'
 ```
 
-Check that the deployed example opens and lists original records without an API key. Follow an official link, open a repeat group, inspect a topic in the map and list, search an exact phrase, clear the filters and export a subset on desktop and mobile. The live API probe resolves one source and collects one comment with the public demo key when the browser supports WebAssembly JSPI. Verify personal-key entry through the browser's API connection controls with **Remember API key on this device** unchecked. CI exercises 429 recovery with a mocked API response.
+Check that the deployed example opens and lists original records without an API key, and that a docket from the archive loads without one. Follow an official link, open a repeat group, inspect a topic in the map and list, search an exact phrase, clear the filters and export a subset on desktop and mobile. The live API probe resolves one source and collects one comment with the public demo key when the browser supports WebAssembly JSPI. Verify personal-key entry through the browser's API connection controls with **Remember API key on this device** unchecked. CI exercises 429 recovery with a mocked API response.
 
 ## Phase 4 results
 
@@ -118,14 +118,20 @@ typed. Submitting sends one request to the official `/v4/documents` search for p
 notices, with 25 results grouped to one per docket. The key travels in the `X-Api-Key` header: the
 visitor's own key, or `DEMO_KEY`, whose small shared allowance is easily used up. Results are cached for
 the visit, and Back returns to the search without sending it again. A rejected key is reported as such. Typing,
-browsing and opening snapshots send no Regulations.gov request. You can explicitly
-preview up to four comments of an unpublished document without a personal key. The preview can stop
-earlier if it reaches its request limit.
+browsing and opening snapshots send no Regulations.gov request.
+
+An opened docket or document loads its comments without a key from the
+[Mirrulations](https://registry.opendata.aws/mirrulations/) archive, a public copy of Regulations.gov.
+The archive can lag behind, so it may miss new comments or still show ones that have since been changed
+or withdrawn. Regulations.gov is the official source. With a personal key, a visitor can check a loaded
+collection against it or collect from it directly. When the archive lacks a docket, a visitor without a
+key can preview up to four comments from Regulations.gov. The preview can stop earlier if it reaches its
+request limit. See [Loading from the archive](../web/README.md#loading-from-the-archive).
 
 Featured analyses and highlight rows with a published snapshot open on Overview from precomputed
 analytics, without an API key or browser collection. Other highlight rows open the document lookup inside
-Explorer. **Get latest comments for this document**, under **About this dataset**, uses a personal key to
-fetch current records. The home page shows the synthetic example when real discovery and featured entries
+Explorer. **Get latest comments for this document**, under **About this dataset**, loads the archive's records
+without a key, or collects current records from Regulations.gov with a personal key. The home page shows the synthetic example when real discovery and featured entries
 are unavailable. Existing links still work.
 
 The Share dialog gives `analyses/<id>/` for an unchanged Overview of a featured snapshot. That static

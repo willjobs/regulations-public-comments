@@ -1,8 +1,9 @@
 import csv
 import logging
 import math
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from types import TracebackType
@@ -71,6 +72,108 @@ def _discovery_failure(
                 ),
             )
         raise
+
+
+@dataclass
+class _Progress:
+    """What a detail export has saved and skipped, and the ID being retrieved."""
+
+    collected: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    duplicates: list[str] = field(default_factory=list)
+    resumed: list[str] = field(default_factory=list)
+    active_id: str | None = None
+
+
+def _export_details(
+    collection: ResourceCollection,
+    records: Iterator[tuple[str, ExportRow]],
+    progress: _Progress,
+    output: Callable[..., None],
+    conn: exports.SqliteOutput | None,
+    csv_output: exports.CsvOutput | None,
+    insert_every_n_rows: int,
+) -> DownloadSummary:
+    """Write rows in batches, recording progress on any error that stops the export."""
+    pending: dict[str, ExportRow] = {}
+
+    def record_failure(
+        error: BaseException,
+        failed_id: str | None,
+        sqlite_only_ids: tuple[str, ...] = (),
+        batch_ids: tuple[str, ...] = (),
+    ) -> None:
+        record_download_failure(
+            error,
+            DownloadFailure(
+                PartialDownloadSummary(
+                    tuple(progress.collected),
+                    tuple(progress.missing),
+                    tuple(progress.duplicates),
+                    resumed_ids=tuple(progress.resumed),
+                ),
+                failed_id,
+                sqlite_only_ids,
+                batch_ids,
+            ),
+        )
+
+    def write_batch() -> None:
+        if not pending:
+            return
+        try:
+            output(
+                list(pending.values()),
+                collection + "_detail",
+                conn=conn,
+                csv_output=csv_output,
+            )
+        except (Exception, KeyboardInterrupt) as error:
+            sqlite_only_ids = (
+                tuple(pending) if getattr(error, "_download_sqlite_committed", False) else ()
+            )
+            record_failure(error, None, sqlite_only_ids, tuple(pending))
+            raise
+        progress.collected.extend(pending)
+        pending.clear()
+
+    while True:
+        try:
+            item_id, row = next(records)
+        except StopIteration:
+            break
+        except (Exception, KeyboardInterrupt) as error:
+            failed_id = progress.active_id
+            try:
+                write_batch()
+            except (Exception, KeyboardInterrupt) as write_error:
+                failure = get_download_failure(write_error)
+                if failure is not None:
+                    record_failure(
+                        write_error, failed_id, failure.sqlite_only_ids, failure.batch_ids
+                    )
+                record_failure(error, failed_id)
+                raise write_error from error
+            record_failure(error, failed_id)
+            raise
+        pending[item_id] = row
+        if len(pending) == insert_every_n_rows:
+            write_batch()
+    write_batch()
+
+    logger.info("Finished: %d unique %s collected", len(progress.collected), collection)
+    if progress.missing:
+        logger.warning("Incomplete download. Missing detail IDs: %s", ", ".join(progress.missing))
+    if progress.duplicates:
+        logger.warning(
+            "Incomplete download. Duplicate IDs on server: %s", ", ".join(progress.duplicates)
+        )
+    return DownloadSummary(
+        tuple(progress.collected),
+        tuple(progress.missing),
+        tuple(progress.duplicates),
+        resumed_ids=tuple(progress.resumed),
+    )
 
 
 class CommentsDownloader:
@@ -378,63 +481,16 @@ class CommentsDownloader:
         resume: bool = False,
         ids_are_unique: bool = False,
     ) -> DownloadSummary:
-        pending: dict[str, ExportRow] = {}
-        collected: list[str] = []
-        missing: list[str] = []
-        duplicates: list[str] = []
-        resumed: list[str] = []
-
-        def record_failure(
-            error: BaseException,
-            failed_id: str | None,
-            sqlite_only_ids: tuple[str, ...] = (),
-            batch_ids: tuple[str, ...] = (),
-        ) -> None:
-            record_download_failure(
-                error,
-                DownloadFailure(
-                    PartialDownloadSummary(
-                        tuple(collected),
-                        tuple(missing),
-                        tuple(duplicates),
-                        resumed_ids=tuple(resumed),
-                    ),
-                    failed_id,
-                    sqlite_only_ids,
-                    batch_ids,
-                ),
-            )
-
-        def write_batch() -> None:
-            if not pending:
-                return
-            try:
-                self._output_data(
-                    list(pending.values()),
-                    collection + "_detail",
-                    conn=conn,
-                    csv_output=csv_output,
-                )
-            except (Exception, KeyboardInterrupt) as error:
-                sqlite_only_ids = (
-                    tuple(pending) if getattr(error, "_download_sqlite_committed", False) else ()
-                )
-                record_failure(error, None, sqlite_only_ids, tuple(pending))
-                raise
-            collected.extend(pending)
-            pending.clear()
-
+        progress = _Progress()
         seen_ids: set[str] = set()
-        active_id: str | None = None
 
-        def rows() -> Iterable[tuple[str, ExportRow]]:
-            nonlocal active_id
+        def rows() -> Iterator[tuple[str, ExportRow]]:
             for item_id in ids:
-                active_id = item_id if isinstance(item_id, str) else None
+                progress.active_id = item_id if isinstance(item_id, str) else None
                 _validate_detail_id(item_id)
                 if not ids_are_unique:
                     if item_id in seen_ids:
-                        active_id = None
+                        progress.active_id = None
                         continue
                     seen_ids.add(item_id)
                 if (
@@ -442,7 +498,7 @@ class CommentsDownloader:
                     and conn is not None
                     and conn.has_detail(collection, item_id, relationships)
                 ):
-                    resumed.append(item_id)
+                    progress.resumed.append(item_id)
                 else:
                     row = self._fetch_detail(
                         collection,
@@ -452,47 +508,15 @@ class CommentsDownloader:
                         skip_missing=skip_missing,
                     )
                     if row is _UnavailableDetail.MISSING:
-                        missing.append(item_id)
+                        progress.missing.append(item_id)
                     elif row is _UnavailableDetail.DUPLICATE:
-                        duplicates.append(item_id)
+                        progress.duplicates.append(item_id)
                     else:
                         yield item_id, row
-                active_id = None
+                progress.active_id = None
 
-        records = iter(rows())
-        while True:
-            try:
-                item_id, row = next(records)
-            except StopIteration:
-                break
-            except (Exception, KeyboardInterrupt) as error:
-                failed_id = active_id
-                try:
-                    write_batch()
-                except (Exception, KeyboardInterrupt) as write_error:
-                    failure = get_download_failure(write_error)
-                    if failure is not None:
-                        record_failure(
-                            write_error, failed_id, failure.sqlite_only_ids, failure.batch_ids
-                        )
-                    record_failure(error, failed_id)
-                    raise write_error from error
-                record_failure(error, failed_id)
-                raise
-            pending[item_id] = row
-            if len(pending) == insert_every_n_rows:
-                write_batch()
-        write_batch()
-
-        logger.info("Finished: %d unique %s collected", len(collected), collection)
-        if missing:
-            logger.warning("Incomplete download. Missing detail IDs: %s", ", ".join(missing))
-        if duplicates:
-            logger.warning(
-                "Incomplete download. Duplicate IDs on server: %s", ", ".join(duplicates)
-            )
-        return DownloadSummary(
-            tuple(collected), tuple(missing), tuple(duplicates), resumed_ids=tuple(resumed)
+        return _export_details(
+            collection, rows(), progress, self._output_data, conn, csv_output, insert_every_n_rows
         )
 
     @staticmethod
@@ -843,8 +867,8 @@ class CommentsDownloader:
 
         return list(dict.fromkeys(ids)) if unique else ids
 
+    @staticmethod
     def _output_data(
-        self,
         data: Sequence[ExportRow],
         table_name: str,
         conn: exports.SqliteOutput | None = None,

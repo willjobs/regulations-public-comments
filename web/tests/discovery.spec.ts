@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Dataset } from '../src/contracts'
 import { readSnapshot } from '../src/snapshot'
+import { emptyMirror } from './fixtures/mirror'
 
 test('discovery opens a verified featured analysis and keeps it available when preparing a full refresh', async ({
   page,
@@ -123,12 +124,52 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await expect(page).toHaveURL(/featured=water/)
   await page.reload()
   await expect(page.getByRole('heading', { name: snapshot.title })).toBeVisible()
+  // The archive lacks this document, which leaves the official API.
+  await emptyMirror(page)
   await page.getByText('About this dataset', { exact: true }).click()
   await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
   await expect(page.getByRole('button', { name: 'Confirm collection' })).toBeDisabled()
   await expect(page.getByText(/The snapshot recorded 6,452 public comments/)).toBeVisible()
   await expect(page.getByText('Export', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+  // Where the archive has the document, the latest comments load without a key.
+  await page.getByRole('button', { name: 'Keep browsing' }).click()
+  const docket = id.slice(0, id.lastIndexOf('-'))
+  const folder = `raw-data/${docket.split('-')[0]}/${docket}/text-${docket}/`
+  const files: Record<string, object> = {
+    [`${folder}documents/${id}.json`]: {
+      data: { id, type: 'documents', attributes: { title: 'Archive title', objectId: 'obj' } },
+    },
+    [`${folder}comments/${docket}-9001.json`]: {
+      data: {
+        id: `${docket}-9001`,
+        type: 'comments',
+        attributes: { commentOnDocumentId: id, comment: 'A newer fictional comment.' },
+      },
+    },
+  }
+  await page.route('https://mirrulations.s3.amazonaws.com/**', (route) => {
+    const headers = { 'Access-Control-Allow-Origin': '*' }
+    const address = new URL(route.request().url())
+    if (address.searchParams.get('list-type') !== '2') {
+      const body = files[decodeURIComponent(address.pathname.slice(1))]
+      return route.fulfill(body ? { headers, json: body } : { headers, status: 404 })
+    }
+    const contents = Object.keys(files)
+      .filter((key) => key.startsWith(address.searchParams.get('prefix')!))
+      .map((key) => `<Contents><Key>${key}</Key><LastModified>2025-05-02T00:00:00Z</LastModified></Contents>`)
+    return route.fulfill({
+      headers,
+      body: `<ListBucketResult><IsTruncated>false</IsTruncated>${contents.join('')}</ListBucketResult>`,
+    })
+  })
+  await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
+  await expect(page.getByRole('radio', { name: /no key needed/ })).toBeChecked()
+  await page.getByRole('button', { name: 'Load comments', exact: true }).click()
+  await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
+  await expect(page.getByText(/From the Mirrulations archive/)).toBeVisible()
+  expect(apiRequests.filter((request) => request.includes('api.regulations.gov'))).toEqual([])
 })
 
 test('a ranked discussion without a snapshot opens inside Explorer only when chosen', async ({ page }) => {
@@ -428,6 +469,7 @@ test('an older sample keeps one short note in a single column on the home page',
 
 test('Back restores a home search without sending it again', async ({ page, context }) => {
   const searches: string[] = []
+  await emptyMirror(context)
   const found = (id: string, title: string) => ({
     id,
     type: 'documents',

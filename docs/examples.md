@@ -50,6 +50,34 @@ with CommentsDownloader(os.environ["REGULATIONS_GOV_API_KEY"]) as downloader:
 
 The comment text is in the `comment` column of the CSV. The API can expose fewer public records than the number of submissions an agency received. [Regulations.gov data limitations](https://open.gsa.gov/api/regulationsgov/#data-limitations)
 
+## Can I download comments without an API key?
+
+Yes, from [Mirrulations](https://registry.opendata.aws/mirrulations/), a public copy of Regulations.gov data. The API remains the official source. The archive can lag behind it, and a later withdrawal or edit may not be reflected. This needs the current source rather than the 2.0.0 release. From a source checkout:
+
+```sh
+uv run regulations-public-comments --source mirrulations --docket FDA-2021-N-0270
+```
+
+In Python, `MirrulationsDownloader` has the same `iter_comments_by_*` and `gather_comments_by_*` methods for documents and dockets as `CommentsDownloader`:
+
+```python
+from regulations_public_comments import MirrulationsDownloader
+
+with MirrulationsDownloader() as downloader:
+    summary = downloader.gather_comments_by_docket("FDA-2021-N-0270", db_filename="comments.db")
+    print(summary.complete, summary.missing_ids)
+```
+
+Rows in `comments_detail` and in the CSV have the same columns as an API download. There are some differences:
+
+- Comments that the archive marks as withdrawn are left out. Rows already saved in a file are not removed.
+- Comments come in the order of the SHA-256 digests of their IDs, so the first rows are a random sample.
+- The `comments_header` and `documents_header` tables are not filled.
+- A comment with a file that cannot be read, or that the archive marks as unavailable because it could not fetch it, is listed in `missing_ids`. For a document download, this includes every such comment in the docket, since it cannot be matched to a document.
+- A docket or document that the archive does not have raises `DownloaderError`.
+
+See the citation below if you use the archive.
+
 ## How do I download comment attachments?
 
 The comment detail export saves attachment URLs in `attachmentLinks` and format metadata in
@@ -63,7 +91,7 @@ uv run regulations-public-comments --from-sqlite comments.db --attachments-dir f
 ```
 
 The first command also works with `--docket`. It needs a Regulations.gov API key to
-retrieve comment metadata. Downloads from saved CSV or SQLite comment detail exports
+retrieve comment metadata, unless you add `--source mirrulations`. Downloads from saved CSV or SQLite comment detail exports
 require neither a Regulations.gov API key nor AWS credentials, and older exports with
 just `attachmentLinks` work too. The CLI downloads all advertised public formats and
 puts the files in comment-ID folders. The destination's `manifest.sqlite` database

@@ -153,11 +153,52 @@ export interface Collection {
   persist: boolean
   startedAt?: string
   preview?: boolean
+  /** Where the records come from. Absent means the official API. */
+  via?: 'api' | 'mirror'
+}
+
+/** What a check against the official API changed. */
+export interface OfficialCheck {
+  on: string
+  added: number
+  updated: number
+  removed: number
+  withdrawn: number
+  /** Comments that could not be compared or fetched, and were kept as they were. */
+  unchecked: number
+  /** More comments were loaded from the archive after the check, so it covers only some. */
+  beforeMore?: boolean
+}
+
+/** How far a load from the Mirrulations archive has read. Saved with its checkpoint. */
+export interface MirrorProgress {
+  /** Digest of the archive listing that the first run read. */
+  fingerprint?: string
+  /** Newest archive time, in milliseconds, whose additions have been read. */
+  seen?: number
+  verified?: OfficialCheck
+  /** Comments the archive holds for the docket. */
+  archived: number
+  /** The newest date on which a file was archived. */
+  updated?: string
+  /** Comments read or skipped, in sample order. */
+  checked: number
+  withdrawn: number
+  /** Files fetched so far. A comment can have several copies. */
+  files: number
+  /** IDs of comments the archive marks as ones it failed to fetch. */
+  unavailable: string[]
+  /** IDs of comments whose files can never be read. */
+  damaged: string[]
+  /** Comments that failed for a passing reason and are tried again on resume. */
+  retry: string[]
+  /** The sample-order digest of the last checked comment. */
+  after: string
 }
 
 export type Stage = 'loaded' | 'browsing' | 'groups' | 'smart' | 'topics'
 export type AdapterEvent =
   | { type: 'stage'; stage: Stage; dataset: Dataset }
-  | { type: 'progress'; collected: number; expected?: number }
+  | { type: 'progress'; collected: number; expected?: number; mirror?: MirrorProgress }
   | { type: 'activity'; message: string }
   | { type: 'error'; reason: string }

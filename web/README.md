@@ -39,14 +39,41 @@ Featured analyses join the text of public attachments to the submitted text and 
 
 ## Data and recovery
 
-The Explorer checks saved collections at most once every 24 hours using comment counts and modification dates available from Regulations.gov. **Updates available** indicates that the check found a change. **Refresh data** uses a personal API key and replaces the saved collection after the download succeeds. Local file imports remain available through Back and Forward in the same tab. Reopen the file to restore an import after a reload.
+The Explorer checks saved collections at most once every 24 hours. For a collection from the Mirrulations archive it compares the archive's file list with the one read at load time, which needs no key. For a collection from Regulations.gov it compares comment counts and modification dates from the API. **Updates available** indicates that the check found a change, and **Refresh data** replaces the saved collection after the download succeeds. Local file imports remain available through Back and Forward in the same tab. Reopen the file to restore an import after a reload.
 
 - The guide opens only when requested, from **New to public comments?** or **How it works**. The home page box accepts a topic, ID or URL. See [Finding a docket](../docs/explorer-launch.md#opening-a-discussion). Published snapshots show their document scope and source total when available.
-- Opening a docket or document resolves its official reference. **Preview a few comments** loads up to four records and uses at most eight collection requests without a personal key. A preview can end before four records are loaded. Use **Collect comments** with a personal key to choose a larger limit and an optional posted-date cutoff. The app shows the loaded count and the API-reported public record count for a document when available.
-- Get a personal key from GSA and validate it in the API connection controls. The key stays in memory unless you opt into remembering it on this device. A remembered key is stored by this browser origin and cleared when you disconnect. Changing or disconnecting the key pauses active collection so it can resume with the current connection. Collection requests send the key as a header to the official API, with redirects and cookies disabled. [GSA API registration](https://open.gsa.gov/api/regulationsgov/)
+- Opening a docket or document looks first at the published analyses, then at the [Mirrulations archive](https://registry.opendata.aws/mirrulations/), a public S3 copy of Regulations.gov, and only then at the official API. When the archive has the record, no request goes to Regulations.gov and no key is needed. See [Loading from the archive](#loading-from-the-archive).
+- When the archive lacks a docket, **Preview a few comments** loads up to four records from Regulations.gov and uses at most eight collection requests without a personal key. A preview can end before four records are loaded. This preview is kept for dockets the archive does not have yet, where it is the only way to read a comment without a key. Use **Collect comments** with a personal key to choose a larger limit and an optional posted-date cutoff. The app shows the loaded count and the API-reported public record count for a document when available.
+- Get a personal key from GSA and validate it in the API connection controls. A message confirms for a few seconds that the key works, and the key stays in the box, hidden until you choose to show it. It is kept in memory unless you opt into remembering it on this device. A remembered key is stored by this browser origin and cleared when you disconnect. Changing or disconnecting the key pauses active collection so it can resume with the current connection. Collection requests send the key as a header to the official API, with redirects and cookies disabled. [GSA API registration](https://open.gsa.gov/api/regulationsgov/)
 - Paused or interrupted collections can resume in the current tab. If the API rate-limits a request, retry when the API is available. If comment details are unavailable, the app reports how many were skipped. Opt into **Keep collection progress on this device** to keep one IndexedDB checkpoint across reloads. If saving fails, resume is available in the current tab and can retry the save. The worker rediscovers documents and headers and reuses saved details, including earlier copies of records that disappear on restart. This can consume additional API requests and reflects a changing docket. **Clear saved collection** removes the persisted rows, checkpoint, and cached embeddings. The saved key has separate controls.
 - Import the downloader's CSV, compatible bulk CSV, JSON row arrays, JSON:API comment resources, or Phase 1 schema 1.0 datasets. Duplicate IDs merge populated fields and missing IDs are reported. Withdrawal flags, attachment counts, and available official links remain visible. Browser imports and live browser collection use the text already in those records. They show available attachment references and counts.
 - Export all loaded records, the shared selection, or the current search results as CSV or JSON. Search exports follow the returned order and identify the search scope. Smart search returns at most 100 ranked submissions. Exports include available analytical IDs and provenance. Explorer exports preserve partial status and withdrawal flags on reimport. CSV escapes spreadsheet formulas, while JSON preserves original text. Files are encoded in a worker. CSV uses the wheel's writer when the Python worker is ready, with a local worker fallback.
+
+## Loading from the archive
+
+When the archive has a docket, **Load comments from** offers the Mirrulations archive, which is the default, and Regulations.gov, which needs a personal key.
+
+With the archive selected, **Load comments** reads its JSON files directly in the browser, with no key, Python worker or JSPI. The default limit is 500 records and the maximum is 100,000. A docket within the limit loads in full. For a larger one, **Load all comments** shows a time estimate at about 40 files a second, and a typed limit over 500 asks for confirmation. After a partial load, **Load 500 more** and **Load all** continue the same sample from where it stopped. A shared link then carries the new limit. **Get latest comments for this document** on a published analysis also uses the archive when it has the document.
+
+- Comments are read in the order of the SHA-256 digest of their IDs, so a partial load is a random sample and the order stays the same on resume and in shared links. Shared links carry `via=mirror`. Links and saved collections without it use the official API.
+- Where the archive holds several copies of a comment, the newest modification wins and a tie goes to a withdrawn copy. Withdrawn comments are left out and counted.
+- A document's comments are those that name it as their parent, or its internal object ID when no parent is named. The whole docket may need to be read to find them.
+- A file that cannot be read after retries is skipped and counted, as are comments the archive marks `_UNAVAILABLE`. Loading stops when many files fail, and can be resumed.
+- Resuming or loading more after the archive has changed also reads comments that were added behind the saved position.
+- The archive can lag behind Regulations.gov, so it may miss new comments or still show changed or withdrawn ones. The dataset shows when the archive was last updated, from the date of its newest file. It has no official docket summary.
+- Cite the source as the [Mirrulations](https://registry.opendata.aws/mirrulations/) archive of Regulations.gov.
+
+### Checking against Regulations.gov
+
+With a personal key, **Check against Regulations.gov** lists the API's comment headers for the docket or document, using the package's downloader, and requests details only for comments that are missing or were modified after the loaded copy. A personal key allows about 1,000 requests an hour.
+
+The documents are listed first. Comment headers take at least one request per document, so when the estimate is over 20 requests the check asks before going on. More than five detail requests also need confirmation.
+
+Comments that the API marks withdrawn, or no longer lists on their document, are removed. A document for which the API lists no comments at all is treated as unchecked, and its loaded comments stay. When removals exceed both five comments and 2% of the collection, the check asks first, and comments that are no longer listed can be kept. The result shows for a few seconds and then stays under **About this dataset**.
+
+A random sample gains only the new comments that fall in the part of the sample order already read. The collection changes only when the whole check succeeds. A retry reuses details already fetched while the page stays open, but lists the headers again. After **Load more** or **Load all**, the dataset says that only some comments were checked, until the next check. **Refresh data** reloads from the archive and drops the results of a check. The check needs JSPI.
+
+`src/mirror.ts` holds the parsing, ordering and fetching. The synthetic `../tests/fixtures/mirror_archive.json` is shared with the Python parser's tests.
 
 ## Integration
 
@@ -78,7 +105,7 @@ random sample to read. Unfiltered views lead with those totals. Filters and sear
 are labelled as sampled. `src/snapshot.ts` defines the accepted shape and `tests/fixtures/full.ts` has a
 synthetic example.
 Highlight rows always open inside Explorer and say when there is no analysis yet. **Get latest comments for
-this document**, under **About this dataset**, is a separate personal-key action. The home page offers the
+this document**, under **About this dataset**, loads from the archive without a key, or collects from Regulations.gov with a personal key. The home page offers the
 synthetic example when discovery and featured analyses are unavailable or empty.
 
 Overview quotes comments that mention personal experience, chosen by a fixed rule in the browser

@@ -26,6 +26,7 @@ export type SampleKind = 'complete' | 'random-sample' | 'legacy-sample'
 
 /** Say whether loaded records are a whole document, a random sample or an older date-window sample. */
 export function sampleKind(dataset?: Dataset): SampleKind {
+  if (dataset?.provenance?.randomSample === true && dataset.origin === 'live') return 'random-sample'
   const total = snapshotSourceTotal(dataset)
   if (!dataset || total === undefined || total <= dataset.records.length) return 'complete'
   return dataset.provenance?.sampling === 'random' ? 'random-sample' : 'legacy-sample'

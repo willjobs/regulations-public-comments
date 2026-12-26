@@ -13,7 +13,6 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,11 +20,9 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
-from urllib.parse import quote, urlsplit
-from xml.etree import ElementTree
+from urllib.parse import quote
 
 import library_attachments
-import requests
 from automatic_featured import (
     agency_first,
     encode,
@@ -61,7 +58,17 @@ from prepare_explorer_snapshot import (
 )
 from refresh_discovery import CURATED_SAMPLE, posted_counts
 
-from regulations_public_comments._mirrulations import MIRROR
+from regulations_public_comments._mirrulations import (
+    MIRROR,
+    UNREADABLE,
+    Mirror,
+    list_comments,
+    list_keys,
+    parse_listing,  # noqa: F401
+    sample_order,
+    with_retries,
+    withdrawn,
+)
 from regulations_public_comments.analytics import (
     MiniLMProvider,
     ProjectionSettings,
@@ -95,11 +102,7 @@ LIBRARY_LIMITS = {
 }
 
 THREADS = 32
-ATTEMPTS = 4
 DOWNLOAD_SECONDS = 900
-MAX_LIST_BYTES = 2_000_000
-MAX_COMMENT_BYTES = 2_000_000
-MAX_KEYS = 500_000
 # The share of listed files that may fail before a docket is rejected.
 FAILURE_RATE = 0.001
 MAX_TOPICS = 12
@@ -125,7 +128,6 @@ MIN_CLUSTER_SIZE = 5
 MIN_SAMPLES = 3
 TOPIC_COLORS = (*COLORS, "#a3324f", "#3f7d3a", "#6b5b2e", "#2b5f9e", "#8a4b7a", "#4f5d66")
 STOP_WORDS = (*MARKUP_TERMS, "ndash", "mdash", "hellip", "apos")
-UNREADABLE = (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, OSError)
 _FOLDER = re.compile(r"[A-Z0-9]+(?:[-_][A-Z0-9]+)*")
 
 
@@ -157,126 +159,11 @@ def load_dockets(path):
     return entries
 
 
-class Mirror:
-    """Read the public archive over HTTPS with one session for each thread."""
-
-    def __init__(self):
-        self._local = threading.local()
-
-    def __reduce__(self):
-        # Sessions stay behind when the reader is passed to a worker process.
-        return type(self), ()
-
-    def _session(self):
-        if not hasattr(self._local, "session"):
-            self._local.session = requests.Session()
-        return self._local.session
-
-    def save(self, url, path, limit, *, truncate=False, seconds=300):
-        """Stream one archive object to a file, refusing other hosts and redirects."""
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" or parsed.netloc != urlsplit(MIRROR).netloc:
-            raise ValueError("Not an archive address")
-        deadline = time.monotonic() + seconds
-        with self._session().get(
-            url, timeout=(10, 30), stream=True, allow_redirects=False
-        ) as response:
-            if response.status_code != 200:
-                raise ValueError(f"The archive answered {response.status_code}")
-            left = limit
-            with path.open("wb") as output:
-                for chunk in response.iter_content(131072):
-                    if len(chunk) > left:
-                        if not truncate:
-                            raise ValueError("Oversized archive response")
-                        output.write(chunk[:left])
-                        return
-                    if time.monotonic() >= deadline:
-                        raise ValueError("The download took too long")
-                    output.write(chunk)
-                    left -= len(chunk)
-
-    def get(self, url, params=None, limit=MAX_COMMENT_BYTES):
-        with self._session().get(url, params=params, timeout=(10, 30), stream=True) as response:
-            response.raise_for_status()
-            body = bytearray()
-            for chunk in response.iter_content(65536):
-                body += chunk
-                if len(body) > limit:
-                    raise ValueError("Oversized archive response")
-            return bytes(body)
-
-
-def with_retries(action, sleep=time.sleep):
-    for attempt in range(ATTEMPTS):
-        try:
-            return action()
-        except UNREADABLE:
-            if attempt == ATTEMPTS - 1:
-                raise
-            sleep(2**attempt)
-
-
-def parse_listing(raw):
-    """Parse one S3 listing page, refusing document type declarations and entities."""
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
-        raise ValueError("Unexpected declaration in an archive listing")
-    try:
-        root = ElementTree.fromstring(raw)
-    except ElementTree.ParseError as error:
-        raise ValueError("Malformed archive listing") from error
-    space = root.tag.partition("}")[0] + "}" if root.tag.startswith("{") else ""
-    if root.tag != f"{space}ListBucketResult":
-        raise ValueError("Unexpected archive listing")
-    keys = [
-        tuple(
-            item.findtext(f"{space}{name}", "") for name in ("Key", "Size", "ETag", "LastModified")
-        )
-        for item in root.findall(f"{space}Contents")
-    ]
-    token = None
-    if root.findtext(f"{space}IsTruncated") == "true":
-        token = root.findtext(f"{space}NextContinuationToken")
-        if not token:
-            raise ValueError("Truncated archive listing without a continuation token")
-    return keys, token
-
-
 def comment_prefix(entry):
     document = entry["document"]
     docket = document.rsplit("-", 1)[0]
     folder = entry.get("mirrorFolder", document.partition("-")[0])
     return f"raw-data/{folder}/{docket}/text-{docket}/comments/"
-
-
-def list_keys(mirror, prefix, *, sleep=time.sleep):
-    keys, token, seen = [], None, set()
-    while True:
-        params = {"list-type": "2", "prefix": prefix}
-        if token:
-            params["continuation-token"] = token
-        page, token = with_retries(
-            lambda params=params: parse_listing(
-                mirror.get(f"{MIRROR}/", params, limit=MAX_LIST_BYTES)
-            ),
-            sleep,
-        )
-        keys += [item for item in page if item[0].startswith(prefix)]
-        if len(keys) > MAX_KEYS:
-            raise ValueError("Archive listing is larger than expected")
-        if not token:
-            return sorted(keys)
-        if token in seen:
-            raise ValueError("Archive listing repeats a continuation token")
-        seen.add(token)
-
-
-def list_comments(mirror, prefix, *, sleep=time.sleep):
-    return [
-        item
-        for item in list_keys(mirror, prefix, sleep=sleep)
-        if item[0].endswith(".json") and "/" not in item[0].removeprefix(prefix)
-    ]
 
 
 def list_inputs(mirror, entry, *, sleep=time.sleep):
@@ -334,10 +221,6 @@ def slim_row(raw):
     elif isinstance(linked, list):
         row["attachmentCount"] = len(linked)
     return row
-
-
-def withdrawn(row):
-    return row.get("withdrawn") not in (None, False, 0, "false", "0")
 
 
 def download_comments(
@@ -539,10 +422,6 @@ def analyze(rows, provider, *, cache=None, attachments=None):
         "attachment_only": attachment_only,
         "masked": masked,
     }, timings
-
-
-def sample_order(comment_id):
-    return hashlib.sha256(comment_id.encode()).digest()
 
 
 def compose(inline, masked, limit, *, quoting=False):

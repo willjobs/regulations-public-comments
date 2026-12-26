@@ -62,6 +62,14 @@ except (Exception, KeyboardInterrupt) as error:
 
 Run the call inside the downloader's `with` block. `IncompleteDownloadError` covers failures such as a pagination cursor that cannot advance and invalid API responses. HTTP errors raised by Requests keep their original response. The CLI exits with status 1 for an incomplete download.
 
+## Can I use the Mirrulations archive for a large docket?
+
+`MirrulationsDownloader`, or `--source mirrulations` on the command line, reads the public [Mirrulations](https://registry.opendata.aws/mirrulations/) copy of Regulations.gov without an API key or quota. The API is the official source. The archive can lag behind it, and a later withdrawal or edit may not be reflected. It reads 32 comments at a time and writes them in batches of 500, so the whole docket is never held in memory. Change this with `MirrulationsDownloader(threads=...)`.
+
+`resume=True` works as it does for the API, with a file-backed SQLite database as the only destination. Saved rows are reused without checking the archive for a later change. To refresh them, omit `resume=True`. Rows for comments that have since been withdrawn stay in the database, so use a new file to drop them.
+
+The download stops with `IncompleteDownloadError` if the archive cannot be listed, or if more than 10 comments and more than 5% of the docket's comments cannot be read. Otherwise unreadable comments are listed in `missing_ids`, and the CLI exits with status 1. Comments that the archive marks as unavailable are listed there too, without counting toward that limit.
+
 ## What happens at the API limits?
 
 The downloader follows the page metadata returned by the API. When a query reaches the end of its page window, the downloader continues from the last modification time, overlaps the boundary, and counts each ID once. If it cannot move past a saturated timestamp or an ambiguous time during the daylight saving change, it raises an incomplete-download error. A narrower query can help. Use `YYYY-MM-DD` for `postedDate` and Eastern time in `YYYY-MM-DD HH:MM:SS` format for `lastModifiedDate` filters. [Regulations.gov bulk query example](https://open.gsa.gov/api/regulationsgov/#searching-for-comments-1)

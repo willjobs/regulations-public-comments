@@ -4,7 +4,9 @@ Explore public comments in the browser, or use the command-line and Python tools
 
 ## Public Comment Explorer
 
-[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Browse activity and text patterns across observed discussions, open a published analysis or the key-free example, import a CSV or JSON export, or collect comments for a Regulations.gov docket.
+[Open the Public Comment Explorer](https://willjobs.com/regulations-public-comments/) to browse and analyze public comments in your browser. Browse activity and text patterns across observed discussions, open a published analysis or the key-free example, import a CSV or JSON export, or load the comments for a Regulations.gov docket.
+
+Comments load without an API key from the [Mirrulations](https://registry.opendata.aws/mirrulations/) archive, a public copy of Regulations.gov. The archive can lag behind, so it may miss new comments or still show ones that have since been changed or withdrawn. Regulations.gov is the official source. With your own API key you can check a loaded collection against it, or collect from it directly.
 
 - When were comments posted, and when did submissions peak?
 - How many submissions repeat the same wording, and what do those messages say?
@@ -18,6 +20,8 @@ Featured analyses read the submitted text of every comment followed by the text 
 ## Command-line and Python tools
 
 Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python. The CLI can also save public comment attachments from Mirrulations during a comment download or from an existing export. [Download examples](docs/examples.md#how-do-i-download-comment-attachments)
+
+The CLI and Python package can also read comments from the Mirrulations archive, without an API key, with `--source mirrulations`. The API is the official source, and the archive can lag behind it. [Downloading from Mirrulations](docs/examples.md#can-i-download-comments-without-an-api-key)
 
 ### Guides and reference
 
