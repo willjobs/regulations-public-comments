@@ -722,6 +722,15 @@ button.brand:hover:enabled {
 .hero-guide button {
   min-height: 36px;
 }
+.connection-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 1rem;
+}
+.connection-head h2 {
+  margin-top: 0;
+}
 .key-field {
   display: grid;
   flex: 0 1 26rem;

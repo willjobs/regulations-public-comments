@@ -186,10 +186,10 @@ export interface MirrorProgress {
   withdrawn: number
   /** Files fetched so far. A comment can have several copies. */
   files: number
-  /** Comments the archive marks as ones it failed to fetch. */
-  unavailable: number
-  /** Comments whose files can never be read. */
-  damaged: number
+  /** IDs of comments the archive marks as ones it failed to fetch. */
+  unavailable: string[]
+  /** IDs of comments whose files can never be read. */
+  damaged: string[]
   /** Comments that failed for a passing reason and are tried again on resume. */
   retry: string[]
   /** The sample-order digest of the last checked comment. */

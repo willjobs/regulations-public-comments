@@ -3,9 +3,10 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
-  import { archiveChanged, clearListings, listComments, unreadableCount } from './mirror'
+  import { archiveChanged, clearListings, listComments, unreadableCount, withoutLoaded } from './mirror'
   import CheckPanel from './CheckPanel.svelte'
   import SourceChoice from './SourceChoice.svelte'
+  import SuccessMessage from './SuccessMessage.svelte'
   import { describeCheck, requestsPerHour } from './check'
   import { AnalysisClient, type Counts, type SearchHit } from './analysis'
   import { clearCheckpoint, loadCheckpoint, saveCheckpoint, type Checkpoint, type RawRow } from './storage'
@@ -184,6 +185,10 @@
   let keyShown = $state(false)
   let keyAccepted = $state(false)
   let keyStatus = $state<HTMLParagraphElement>()
+  let keyToggle: HTMLButtonElement
+  let keyClose = $state<HTMLButtonElement>()
+  // The check whose result is shown as a passing message. Later it is under About this dataset.
+  let newCheck = $state.raw<OfficialCheck>()
   let remember = $state(false)
   let connection = $state(false)
   let checking = $state(false)
@@ -1153,6 +1158,16 @@
     void focusHeading('api-key')
   }
 
+  async function closeConnection() {
+    keyOpen = false
+    keyShown = false
+    keyAccepted = false
+    await tick()
+    // On a narrow screen the button that opened this is inside the closed menu.
+    const opener = keyToggle.getClientRects().length ? keyToggle : menuToggle
+    opener.focus()
+  }
+
   async function clearLocalData() {
     if (busy) return
     try {
@@ -1798,7 +1813,8 @@
   async function applyCheck(checked: RawRow[], check: OfficialCheck) {
     const collection = activeCollection
     if (!collection || !mirrorProgress) return
-    const mirror = { ...mirrorProgress, verified: check }
+    const rows = new Map(checked.map((row) => [row.commentId, row]))
+    const mirror = { ...withoutLoaded(mirrorProgress, rows), verified: check }
     const reason =
       mirror.checked < mirror.archived
         ? `These comments are a random sample of ${collection.scope === 'document' ? "this document's comments" : 'the archive'}.`
@@ -1812,13 +1828,8 @@
       )
     if (activeCollection !== collection) return
     const selected = analysisSelectionKeys.some((name) => navigation.has(name))
-    showReplacement(
-      collection,
-      new Map(checked.map((row) => [row.commentId, row])),
-      reason,
-      undefined,
-      mirror,
-    )
+    showReplacement(collection, rows, reason, undefined, mirror)
+    newCheck = check
     // The check is expected to change the records. Warn only when it cleared a selection.
     if (!selected) restoreIssue = ''
     void analyze()
@@ -2272,11 +2283,13 @@
       <a href="./docs/" aria-label="About and documentation">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
+        bind:this={keyToggle}
         aria-expanded={keyOpen}
         onclick={() => {
           menuOpen = false
           keyOpen = !keyOpen
           keyShown = false
+          keyAccepted = false
         }}
       >
         <span class={['status-dot', { connected: connection }]}></span>{connection
@@ -2371,7 +2384,10 @@
   />
   {#if keyOpen}
     <section class="connection" aria-label="API connection">
-      <h2>API connection</h2>
+      <div class="connection-head">
+        <h2>API connection</h2>
+        <button type="button" bind:this={keyClose} onclick={() => void closeConnection()}>Close</button>
+      </div>
       {#if !connection}
         <p>Register for a free key, verify your email, then copy the key from your GSA email.</p>
         {#if refreshFor}<p>Enter a personal API key to refresh this collection.</p>{/if}
@@ -2424,14 +2440,19 @@
       </form>
       <div role="status">
         {#if connection && !checking && !keyIssue}
-          {#if keyDraft.trim() === key}
-            <p class="success" tabindex="-1" bind:this={keyStatus}>
-              <span aria-hidden="true">✓</span>
-              {keyAccepted ? 'Your key works and is connected.' : 'Your saved key is connected.'}
-              You can now load comments from Regulations.gov.
-            </p>
-          {:else}
+          {#if keyDraft.trim() !== key}
             <p class="muted">Your current key stays connected until you validate the new one.</p>
+          {:else if keyAccepted}
+            <SuccessMessage
+              bind:element={keyStatus}
+              ondone={() => {
+                // Focus must not be lost with the message.
+                if (document.activeElement === keyStatus) keyClose?.focus()
+                keyAccepted = false
+              }}
+            >
+              Your key works and is connected. You can now load comments from Regulations.gov.
+            </SuccessMessage>
           {/if}
         {/if}
       </div>
@@ -2870,11 +2891,10 @@
             {#if unreadable}Comments that could not be read: {unreadable.toLocaleString()}.{/if}
           </p>
           <div role="status">
-            {#if mirrorProgress.verified}
-              <p class={mirrorProgress.verified.beforeMore ? 'small muted' : 'success'}>
-                {#if !mirrorProgress.verified.beforeMore}<span aria-hidden="true">✓</span>{/if}
-                {describeCheck(mirrorProgress.verified)}
-              </p>
+            {#if mirrorProgress.verified?.beforeMore}
+              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+            {:else if newCheck && mirrorProgress.verified === newCheck}
+              <SuccessMessage ondone={() => (newCheck = undefined)}>{describeCheck(newCheck)}</SuccessMessage>
             {/if}
           </div>
           {#if !busy && !request}
@@ -2912,6 +2932,9 @@
           <details class="dataset-details">
             <summary>About this dataset</summary>
             <p class="small muted">{dataset.description}</p>
+            {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
+              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+            {/if}
             {#if full}
               <ul class="small muted">
                 <li>

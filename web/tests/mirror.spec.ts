@@ -197,7 +197,8 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   context,
 }) => {
   test.setTimeout(90_000)
-  await archive(context)
+  // The archive failed to fetch comment 41, which the API has, and comment 60, which it lacks.
+  await archive(context, { unavailable: [41, 60] })
   // Comment 2 was edited, comment 3 is gone, 40 is withdrawn and 41 to 47 are new.
   const official = Array.from({ length: 47 }, (_, n) => comment(n + 1)).filter((entry) => entry.id !== id(3))
   official.find((entry) => entry.id === id(2))!.attributes.comment = 'An edited fictional comment.'
@@ -214,6 +215,7 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
   expect(api.requests).toBe(0)
+  await expect(page.getByText('Comments that could not be read: 2.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Check against Regulations.gov' }).click()
   const fetch = page.getByRole('button', { name: 'Fetch 8 comments' })
@@ -233,14 +235,22 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   await expect(result).toContainText(
     '7 comments added, 1 updated; 1 no longer listed by Regulations.gov and removed',
   )
+  await expect(page.getByText('Comments that could not be read: 1.')).toBeVisible()
   await expect(page.getByText('45 of 45 loaded records')).toBeVisible()
   await expect(page.getByText(/differs from the shared version/)).toHaveCount(0)
   expect(api.details).toHaveLength(8)
   expect(new Set(api.details).size).toBe(8)
   expect(await overflows(page)).toBe(false)
   await expect(page.getByText('Refreshing drops the results of the check.')).toBeVisible()
+  // The message goes away by itself, and the result stays under About this dataset.
+  await expect(result).toBeHidden({ timeout: 20_000 })
+  await page.getByText('About this dataset', { exact: true }).click()
+  await expect(result).toBeVisible()
   await page.reload()
   await expect(page.getByText('45 of 45 loaded records')).toBeVisible()
+  await expect(result).toBeHidden()
+  await page.getByText('About this dataset', { exact: true }).click()
+  await expect(result).toContainText('7 comments added, 1 updated')
   await expect(result).toBeVisible()
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
   await page
@@ -345,6 +355,11 @@ test('choosing Regulations.gov asks for a key, confirms it and loads from the AP
   await expect(key).toHaveAttribute('type', 'password')
   await expect(page.getByRole('button', { name: 'Validate key' })).toHaveCount(0)
   expect(await overflows(page)).toBe(false)
+  // The message goes away by itself without losing keyboard focus.
+  const connection = page.getByRole('region', { name: 'API connection' })
+  const close = connection.getByRole('button', { name: 'Close' })
+  await expect(accepted).toHaveCount(0, { timeout: 20_000 })
+  await expect(close).toBeFocused()
   const stored = () => page.evaluate(() => localStorage.getItem('public-comment-explorer.api-key.v1'))
   expect(await stored()).toBeNull()
   await page.getByLabel('Remember API key').check()
@@ -355,6 +370,9 @@ test('choosing Regulations.gov asks for a key, confirms it and loads from the AP
   await expect(page.getByText(/current key stays connected/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Validate key' })).toBeVisible()
   await key.fill('valid_key_for_fixture')
+  await close.click()
+  await expect(connection).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeFocused()
 
   await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeChecked()
   await page.getByRole('button', { name: 'Load comments' }).click()

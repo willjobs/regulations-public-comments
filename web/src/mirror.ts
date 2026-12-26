@@ -572,15 +572,26 @@ export const emptyProgress = (): MirrorProgress => ({
   archived: 0,
   checked: 0,
   files: 0,
-  unavailable: 0,
+  unavailable: [],
   withdrawn: 0,
-  damaged: 0,
+  damaged: [],
   retry: [],
   after: '',
 })
 
 export const unreadableCount = (progress: MirrorProgress) =>
-  progress.unavailable + progress.damaged + progress.retry.length
+  progress.unavailable.length + progress.damaged.length + progress.retry.length
+
+/** Stop counting comments as unreadable once they are loaded, as when the official API had them. */
+export function withoutLoaded(progress: MirrorProgress, loaded: { has(id: string): boolean }) {
+  const missing = (ids: string[]) => ids.filter((id) => !loaded.has(id))
+  return {
+    ...progress,
+    unavailable: missing(progress.unavailable),
+    damaged: missing(progress.damaged),
+    retry: missing(progress.retry),
+  }
+}
 
 type Outcome = { copy?: Copy; files?: number; failure?: MirrorError }
 
@@ -620,7 +631,7 @@ export async function readComments(options: ReadOptions) {
         options.onActivity?.(`Listing comments in the archive · ${count.toLocaleString()} found`),
     })
     progress.archived = listing.groups.size
-    progress.unavailable = listing.unavailable.length
+    progress.unavailable = listing.unavailable.filter((id) => !saved.has(id))
     progress.updated = listing.updated
     let objectId: string | undefined
     if (documentId) {
@@ -716,6 +727,7 @@ export async function readComments(options: ReadOptions) {
         }
       }
       if (again) {
+        progress.damaged = progress.damaged.filter((other) => other !== id)
         progress.retry = progress.retry.filter((other) => other !== id)
         if (!--repeats) progress.seen = listing.latest
       } else {
@@ -726,7 +738,7 @@ export async function readComments(options: ReadOptions) {
         if (!outcome.copy) attempted++
         failed++
         if (failure.transient) progress.retry.push(id)
-        else progress.damaged++
+        else progress.damaged = [...progress.damaged, id]
         if (failed > mirrorConfig.failureFloor && failed > attempted * mirrorConfig.failureShare)
           throw new MirrorError(
             `${failed.toLocaleString()} archive files could not be read, so loading stopped. Check your connection and resume.`,

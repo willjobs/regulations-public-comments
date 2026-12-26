@@ -45,7 +45,7 @@ export function comment(n: number, text = `Please monitor water quality at ficti
  * A synthetic Mirrulations bucket for one docket. The last of the first comments is withdrawn.
  * `holdAfter` holds comment reads past a number until `release` is called.
  */
-export async function archive(context: BrowserContext, { count = 40 } = {}) {
+export async function archive(context: BrowserContext, { count = 40, unavailable = [] as number[] } = {}) {
   const files = new Map<string, { body: object; modified: string }>()
   const put = (key: string, body: object, modified = '2025-03-06T00:00:00.000Z') =>
     files.set(prefix + key, { body, modified })
@@ -59,6 +59,8 @@ export async function archive(context: BrowserContext, { count = 40 } = {}) {
     data.attributes.withdrawn = n === count
     put(`comments/${id(n)}.json`, { data })
   }
+  // Comments that the archive marks as ones it failed to fetch.
+  for (const n of unavailable) put(`comments/${id(n)}_UNAVAILABLE`, {})
 
   let allowed = Infinity
   let waiting: (() => void)[] = []

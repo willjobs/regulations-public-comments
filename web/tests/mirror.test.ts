@@ -14,8 +14,11 @@ import {
   lookupMirror,
   mirrorConfig,
   parseListing,
+  readComments,
   readingOrder,
   selectCopy,
+  unreadableCount,
+  withoutLoaded,
 } from '../src/mirror'
 import { readCollectionSpec, sameCollection, writeCollectionSpec } from '../src/navigation'
 import type { RawRow } from '../src/storage'
@@ -222,7 +225,7 @@ describe('the shared archive fixture', () => {
       archived: fixture.expected.readingOrder.length,
       checked: fixture.expected.readingOrder.length,
       withdrawn: fixture.expected.withdrawnIds.length,
-      damaged: fixture.expected.unreadableIds.length,
+      damaged: fixture.expected.unreadableIds,
       retry: [],
       updated: '2025-03-11',
     })
@@ -233,6 +236,28 @@ describe('the shared archive fixture', () => {
     expect(result.mirror.files).toBe(16)
   })
 
+  test('a comment loaded from elsewhere no longer counts as unreadable, even after loading more', async () => {
+    bucket(fixture.files)
+    const { markedUnavailableIds, unreadableIds } = fixture.expected
+    const first = await load(collection())
+    const recovered = [markedUnavailableIds[0], unreadableIds[0]]
+    for (const id of recovered) first.saved.set(id, { commentId: id })
+    const progress = withoutLoaded(first.mirror, first.saved)
+    expect(unreadableCount(progress)).toBe(first.missing - 2)
+    const listed = { ...progress, unavailable: [] as string[] }
+    await readComments({
+      docket: fixture.docket,
+      since: '',
+      limit: 500,
+      saved: first.saved,
+      progress: listed,
+      signal: new AbortController().signal,
+      onRow: () => {},
+      onProgress: () => {},
+    })
+    expect(unreadableCount(listed)).toBe(first.missing - 2)
+  })
+
   test('counts marked comments as unavailable without fetching them', async () => {
     const server = bucket(fixture.files)
     const { markedUnavailableIds, readingOrder: ids } = fixture.expected
@@ -241,7 +266,7 @@ describe('the shared archive fixture', () => {
     expect(listing.groups.size).toBe(ids.length)
     for (const request of [collection(), documentCollection(Object.keys(fixture.documents)[0])]) {
       const result = await load(request)
-      expect(result.mirror.unavailable).toBe(markedUnavailableIds.length)
+      expect(result.mirror.unavailable).toEqual(markedUnavailableIds)
       expect(result.missing).toBe(markedUnavailableIds.length + fixture.expected.unreadableIds.length)
     }
     expect(server.requests.filter((name) => name.includes('_UNAVAILABLE'))).toEqual([])
@@ -358,7 +383,8 @@ test('many markers do not stop loading', async () => {
   const result = await load(collection({}, 'SYN-2025-0100'))
   expect(result.complete).toBe(true)
   expect(result.saved.size).toBe(1)
-  expect(result.mirror).toMatchObject({ archived: 1, unavailable: 39 })
+  expect(result.mirror).toMatchObject({ archived: 1 })
+  expect(result.mirror.unavailable).toHaveLength(39)
   expect(result.issue).toBe('39 comments could not be read from the archive.')
 })
 
@@ -413,7 +439,7 @@ test('retries passing errors, but not missing files', async () => {
   })
   const result = await load(collection({}, 'SYN-2025-0100'))
   expect(result.saved.size).toBe(3)
-  expect(result.mirror).toMatchObject({ damaged: 1, retry: [] })
+  expect(result.mirror).toMatchObject({ damaged: ['SYN-2025-0100-0003'], retry: [] })
   expect(server.reads().filter((name) => name.endsWith('0001.json'))).toHaveLength(3)
   expect(server.reads().filter((name) => name.endsWith('0003.json'))).toHaveLength(1)
 })
