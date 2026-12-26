@@ -18,6 +18,7 @@ pre:has(code) { background: #f4f6f8; padding: 1rem; }
 · <a href="docs/exports.md">Exports</a></p>
 <nav aria-label="Public API"><ul>
 <li><a href="#CommentsDownloader">CommentsDownloader</a></li>
+<li><a href="#MirrulationsDownloader">MirrulationsDownloader</a></li>
 <li><a href="#DownloadSummary">DownloadSummary</a></li>
 <li><a href="#ExportRow">ExportRow</a></li>
 <li><a href="#DownloadFailure">DownloadFailure</a></li>
@@ -124,6 +125,44 @@ Args:
 
 Returns:
     list of str: IDs for the given data_type from the specified csv_filename</pre>
+</section>
+<section>
+<h2 id="MirrulationsDownloader">MirrulationsDownloader</h2>
+<pre><code>MirrulationsDownloader(*, threads: int = 32) -&gt; None</code></pre>
+<pre>Download public comments from the Mirrulations archive without an API key.
+
+The archive is a public copy of Regulations.gov. It can lag behind the official API, and a
+later withdrawal or edit may not be reflected. Use CommentsDownloader for the official source.
+Comments are returned in the order of the SHA-256 digests of their IDs, and comments that the
+archive marks as withdrawn are left out.</pre>
+<h3 id="MirrulationsDownloader.close">close</h3>
+<pre><code>close(self) -&gt; None</code></pre>
+<pre>Stop pending reads and release pooled HTTP connections.</pre>
+<h3 id="MirrulationsDownloader.iter_comments_by_document">iter_comments_by_document</h3>
+<pre><code>iter_comments_by_document(self, document_id: str, *, skip_missing: bool = True) -&gt; collections.abc.Iterator[dict[str, str | int | float | bool | None]]</code></pre>
+<pre>Yield normalized comment records on one document.
+
+Comments that cannot be read are omitted with a warning. Set skip_missing=False to raise
+IncompleteDownloadError at the first one instead. Without their text they cannot be
+matched to a document, so this covers every unreadable comment in the docket.</pre>
+<h3 id="MirrulationsDownloader.iter_comments_by_docket">iter_comments_by_docket</h3>
+<pre><code>iter_comments_by_docket(self, docket_id: str, *, skip_missing: bool = True) -&gt; collections.abc.Iterator[dict[str, str | int | float | bool | None]]</code></pre>
+<pre>Yield normalized comment records in a docket, once per ID.
+
+Comments that cannot be read are omitted with a warning. Set skip_missing=False to raise
+IncompleteDownloadError at the first one instead.</pre>
+<h3 id="MirrulationsDownloader.gather_comments_by_document">gather_comments_by_document</h3>
+<pre><code>gather_comments_by_document(self, document_id: str, db_filename: str | os.PathLike[str] | None = None, csv_filename: str | os.PathLike[str] | None = None, *, resume: bool = False) -&gt; regulations_public_comments._models.DownloadSummary</code></pre>
+<pre>Export a document&#x27;s comments to CSV, SQLite or both.
+
+Comments that cannot be read are reported in missing_ids. With resume=True, a file-backed
+SQLite destination without CSV reuses the comment rows it already holds.</pre>
+<h3 id="MirrulationsDownloader.gather_comments_by_docket">gather_comments_by_docket</h3>
+<pre><code>gather_comments_by_docket(self, docket_id: str, db_filename: str | os.PathLike[str] | None = None, csv_filename: str | os.PathLike[str] | None = None, *, resume: bool = False) -&gt; regulations_public_comments._models.DownloadSummary</code></pre>
+<pre>Export a docket&#x27;s comments to CSV, SQLite or both.
+
+Comments that cannot be read are reported in missing_ids. With resume=True, a file-backed
+SQLite destination without CSV reuses the comment rows it already holds.</pre>
 </section>
 <section>
 <h2 id="DownloadSummary">DownloadSummary</h2>

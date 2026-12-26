@@ -11,12 +11,20 @@ from pathlib import Path
 import requests
 
 from ._attachments import attachment_rows, download_attachments
+from ._mirror_downloader import MirrulationsDownloader
 from .downloader import CommentsDownloader
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(description="Download Regulations.gov comments and their attachments")
     parser.add_argument("--key", help="API key (defaults to REGULATIONS_GOV_API_KEY)")
+    parser.add_argument(
+        "--source",
+        choices=("api", "mirrulations"),
+        default="api",
+        help="Where to read comments: the official API (default), or the Mirrulations archive, "
+        "which needs no key and can lag the API",
+    )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--document", help="Public document ID for which to download comments")
     target.add_argument("--docket", help="Public docket ID for which to download comments")
@@ -32,11 +40,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if existing and args.attachments_dir is None:
         parser.error("--attachments-dir is required with --from-csv or --from-sqlite")
     key = args.key if args.key is not None else os.environ.get("REGULATIONS_GOV_API_KEY")
-    downloader = None
+    downloader: CommentsDownloader | MirrulationsDownloader | None = None
     if not existing:
-        if not key:
+        if args.source == "mirrulations":
+            downloader = MirrulationsDownloader()
+        elif not key:
             parser.error("supply --key or set REGULATIONS_GOV_API_KEY")
-        downloader = CommentsDownloader(api_key=key)
+        else:
+            downloader = CommentsDownloader(api_key=key)
     logger = logging.getLogger(__package__)
     handler = logging.StreamHandler(sys.stdout)
     previous_level = logger.level

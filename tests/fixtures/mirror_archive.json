@@ -14,6 +14,12 @@
    "body": "{\"data\": {\"id\": \"SYN-2025-0009-0003\", \"type\": \"comments\", \"attributes\": {\"comment\": \"I support this fictional rule.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 3\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 3\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
   },
   {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0003_UNAVAILABLE",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "c51edfc736b16c54b1555fc21475fae8",
+   "body": "HTTP 502"
+  },
+  {
    "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0004(1).json",
    "lastModified": "2025-03-10T00:00:00.000Z",
    "etag": "7b6a458e75177b11d96d0d8354cd8c3d",
@@ -92,6 +98,12 @@
    "body": "{\"data\": {\"id\": \"SYN-2025-0009-0012\", \"type\": \"comments\", \"attributes\": {\"comment\": \"Original.\", \"postedDate\": \"2025-03-03T05:00:00Z\", \"receiveDate\": \"2025-03-03T05:00:00Z\", \"modifyDate\": \"2025-03-05T00:00:00Z\", \"docketId\": \"SYN-2025-0009\", \"agencyId\": \"SYN\", \"documentType\": \"Public Submission\", \"title\": \"Fictional comment 12\", \"commentOn\": \"0900000000000a01\", \"commentOnDocumentId\": \"SYN-2025-0009-0001\", \"withdrawn\": false, \"firstName\": \"Fictional\", \"lastName\": \"Person 12\", \"organization\": null, \"displayProperties\": [{\"name\": \"pageCount\"}]}}}"
   },
   {
+   "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/comments/SYN-2025-0009-0013_UNAVAILABLE",
+   "lastModified": "2025-03-06T01:00:00.000Z",
+   "etag": "c51edfc736b16c54b1555fc21475fae8",
+   "body": "HTTP 502"
+  },
+  {
    "key": "raw-data/SYN/SYN-2025-0009/text-SYN-2025-0009/docket/SYN-2025-0009(1).json",
    "lastModified": "2025-03-02T00:00:00.000Z",
    "etag": "1844e2d5d2d2879ecf50d11cdf2df431",
@@ -158,6 +170,9 @@
   ],
   "unreadableIds": [
    "SYN-2025-0009-0010"
+  ],
+  "markedUnavailableIds": [
+   "SYN-2025-0009-0013"
   ],
   "text": {
    "SYN-2025-0009-0003": "I support this fictional rule.",

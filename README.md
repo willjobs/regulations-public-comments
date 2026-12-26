@@ -19,6 +19,8 @@ Featured analyses read the submitted text of every comment followed by the text 
 
 Use the `regulations-public-comments` package to download comments, documents, and dockets, export records to CSV or SQLite, and analyze comment text in Python. The CLI can also save public comment attachments from Mirrulations during a comment download or from an existing export. [Download examples](docs/examples.md#how-do-i-download-comment-attachments)
 
+The CLI and Python package can also read comments from the Mirrulations archive, without an API key, with `--source mirrulations`. The API is the official source, and the archive can lag behind it. [Downloading from Mirrulations](docs/examples.md#can-i-download-comments-without-an-api-key)
+
 ### Guides and reference
 
 - [Examples](docs/examples.md) and [Jupyter notebook](examples/Examples.ipynb)
