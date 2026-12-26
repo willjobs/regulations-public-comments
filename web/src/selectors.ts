@@ -101,6 +101,25 @@ export function pickRandom(records: CommentRecord[], previous?: string, random =
   return pool[Math.floor(random() * pool.length)]
 }
 
+/** The largest groups, when a few texts make up much of the collection. */
+export function dominantTexts(counts: number[], total: number) {
+  const largest = [...counts]
+    .sort((a, b) => b - a)
+    .slice(0, 3)
+    .filter((count) => count >= 0.05 * total)
+  const matching = largest.reduce((sum, count) => sum + count, 0)
+  return total >= 20 && matching >= 0.25 * total ? { matching, texts: largest.length } : undefined
+}
+
+/** A whole percentage that calls only all of them 100%. */
+export function wholePercent(part: number, total: number) {
+  const rounded = Math.round((100 * part) / total)
+  return rounded === 100 && part < total ? 99 : rounded
+}
+
+export const textCount = (texts: number) =>
+  ['a single text', 'one of two texts', 'one of three texts'][texts - 1]
+
 export function percent(part: number, total: number) {
   return total ? Math.round((1000 * part) / total) / 10 : 0
 }

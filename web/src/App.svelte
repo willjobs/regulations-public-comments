@@ -429,6 +429,7 @@
             index,
             topics: stage === 'topics' ? dataset?.topics : undefined,
             grouped,
+            words: filters.length ? undefined : dataset?.words,
             includesAttachmentText,
             sample: coverageKind,
             postedCounts: !filters.length && timeline.field === 'posted' ? dataset?.postedCounts : undefined,
@@ -1195,6 +1196,12 @@
         break
     }
     browseSelection()
+  }
+
+  function openWord(word: string) {
+    mode = 'exact'
+    setQuery(word)
+    showComments()
   }
 
   function browseSelection() {
@@ -2919,13 +2926,7 @@
               {#if headline.family === 'wording'}
                 <p class="small muted">Similar wording alone cannot establish coordination or intent.</p>
               {/if}
-              <button class="link finding-action" onclick={() => openFinding(headline)}>
-                {headline.action} →
-              </button>
-              <details>
-                <summary>How this was calculated</summary>
-                <p class="small muted">{headline.method}</p>
-              </details>
+              {@render findingAction(headline)}
             </section>
           {:else}
             <section class="overview-intro">
@@ -2960,13 +2961,7 @@
               {#each findings.slice(1) as finding (finding.id)}
                 <article>
                   <p>{finding.text}</p>
-                  <button class="link finding-action" onclick={() => openFinding(finding)}>
-                    {finding.action} →
-                  </button>
-                  <details>
-                    <summary>How this was calculated</summary>
-                    <p class="small muted">{finding.method}</p>
-                  </details>
+                  {@render findingAction(finding)}
                 </article>
               {/each}
             </section>
@@ -3687,6 +3682,31 @@
     {/if}
   {/if}
 </main>
+{#snippet findingAction(finding: Finding)}
+  {#if finding.words}
+    <ul class="standout-words" aria-label={finding.text}>
+      {#each finding.words as { term, query: word, share: used } (term)}
+        <li>
+          <button title={`Read comments that mention “${word}”`} onclick={() => openWord(word)}>
+            <span>{term}</span>
+            {used}%
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <button class="link finding-action" onclick={() => openFinding(finding)}>
+      {finding.action} →
+    </button>
+  {/if}
+  {#if finding.method}
+    <details>
+      <summary>How this was calculated</summary>
+      <p class="small muted">{finding.method}</p>
+    </details>
+  {/if}
+{/snippet}
+
 {#snippet topicDetail(id: string, size: number, expanded: boolean)}
   <!-- A restored page number can exceed the pages at this size. -->
   {const last = $derived(Math.max(0, Math.ceil(topicExamples.length / size) - 1))}

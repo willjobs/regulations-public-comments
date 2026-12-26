@@ -17,7 +17,7 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
@@ -69,12 +69,13 @@ from regulations_public_comments.analytics import (
     group_similar_comments,
     project_embeddings,
 )
+from regulations_public_comments.analytics._words import WORDS_VERSION, standout_words
 from regulations_public_comments.analytics.duplicates import DUPLICATE_VERSION
 from regulations_public_comments.analytics.embeddings import MINILM_REVISION
 from regulations_public_comments.analytics.schema import calendar_date, has_text
 
 DOCKETS = ROOT / "library/dockets.json"
-# Stored analyses are reused until this, the topic, duplicate or embedding version, the docket
+# Stored analyses are reused until this, the topic, duplicate, word or embedding version, the docket
 # entry or the archive listing changes. Editing the code or uv.lock alone rebuilds nothing, so
 # bump this with any change to what the analysis or the screening of comments puts out,
 # including one that comes from a dependency upgrade. A rebuild of every docket takes hours.
@@ -740,6 +741,19 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
             "unreadable": sum(attachments.unreadable.values()),
         }
 
+    words = [
+        asdict(word)
+        for word in standout_words(
+            [comment.text for comment in distinct],
+            (
+                comment.text
+                for comment in comments
+                if has_text(comment) and comment.id not in analysis["attachment_only"]
+            ),
+            context=entry["title"],
+        )
+    ]
+
     def snapshot(records):
         messages, topic_entries, projection = describe(records)
         shown_ids = {record["id"] for record in records}
@@ -825,6 +839,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
                 "attachmentOnly": {"submissions": len(attachment_only)},
                 **({"attachmentText": attachment_text} if attachment_text else {}),
                 "groups": groups,
+                **({"words": words} if words else {}),
                 "topics": full_topics,
                 "unassigned": {
                     "submissions": analyzed - submissions,
@@ -863,23 +878,30 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
     return result, timings
 
 
+def percent(count, total):
+    """Round a share as the site does, without calling nearly all of them 100%."""
+    rounded = int(100 * count / total + 0.5)
+    return 99 if rounded == 100 and count < total else rounded
+
+
 def insight_for(dataset):
-    """Summarize the full analysis. Similar wording alone does not show coordination."""
+    """Lead with a few dominant texts, or else with the words that stand out.
+
+    `wording` in web/src/full.ts applies the same rule. Similar wording alone does not show
+    coordination.
+    """
     full = dataset["fullAnalysis"]
     analyzed = full["analyzed"]
     largest = [group["count"] for group in full["groups"][:3] if group["count"] >= 0.05 * analyzed]
     if analyzed >= 20 and sum(largest) >= 0.25 * analyzed:
-        texts = "one text" if len(largest) == 1 else f"one of {len(largest)} texts"
-        return f"{sum(largest):,} of {analyzed:,} analyzed comments closely match {texts}."
-    distinctive = analyzed - full["repeated"]
-    if full["repeated"] and analyzed >= 20 and distinctive >= 0.75 * analyzed:
-        return f"{distinctive:,} of {analyzed:,} analyzed comments don't closely match any other."
-    if full["repeated"]:
-        return (
-            f"{full['repeated']:,} of {analyzed:,} analyzed comments closely match "
-            "at least one other comment."
+        texts = ("a single text", "one of two texts", "one of three texts")[len(largest) - 1]
+        return f"{percent(sum(largest), analyzed)}% of comments closely match {texts}."
+    if words := full.get("words"):
+        listed = ", ".join(
+            f"{word['term']} ({percent(word['count'], analyzed)}%)" for word in words
         )
-    return f"{analyzed:,} comments analyzed, with no closely matching wording found."
+        return f"Words that stand out: {listed}."
+    return f"{analyzed:,} comments analyzed."
 
 
 def input_fingerprint(entry, listing):
@@ -889,6 +911,7 @@ def input_fingerprint(entry, listing):
         LIBRARY_TOPIC_VERSION,
         DUPLICATE_VERSION,
         MINILM_REVISION,
+        WORDS_VERSION,
         library_attachments.EXTRACTION_VERSION,
     ]
     return hashlib.sha256(encode([versions, entry, listing])).hexdigest()

@@ -73,7 +73,7 @@ describe('full analysis contract', () => {
     const snapshot = readSnapshot(fullSnapshot())
     const full = snapshot.fullAnalysis as FullAnalysis
     const texts = fullFindings(full, snapshot.postedCounts).map((finding) => finding.text)
-    expect(texts[0]).toBe('4,700 of 6,000 comments closely match one of 2 texts.')
+    expect(texts[0]).toBe('78% of comments closely match one of two texts.')
     expect(texts[1]).toContain('6,000 of 6,452 published comments')
     expect(texts[2]).toContain('4,500 of 6,000 comments')
     expect(fullCoverage(full, 3)).toBe('All 6,452 comments counted · 3 to read')
@@ -134,14 +134,36 @@ describe('full analysis contract', () => {
   })
 })
 
-test('a mostly individual set of comments leads with that, without a repeated text', () => {
+test('individual comments lead with standout words, and a few dominant texts lead without them', () => {
   const full = readSnapshot(fullSnapshot()).fullAnalysis!
-  const [wording] = fullFindings({
-    ...full,
-    analyzed: 1000,
-    repeated: 40,
-    groups: [{ ...full.groups[0], count: 20 }],
-  })
-  expect(wording.text).toBe('960 of 1,000 comments don’t closely match any other.')
-  expect(wording.excerpt).toBeUndefined()
+  const words = [
+    { term: 'wells', query: 'well', count: 3999 },
+    { term: 'creek', query: 'creek', count: 600 },
+  ]
+  const [dominant] = fullFindings({ ...full, words })
+  expect(dominant.text).toBe('78% of comments closely match one of two texts.')
+  expect(dominant.excerpt).toContain('drinking water')
+  const varied = { ...full, analyzed: 4000, repeated: 40, groups: [{ ...full.groups[0], count: 20 }] }
+  const [lead] = fullFindings({ ...varied, words })
+  expect(lead.words).toEqual([
+    { term: 'wells', query: 'well', share: 99 },
+    { term: 'creek', query: 'creek', share: 15 },
+  ])
+  expect(lead.method).toBeUndefined()
+  // Analyses published before words were added.
+  const [plain] = fullFindings(varied)
+  expect(plain.text).toBe('4,000 comments analyzed.')
+  expect(plain.excerpt).toBeUndefined()
+})
+
+test('a snapshot accepts only standout words with possible counts', () => {
+  const read = (words: unknown) => {
+    const snapshot = fullSnapshot()
+    Object.assign(snapshot.dataset.fullAnalysis, { words })
+    return () => readSnapshot(snapshot)
+  }
+  const word = { term: 'wells', query: 'well', count: 5 }
+  expect(read([word])().fullAnalysis!.words).toEqual([word])
+  for (const invalid of [[{ ...word, count: 6001 }], [{ ...word, extra: 1 }], [word, word], 'wells'])
+    expect(read(invalid)).toThrow()
 })

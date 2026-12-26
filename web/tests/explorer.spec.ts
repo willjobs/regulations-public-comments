@@ -416,6 +416,23 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   expect(csv).toContain('SYN-00')
 })
 
+test('an imported collection leads with its standout words', async ({ page }) => {
+  test.setTimeout(90_000)
+  const row = (n: number) => ({
+    id: `SYN-2025-0001-${1000 + n}`,
+    text: n % 2 ? `Reply ${n}: the lanterns by the pier went dark.` : `Reply ${n}: a ferry was late.`,
+  })
+  await page.goto('./')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'comments.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(Array.from({ length: 40 }, (_, n) => row(n)))),
+  })
+  await expect(page.getByText('Words that stand out')).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'lanterns 50%' }).click()
+  await expect(page.locator('.results-head').getByText(/^20 /)).toBeVisible()
+})
+
 test('mobile imports preserve attachments and empty datasets', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
