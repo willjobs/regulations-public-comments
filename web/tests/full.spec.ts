@@ -2,9 +2,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { fullSnapshot } from './fixtures/full'
 
-async function publish(context: BrowserContext, entries = 1) {
+async function publish(context: BrowserContext, entries = 1, change: object = {}) {
   const fixture = fullSnapshot()
   const dataset = fixture.dataset
+  Object.assign(dataset.fullAnalysis, change)
   const bytes = JSON.stringify(fixture)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const entry = (i: number) => ({
@@ -40,7 +41,7 @@ for (const width of [390, 1280]) {
     await featured.getByRole('link', { name: 'Explore the analysis' }).click()
 
     await expect(
-      page.getByRole('heading', { name: '4,700 of 6,000 comments closely match one of 2 texts.' }),
+      page.getByRole('heading', { name: '78% of comments closely match one of two texts.' }),
     ).toBeVisible()
     await expect(page.getByText('3 to read · totals cover 6,452 comments')).toBeVisible()
     await page.getByText('About this dataset').click()
@@ -149,3 +150,22 @@ for (const width of [390, 1280]) {
     await expect.poll(scrolled).toBe(0)
   })
 }
+
+test('a standout word opens the comments that mention it', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  await publish(context, 1, {
+    groups: [],
+    words: [{ term: 'waters', query: 'water', count: 3000 }],
+  })
+  await page.goto('./')
+  await page
+    .getByRole('region', { name: 'Featured analysis' })
+    .getByRole('link', { name: 'Explore the analysis' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Words that stand out' })).toBeVisible()
+  await fits(page)
+  await page.getByRole('button', { name: 'waters 50%' }).click()
+  await expect(page.locator('#comments-heading')).toBeFocused()
+  await expect(page.getByRole('button', { name: /search · water/ })).toBeVisible()
+  await expect(page.locator('mark').first()).toHaveText(/water/i)
+})

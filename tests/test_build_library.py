@@ -177,7 +177,7 @@ def test_listing_dedupes_filters_and_screens(tmp_path):
     assert not ids & {f"{docket}-{number}" for number in ("0200", "0201", "0202", "0204")}
     assert "person@example.com" not in json.dumps(snapshot)
     assert "Fictional" not in json.dumps(snapshot)
-    assert entry["insight"] == "30 of 37 analyzed comments closely match one text."
+    assert entry["insight"] == "81% of comments closely match a single text."
     assert full["failed"] == 0 and "verified" not in full
 
 
@@ -259,6 +259,7 @@ def test_stored_analyses_are_rebuilt_for_a_new_version_but_not_a_code_edit(monke
     assert build_library.input_fingerprint(ENTRY, listing) == before
     for name in (
         "LIBRARY_ANALYSIS_VERSION",
+        "WORDS_VERSION",
         "LIBRARY_TOPIC_VERSION",
         "DUPLICATE_VERSION",
         "MINILM_REVISION",
@@ -306,21 +307,19 @@ def test_dockets_file_and_listing_are_validated(tmp_path):
         build_library.parse_listing(b"<Error/>")
 
 
-def test_insight_does_not_claim_more_than_wording_matches():
-    def insight(groups, repeated):
-        full = {"analyzed": 6452, "repeated": repeated, "groups": [{"count": n} for n in groups]}
+def test_insight_leads_with_dominant_texts_or_else_standout_words():
+    def insight(groups, words=(), analyzed=6452):
+        full = {"analyzed": analyzed, "groups": [{"count": n} for n in groups]}
+        full["words"] = [{"term": term, "query": term, "count": n} for term, n in words]
         return build_library.insight_for({"fullAnalysis": full})
 
-    assert (
-        insight([3000, 2000, 900], 5900)
-        == "5,900 of 6,452 analyzed comments closely match one of 3 texts."
+    words = [("harbors", 3200), ("ferry", 645)]
+    assert insight([3000, 2000, 900], words) == (
+        "91% of comments closely match one of three texts."
     )
-    assert (
-        insight([5, 4], 2000)
-        == "2,000 of 6,452 analyzed comments closely match at least one other comment."
-    )
-    assert insight([5, 4], 9) == "6,443 of 6,452 analyzed comments don't closely match any other."
-    assert insight([], 0) == "6,452 comments analyzed, with no closely matching wording found."
+    assert insight([6450]) == "99% of comments closely match a single text."
+    assert insight([500, 400], words) == "Words that stand out: harbors (50%), ferry (10%)."
+    assert insight([5, 4]) == "6,452 comments analyzed."
 
 
 BODY = "We farm near the imaginary river. Please keep the fictional rule as it stands today."

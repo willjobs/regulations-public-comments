@@ -28,6 +28,7 @@ from regulations_public_comments.analytics import (
     project_embeddings,
     text_variants,
 )
+from regulations_public_comments.analytics._words import standout_words
 
 API = "https://api.regulations.gov/v4"
 
@@ -207,14 +208,29 @@ class AnalysisSession:
         self.search = build_search_index(self.comments)
         self.statistics = StatisticsIndex(self.comments)
 
-    def group(self):
+    def group(self, title):
         self.duplicates = group_similar_comments(self.comments)
         self.statistics = StatisticsIndex(self.comments, duplicates=self.duplicates)
         return {
             "groups": [asdict(group) for group in self.duplicates.groups],
             "settings": asdict(self.duplicates.settings),
             "version": self.duplicates.version,
+            "words": [asdict(word) for word in self.words(title)],
         }
+
+    def words(self, title):
+        # Each group counts once when choosing words, as in the published library.
+        representatives = {group.representative_id for group in self.duplicates.groups}
+        texts = [record for record in self.comments if record.text]
+        return standout_words(
+            [
+                record.text
+                for record in texts
+                if self.duplicates.assignments[record.id] is None or record.id in representatives
+            ],
+            (record.text for record in texts),
+            context=title,
+        )
 
     def variants(self):
         return [
@@ -349,7 +365,7 @@ def dispatch(action, serialized, buffer):
                 session = AnalysisSession(data)
                 result = asdict(session.statistics.summarize())
             case "groups":
-                result = session.group()
+                result = session.group(data["title"])
             case "variants":
                 result = session.variants()
             case "embed":

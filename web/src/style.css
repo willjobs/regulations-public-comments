@@ -1098,6 +1098,20 @@ a.button-link.primary:hover {
   color: var(--muted);
   margin: 0 0 0.35rem;
 }
+.standout-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.8rem 0 0.2rem;
+  padding: 0;
+}
+.standout-words button {
+  min-height: 44px;
+}
+.standout-words span {
+  font-weight: 650;
+}
 .finding-action {
   min-height: 44px;
   font-weight: 650;

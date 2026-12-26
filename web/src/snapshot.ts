@@ -164,6 +164,16 @@ function fullTopic(value: unknown, analyzed: number, distinct: number): boolean 
   )
 }
 
+function standoutWord(value: unknown, analyzed: number): boolean {
+  return (
+    object(value) &&
+    keys(value, ['term', 'query', 'count']) &&
+    bounded(value.term, 100) &&
+    bounded(value.query, 100) &&
+    integer(value.count, 1, analyzed)
+  )
+}
+
 function fullAnalysis(value: unknown, source: Record<string, unknown>, records: Set<string>): boolean {
   if (
     !object(value) ||
@@ -179,6 +189,7 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
       'attachmentOnly',
       'attachmentText',
       'groups',
+      'words',
       'topics',
       'unassigned',
       'source',
@@ -189,7 +200,7 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
     ])
   )
     return false
-  const { comments, analyzed, distinct, repeated, groupCount, groups, topics, unassigned } = value
+  const { comments, analyzed, distinct, repeated, groupCount, groups, words, topics, unassigned } = value
   const { attachmentOnly, attachmentText, analysisSettings } = value
   if (
     !integer(comments, records.size, Number.MAX_SAFE_INTEGER) ||
@@ -225,6 +236,13 @@ function fullAnalysis(value: unknown, source: Record<string, unknown>, records: 
     !Array.isArray(groups) ||
     groups.length > Math.min(20, groupCount) ||
     !groups.every((group) => fullGroup(group, records, analyzed)) ||
+    (words !== undefined &&
+      !(
+        Array.isArray(words) &&
+        words.length <= 10 &&
+        words.every((word) => standoutWord(word, analyzed)) &&
+        unique(words.map((word) => word.term))
+      )) ||
     !Array.isArray(topics) ||
     topics.length > 12 ||
     !topics.every((topic) => fullTopic(topic, analyzed, distinct)) ||

@@ -1,5 +1,5 @@
 import { palette } from './colors'
-import type { CommentRecord, Dataset, Message, Topic } from './contracts'
+import type { CommentRecord, Dataset, Message, StandoutWord, Topic } from './contracts'
 import { WorkerClient } from './worker/client'
 import { withoutSignatureMark } from './comment-text'
 
@@ -25,6 +25,7 @@ type Groups = {
   groups: { id: string; representative_id: string; record_ids: string[] }[]
   settings: unknown
   version: string
+  words: StandoutWord[]
 }
 
 type Topics = {
@@ -111,10 +112,11 @@ export class AnalysisClient extends WorkerClient {
   }
 
   async group(dataset: Dataset): Promise<Dataset> {
-    const groups = await this.run<Groups>('groups', null)
+    const groups = await this.run<Groups>('groups', { title: dataset.title })
     return {
       ...dataset,
       messages: groupMessages(dataset.records, groups.groups),
+      words: groups.words,
       provenance: {
         ...dataset.provenance,
         duplicates: { version: groups.version, settings: groups.settings },
