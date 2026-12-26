@@ -35,3 +35,7 @@ npm run test:e2e
 Use `npm run format` to apply frontend formatting. The Playwright suite builds the production bundle and serves it under a repository subpath. Set `EXPLORER_CHROMIUM` to use an existing Chromium binary. See [web/README.md](web/README.md) for local development and fixture guidance.
 
 Before committing, review the staged diff and run `git diff --cached --check`. Use synthetic or sanitized fixtures and keep credentials and raw comment collections out of Git.
+
+## Branches
+
+Name branches with a type prefix and a meaningful suffix, such as `feat/add-mirror` or `fix/resume-after-timeout`. Never use a `claude/` prefix, including when a tool or session suggests one.
