@@ -410,7 +410,7 @@ test('production worker runs FTS5, local MiniLM and projection on original impor
   await page.getByLabel('Search inline text').fill('wetland OR bus')
   await expect(page.getByText(/matching comments · .* results with similar wording grouped/)).toBeVisible()
   await expect(page.getByText('SYN-00', { exact: true }).first()).toBeVisible()
-  expect(resources.some((url) => url.endsWith('regulations_public_comments-2.0.0-py3-none-any.whl'))).toBe(
+  expect(resources.some((url) => url.endsWith('regulations_public_comments-3.0.0-py3-none-any.whl'))).toBe(
     true,
   )
   await expect(mode.getByRole('option', { name: 'Smart search' })).toBeEnabled({ timeout: 60_000 })

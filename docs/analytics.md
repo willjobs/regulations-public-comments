@@ -29,13 +29,13 @@ py -m venv .venv
 Install the tools directly from GitHub. The `[analytics]` extra enables the analytics tools.
 
 ```sh
-python -m pip install "regulations-public-comments[analytics] @ https://github.com/willjobs/regulations-public-comments/archive/refs/heads/master.zip"
+python -m pip install "regulations-public-comments[analytics] @ https://github.com/willjobs/regulations-public-comments/archive/refs/tags/3.0.0.zip"
 ```
 
 If you have a wheel (an installable file ending in `.whl`), you can install it with the same extras. Substitute your actual filename.
 
 ```sh
-python -m pip install "./regulations_public_comments-2.0.0-py3-none-any.whl[analytics]"
+python -m pip install "./regulations_public_comments-3.0.0-py3-none-any.whl[analytics]"
 ```
 
 ### With uv
@@ -43,13 +43,13 @@ python -m pip install "./regulations_public_comments-2.0.0-py3-none-any.whl[anal
 Run `uv venv` if you need an environment, then install the tools. [Get uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-uv pip install "regulations-public-comments[analytics] @ https://github.com/willjobs/regulations-public-comments/archive/refs/heads/master.zip"
+uv pip install "regulations-public-comments[analytics] @ https://github.com/willjobs/regulations-public-comments/archive/refs/tags/3.0.0.zip"
 ```
 
 If you have a wheel, substitute its filename and run the following install command instead.
 
 ```sh
-uv pip install "./regulations_public_comments-2.0.0-py3-none-any.whl[analytics]"
+uv pip install "./regulations_public_comments-3.0.0-py3-none-any.whl[analytics]"
 ```
 
 Use `[analytics,projection]` in the install command to add UMAP map coordinates.

@@ -52,10 +52,10 @@ The comment text is in the `comment` column of the CSV. The API can expose fewer
 
 ## Can I download comments without an API key?
 
-Yes, from [Mirrulations](https://registry.opendata.aws/mirrulations/), a public copy of Regulations.gov data. The API remains the official source. The archive can lag behind it, and a later withdrawal or edit may not be reflected. This needs the current source rather than the 2.0.0 release. From a source checkout:
+Yes, from [Mirrulations](https://registry.opendata.aws/mirrulations/), a public copy of Regulations.gov data. The API remains the official source. The archive can lag behind it, and a later withdrawal or edit may not be reflected. With version 3.0.0 or later installed:
 
 ```sh
-uv run regulations-public-comments --source mirrulations --docket FDA-2021-N-0270
+regulations-public-comments --source mirrulations --docket FDA-2021-N-0270
 ```
 
 In Python, `MirrulationsDownloader` has the same `iter_comments_by_*` and `gather_comments_by_*` methods for documents and dockets as `CommentsDownloader`:
