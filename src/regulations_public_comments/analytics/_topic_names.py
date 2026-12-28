@@ -73,7 +73,7 @@ _LEANING = re.compile(
     r"(?:i|we)(?: strongly| am| are)? (?:writing|write|oppose|support|urge|ask|request))(?![\w])",
     re.IGNORECASE,
 )
-LEANING_WEIGHT = 0.6
+LEANING_WEIGHT = 0.3
 _NOUNS = frozenset("bed breed feed need seed shed speed watershed weed".split())
 _BREAK = re.compile(r"[^\w\s'’&-]+|\s-+\s|--+|\n+|_+")
 _PROPER = re.compile(r"[A-Z][a-z][^\s]*(?: [A-Z][a-z][^\s]*)*")
@@ -112,6 +112,8 @@ def _words(part: str, stops: frozenset[str]) -> tuple[list[str], list[str], list
         and len(fold) > 2
         and not word.endswith("ly")
         and not word[0].isdigit()
+        # A docket number, such as FNA-2026-0661.
+        and not re.search(r"\d{3}", word)
         for word, fold in zip(lower, folded, strict=True)
     ]
     return words, folded, edge, [word in _LINK for word in lower]

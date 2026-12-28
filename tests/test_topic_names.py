@@ -86,6 +86,11 @@ def test_a_sentence_about_the_subject_comes_before_a_stock_opening():
     assert name == "“Shallow ponds dry up before the frogs can leave”"
 
 
+def test_a_docket_number_is_not_a_name():
+    texts = varied("SYN-2026-0661 tidal flooding", 12) + varied("bus fares", 12)
+    assert name_topics(texts, [range(12), range(12, 24)])[0] == "Tidal flooding"
+
+
 def test_the_browser_adds_names_to_its_topics():
     np = pytest.importorskip("numpy")
     path = Path(__file__).parents[1] / "web/src/worker/bridge.py"
