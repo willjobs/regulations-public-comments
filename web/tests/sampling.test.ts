@@ -131,12 +131,16 @@ describe('sampled snapshots', () => {
     timeline(dataset, false, (filter) => void filters.push(filter))
     await fireEvent.click(screen.getByRole('button', { name: /^2025-04-05: 4252 total/ }))
     expect(filters[0]).toMatchObject({ value: 'posted/2025-04-05/2025-04-05' })
-    expect(screen.getByText(/Busiest day · Apr 5 · 4,252\s+published comments/)).toBeTruthy()
+    // The label on the peak bar, which also selects it. Published totals are one series, so no legend.
+    expect(
+      screen.getByRole('button', { name: 'Busiest day · Apr 5 · 4,252 published comments' }),
+    ).toBeTruthy()
+    expect(document.querySelector('.legend')).toBeNull()
     expect(screen.getByText(/when the agency published comments/)).toBeTruthy()
     cleanup()
     timeline(dataset, true)
     expect(screen.queryByRole('button', { name: /4252 total/ })).toBeNull()
-    expect(screen.queryByText(/Busiest .* ·/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Busiest/ })).toBeNull()
     expect(screen.getByText('This chart counts sampled comments only.')).toBeTruthy()
   })
 

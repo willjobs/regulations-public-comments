@@ -517,11 +517,11 @@ test('loading more after a check keeps a record of the check', async ({ page, co
   const note = page.getByText(
     /Some comments were checked against Regulations.gov on .*, before more were loaded/,
   )
-  await expect(note.first()).toBeVisible()
+  await expect(note.filter({ visible: true })).toBeVisible()
   await expect(page.getByText('Refreshing drops the results of the check.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
-  await expect(note.first()).toBeVisible()
+  await expect(note.filter({ visible: true })).toBeVisible()
   await page.getByText('About this dataset', { exact: true }).click()
   await expect(note).toHaveCount(2)
 })

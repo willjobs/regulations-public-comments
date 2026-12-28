@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { getContext, tick } from 'svelte'
   import type { CommentRecord } from './contracts'
   import { formatCommentText } from './comment-text'
   import Highlight from './Highlight.svelte'
@@ -20,15 +20,21 @@
     /** Text to mark, set only for exact search. */
     highlightQuery?: string
   } = $props()
+  const hideParent = getContext<((parent: string) => boolean) | undefined>('hideParent')
   let formatted = $derived(record.text ? formatCommentText(record.text) : undefined)
   let snippet = $derived.by(() => {
     if (evidence) return formatCommentText(evidence)
     const text = formatted ?? 'Inline text unavailable.'
     const position = query ? (matchRanges(text, query)[0]?.[0] ?? -1) : -1
     const start = position > 80 ? position - 52 : 0
-    return (start ? '…' : '') + clip(text.slice(start), Math.max(190, query.length + 55))
+    // Blank lines would use up the few lines a snippet shows.
+    const rest = text.slice(start).replace(/\n\s*\n/g, '\n')
+    return (start ? '…' : '') + clip(rest, Math.max(420, query.length + 55))
   })
-  let full = $derived(expanded || !formatted || formatted === snippet)
+  // Short comments are shown whole, with their paragraphs.
+  let full = $derived(
+    expanded || !formatted || formatted === snippet || (!evidence && formatted.length <= 420),
+  )
   let open = $state(false)
   let copyStatus = $state('')
   let manualCopy = $state('')
@@ -63,7 +69,9 @@
       <Highlight text={formatted ?? 'Inline text unavailable.'} query={formatted ? highlightQuery : ''} />
     </p>
   {:else}
-    <p class="original"><Highlight text={snippet} query={highlightQuery} /></p>
+    <p class={['original', { snippet: !evidence }]}>
+      <Highlight text={snippet} query={highlightQuery} />
+    </p>
     <details bind:open>
       <summary>Read full comment</summary>
       <p class="original"><Highlight text={formatted!} query={highlightQuery} /></p>
@@ -74,14 +82,12 @@
     {#if record.title && record.title !== record.id}<span>{record.id}</span>{/if}
     {#if record.posted}<span>Posted <time datetime={record.posted}>{record.posted}</time></span>{/if}
     {#if record.received}<span>Received <time datetime={record.received}>{record.received}</time></span>{/if}
-    {#if record.parent}<span>Document {record.parent}</span>
+    {#if record.parent}{#if !hideParent?.(record.parent)}<span>Document {record.parent}</span>{/if}
     {:else if record.parentObject}<span>Parent object {record.parentObject}</span>{/if}
     {#if record.submitter}<span>{record.submitter}</span>{/if}
     {#if record.organization}<span>{record.organization}</span>{/if}
     {#if record.withdrawn}<span>Marked withdrawn by Regulations.gov</span>{/if}
-  </div>
-  <div class="record-meta">
-    {#if record.attachmentCount !== undefined}<span>
+    {#if record.attachmentCount}<span>
         {record.attachmentCount}
         {record.attachmentCount === 1 ? 'attachment' : 'attachments'}
       </span>{/if}

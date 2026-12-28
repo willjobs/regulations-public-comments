@@ -4,34 +4,59 @@
   import { officialDocument } from './links'
 
   let { dataset, now = new Date() }: { dataset: Dataset; now?: Date } = $props()
+  let id = $derived(dataset.source?.split('/').at(-1))
   // Regulations.gov document IDs begin with the agency's own code.
-  let agency = $derived(dataset.source?.split('/').at(-1)?.split('-')[0])
+  let agency = $derived(id?.split('-')[0])
   let status = $derived(dataset.officialStatus)
 </script>
 
 {#if agency}
   <ul class="docket-facts" aria-label="Docket facts">
+    <li>{id}</li>
     <li>Agency: {agency}</li>
     {#if status?.commentEnd}<li>{commentPeriod(status.commentEnd, now)}</li>{/if}
-    {#if status?.laterRule}
-      <li>
-        A rule was posted in this docket on {formatDay(status.laterRule.posted)}:
-        <a href={officialDocument(status.laterRule.id)}>{status.laterRule.title}</a>
-      </li>
-    {/if}
+    <li><a href={dataset.source}>View on Regulations.gov</a></li>
   </ul>
+  {#if status?.laterRule}
+    <p class="later-rule">
+      A rule was posted in this docket on {formatDay(status.laterRule.posted)}:
+      <a href={officialDocument(status.laterRule.id)}>{status.laterRule.title}</a>
+    </p>
+  {/if}
 {/if}
 
 <style>
+  .docket-facts,
+  .later-rule {
+    margin: 0 0 0.3rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
   .docket-facts {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.15rem 1.25rem;
+    gap: 0.1rem 1.1rem;
     list-style: none;
-    margin: 0 0 0.35rem;
     padding: 0;
-    font-size: 0.88rem;
-    font-weight: 600;
-    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .later-rule {
+    display: -webkit-box;
+    max-width: 120ch;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    overflow: hidden;
+  }
+  /* The clipped link stays reachable, and shows in full while it has focus. */
+  .later-rule:focus-within {
+    display: block;
+  }
+  @media (max-width: 650px) {
+    .later-rule {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
   }
 </style>

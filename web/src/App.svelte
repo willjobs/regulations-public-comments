@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fullTopicColor, neutral } from './colors'
-  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack, setContext } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { archiveChanged, clearListings, listComments, unreadableCount, withoutLoaded } from './mirror'
@@ -101,6 +101,8 @@
   const mobileViewNames = ['Overview', 'Timeline', 'Wording', 'Topics', 'Comments']
   const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
   let view = $state<(typeof views)[number]>('Overview')
+  // Kept here because the panel leaves the page on other tabs.
+  let aboutOpen = $state(false)
   let stage = $state<Stage>()
   let filters = $state<Filter[]>([])
   let selection = $state<string>()
@@ -250,6 +252,16 @@
   }
 
   let records = $derived(dataset?.records ?? [])
+  // Cards leave out a document that every card would repeat.
+  let sharedParent = $derived.by(() => {
+    const parents = new Set(records.map((record) => record.parent))
+    return parents.size === 1 ? [...parents][0] : undefined
+  })
+  setContext(
+    'hideParent',
+    (parent: string) =>
+      parent === sharedParent || !!dataset?.source?.endsWith(`/document/${encodeURIComponent(parent)}`),
+  )
   let hasPersonalKey = $derived(!!key && key !== 'DEMO_KEY')
   let archiveStatus = $derived(source && archive?.id === source.id ? archive : undefined)
   // A shared link names its own source, so the archive is offered before the lookup returns.
@@ -1392,6 +1404,7 @@
   }
 
   function reset() {
+    aboutOpen = false
     localDatasetId = crypto.randomUUID()
     activeCollection = undefined
     missingImport = undefined
@@ -2169,7 +2182,7 @@
         Overview: 'overview-heading',
         Timeline: 'activity-heading',
         'Repeated messages': 'groups-heading',
-        Topics: 'topics-heading',
+        Topics: 'topic-list',
         Comments: 'comments-heading',
       }[next],
     )
@@ -2853,37 +2866,139 @@
             Collection
           </span>
         </div>
-        <h1>{dataset.title}</h1>
-        {#if dataset.source}
-          <p class="source-line">
-            <span>{dataset.source.split('/').at(-1)}</span><a href={dataset.source}>
-              Official page on Regulations.gov
-            </a>
-          </p>
+        <h1 class={{ slim: view !== 'Overview' }}>{dataset.title}</h1>
+        <DocketFacts {dataset} />
+        {#if view === 'Overview' && dataset.officialSummary}
+          <DocketSummary summary={dataset.officialSummary} clamp />
         {/if}
-        {#if dataset.origin === 'snapshot'}<DocketFacts {dataset} />{/if}
-        {#if dataset.officialSummary}<DocketSummary summary={dataset.officialSummary} />{/if}
-        <p class="provenance">
-          <span class="provenance-dot" aria-hidden="true"></span>
-          {dataset.origin === 'synthetic'
-            ? 'Synthetic example'
-            : dataset.origin === 'live'
-              ? activeCollection?.preview
-                ? 'Free preview'
-                : 'Current collection'
-              : dataset.origin === 'snapshot'
-                ? 'Published snapshot'
-                : 'Local import'}
-          · {full
-            ? fullCoverage(full, records.length)
-            : (snapshotCoverage ?? `${records.length.toLocaleString()} loaded comments`)}
-          {#if dataset.origin === 'live' && expected}
-            · {expected.toLocaleString()} API-reported public comments on this document
-          {/if}{#if dataset.snapshot}
-            <span>
-              &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
-            </span>{/if}{dataset.partial && !full ? ' · Partial collection' : ''}
-        </p>
+        <div class="provenance-row">
+          <!-- Coverage is in the filter bar. Only a sample's published total is not repeated there. -->
+          {#if view === 'Overview' || (!full && (dataset.origin !== 'snapshot' || coverageKind !== 'complete'))}
+            <p class="provenance">
+              <span class="provenance-dot" aria-hidden="true"></span>
+              {dataset.origin === 'synthetic'
+                ? 'Synthetic example'
+                : dataset.origin === 'live'
+                  ? activeCollection?.preview
+                    ? 'Free preview'
+                    : 'Current collection'
+                  : dataset.origin === 'snapshot'
+                    ? 'Published snapshot'
+                    : 'Local import'}
+              {#if !full && coverageKind !== 'complete' && snapshotCoverage}· {snapshotCoverage}{/if}
+              {#if dataset.origin === 'live' && expected}
+                · {expected.toLocaleString()} API-reported public comments on this document
+              {/if}{#if dataset.snapshot}
+                <span>· <time datetime={dataset.snapshot}>{dataset.snapshot}</time></span>
+              {/if}{dataset.partial && !full ? ' · Partial collection' : ''}
+            </p>
+          {/if}
+          {#if view === 'Overview' && dataset.origin !== 'import'}
+            <details class="dataset-details" bind:open={aboutOpen}>
+              <summary>About this dataset</summary>
+              <p class="small muted">{dataset.description}</p>
+              {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
+                <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+              {/if}
+              {#if full}
+                <ul class="small muted">
+                  <li>
+                    Every comment was counted: {comments(full.comments)}, of which
+                    {full.analyzed.toLocaleString()} were compared for wording and topics.
+                    {records.length < full.comments
+                      ? `${records.length.toLocaleString()} are here to read.`
+                      : ''}
+                  </li>
+                  <li>Source: the {full.source} archive of Regulations.gov. Collected {full.collected}.</li>
+                  {#if full.verified}<li>Checked against Regulations.gov on {full.verified}.</li>{/if}
+                  {#if full.countedOnly}<li>
+                      {comments(full.countedOnly)}
+                      {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
+                      details or a postal address.
+                    </li>{/if}
+                  {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
+                  {#if full.attachmentText}<li>{attachmentNote(full)}</li>{/if}
+                  {#if full.failed}<li>
+                      {full.failed.toLocaleString()} archive files could not be read and are not counted.
+                    </li>{/if}
+                </ul>
+              {/if}
+              {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm && !archiveStatus}
+                <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
+                <button onclick={() => (latestScope = false)}>Keep browsing</button>
+              {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
+                <SourceChoice bind:value={loadFrom} disabled={busy} />
+                {#if loadFrom === 'mirror'}
+                  <p>
+                    This loads the comments on this document from a public copy of Regulations.gov, which can
+                    lag behind it{archiveStatus?.updated
+                      ? ` (archive last updated ${archiveStatus.updated})`
+                      : ''}.
+                    {#if archiveStatus?.count !== undefined}
+                      It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
+                    {/if}
+                  </p>
+                {:else}
+                  <p>
+                    This collects the current comments on this document. Each comment takes one request, and a
+                    key allows about {requestsPerHour.toLocaleString()} an hour.
+                  </p>
+                {/if}
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+                <div class="controls">
+                  {#if loadFrom === 'mirror' || hasPersonalKey}
+                    <button
+                      class="primary"
+                      disabled={busy}
+                      onclick={() => void collect(false, false, loadFrom, true)}
+                    >
+                      Load comments
+                    </button>
+                  {:else}
+                    <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
+                  {/if}
+                  <button onclick={() => (latestScope = false)}>Keep browsing</button>
+                </div>
+              {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
+                <p>
+                  This collects current public comments on this document only, up to 100,000 records.
+                  {#if snapshotTotal !== undefined}
+                    The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
+                  {:else}
+                    The current total is unavailable.
+                  {/if}
+                  A personal API key is required. Large collections can take time and use substantial quota and
+                  storage.
+                </p>
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+                <div class="controls">
+                  <button
+                    class="primary"
+                    disabled={!key || key === 'DEMO_KEY' || busy}
+                    onclick={() => void collect()}
+                  >
+                    Confirm collection
+                  </button>
+                  {#if !hasPersonalKey}
+                    <button onclick={connectPersonalKey}>Connect API key</button>
+                  {/if}
+                  <button onclick={() => (latestScope = false)}>Keep browsing</button>
+                </div>
+              {:else if dataset.origin === 'snapshot' && dataset.source && !request}
+                <button
+                  disabled={busy}
+                  onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}
+                >
+                  Get latest comments for this document
+                </button>
+              {/if}
+            </details>
+          {/if}
+        </div>
         {#if activeCollection?.via === 'mirror' && mirrorProgress && dataset.origin === 'live'}
           {const unreadable = $derived(unreadableCount(mirrorProgress))}
           {const sampled = $derived(mirrorProgress.checked < mirrorProgress.archived)}
@@ -2937,111 +3052,8 @@
               : ', so there is no archive copy to check'}.
           </p>
         {/if}
-        {#if dataset.origin === 'import'}
+        {#if view === 'Overview' && dataset.origin === 'import'}
           <p class="small muted">{dataset.description}</p>
-        {:else}
-          <details class="dataset-details">
-            <summary>About this dataset</summary>
-            <p class="small muted">{dataset.description}</p>
-            {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
-              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
-            {/if}
-            {#if full}
-              <ul class="small muted">
-                <li>
-                  Every comment was counted: {comments(full.comments)}, of which
-                  {full.analyzed.toLocaleString()} were compared for wording and topics.
-                  {records.length < full.comments
-                    ? `${records.length.toLocaleString()} are here to read.`
-                    : ''}
-                </li>
-                <li>Source: the {full.source} archive of Regulations.gov. Collected {full.collected}.</li>
-                {#if full.verified}<li>Checked against Regulations.gov on {full.verified}.</li>{/if}
-                {#if full.countedOnly}<li>
-                    {comments(full.countedOnly)}
-                    {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
-                    details or a postal address.
-                  </li>{/if}
-                {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
-                {#if full.attachmentText}<li>{attachmentNote(full)}</li>{/if}
-                {#if full.failed}<li>
-                    {full.failed.toLocaleString()} archive files could not be read and are not counted.
-                  </li>{/if}
-              </ul>
-            {/if}
-            {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm && !archiveStatus}
-              <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
-              <button onclick={() => (latestScope = false)}>Keep browsing</button>
-            {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
-              <SourceChoice bind:value={loadFrom} disabled={busy} />
-              {#if loadFrom === 'mirror'}
-                <p>
-                  This loads the comments on this document from a public copy of Regulations.gov, which can
-                  lag behind it{archiveStatus?.updated
-                    ? ` (archive last updated ${archiveStatus.updated})`
-                    : ''}.
-                  {#if archiveStatus?.count !== undefined}
-                    It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
-                  {/if}
-                </p>
-              {:else}
-                <p>
-                  This collects the current comments on this document. Each comment takes one request, and a
-                  key allows about {requestsPerHour.toLocaleString()} an hour.
-                </p>
-              {/if}
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
-              <div class="controls">
-                {#if loadFrom === 'mirror' || hasPersonalKey}
-                  <button
-                    class="primary"
-                    disabled={busy}
-                    onclick={() => void collect(false, false, loadFrom, true)}
-                  >
-                    Load comments
-                  </button>
-                {:else}
-                  <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
-                {/if}
-                <button onclick={() => (latestScope = false)}>Keep browsing</button>
-              </div>
-            {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
-              <p>
-                This collects current public comments on this document only, up to 100,000 records.
-                {#if snapshotTotal !== undefined}
-                  The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
-                {:else}
-                  The current total is unavailable.
-                {/if}
-                A personal API key is required. Large collections can take time and use substantial quota and storage.
-              </p>
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
-              <div class="controls">
-                <button
-                  class="primary"
-                  disabled={!key || key === 'DEMO_KEY' || busy}
-                  onclick={() => void collect()}
-                >
-                  Confirm collection
-                </button>
-                {#if !hasPersonalKey}
-                  <button onclick={connectPersonalKey}>Connect API key</button>
-                {/if}
-                <button onclick={() => (latestScope = false)}>Keep browsing</button>
-              </div>
-            {:else if dataset.origin === 'snapshot' && dataset.source && !request}
-              <button
-                disabled={busy}
-                onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}
-              >
-                Get latest comments for this document
-              </button>
-            {/if}
-          </details>
         {/if}
         {#if activeCollection?.preview && !busy}
           <button onclick={() => void collectMoreFromPreview()}>
@@ -3049,7 +3061,7 @@
           </button>
         {/if}
         {#if activeCollection && !activeCollection.preview}
-          <div class="controls">
+          <div class="controls refresh-controls">
             <button disabled={busy || checkRunning} onclick={() => void refreshCollection()}>
               Refresh data
             </button>
@@ -3785,8 +3797,8 @@
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
-        <h2 id="topics-heading" tabindex="-1">Topics</h2>
         {#if stage !== 'topics'}
+          <h2 id="topic-list" tabindex="-1">Topics</h2>
           <p class="empty">
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>

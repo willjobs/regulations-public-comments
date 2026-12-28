@@ -199,6 +199,12 @@
 </div>
 
 <style>
+  /* While idle it shares a line with the collection's other actions. */
+  .official-check:has(> button) {
+    display: inline-block;
+    margin-right: 1rem;
+    vertical-align: middle;
+  }
   .official-check p:empty {
     margin: 0;
   }
