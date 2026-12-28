@@ -42,7 +42,7 @@ installation directly from GitHub and a one-command download for the optional lo
 With Git and Python 3.11 through 3.14, run this in a virtual environment:
 
 ```sh
-python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@2.0.0
+python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@3.0.0
 ```
 
 See [Installation](docs/installation.md) for uv, Windows setup, and editable installs. Upgrading from 1.x? See the [migration guide](docs/migration.md).

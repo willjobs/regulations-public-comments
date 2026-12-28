@@ -17,7 +17,7 @@ On Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` in place of the `sourc
 Use `python -m pip install -e .` if you want Python to pick up local source changes. For a direct install from GitHub, with Git installed, run:
 
 ```sh
-python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@2.0.0
+python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@3.0.0
 ```
 
 ## Install with uv
@@ -34,13 +34,13 @@ uv run regulations-public-comments --help
 To install the CLI directly from GitHub so you can run it outside the checkout, use:
 
 ```sh
-uv tool install git+https://github.com/willjobs/regulations-public-comments.git@2.0.0
+uv tool install git+https://github.com/willjobs/regulations-public-comments.git@3.0.0
 regulations-public-comments --help
 ```
 
 If your shell cannot find the command, run `uv tool update-shell` and open a new terminal.
 
-The direct installation commands use the `2.0.0` release tag for reproducibility. Omit `@2.0.0` to install from the default branch instead.
+The direct installation commands use the `3.0.0` release tag for reproducibility. Omit `@3.0.0` to install from the default branch instead.
 
 ## Install the analytics tools
 
