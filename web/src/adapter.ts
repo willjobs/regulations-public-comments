@@ -180,7 +180,7 @@ export const adapter = {
             issue = [
               next.previewLimitReached ? 'The free preview reached its request limit.' : '',
               missing ? `${missing} comment details were unavailable.` : '',
-              stale ? `${stale} saved records were absent on restart. Earlier copies were retained.` : '',
+              stale ? `${stale} saved comments were absent on restart. Earlier copies were retained.` : '',
             ]
               .filter(Boolean)
               .join(' ')
@@ -201,12 +201,12 @@ export const adapter = {
         finished = true
         issue = request.preview
           ? 'The free preview reached its comment limit.'
-          : 'The record limit was reached. This is a bounded collection.'
+          : 'The comment limit was reached. This is a bounded collection.'
         if (missing) issue += ` ${missing} comment details were unavailable.`
       }
     } catch (error) {
       issue = signal.aborted
-        ? 'Collection paused. Resume to continue from saved records.'
+        ? 'Collection paused. Resume to continue from saved comments.'
         : error instanceof Error
           ? error.message
           : 'Collection stopped unexpectedly.'
@@ -422,7 +422,7 @@ export const adapter = {
       issue =
         [
           saved.size >= request.limit && progress.checked < progress.archived
-            ? `The record limit was reached. These comments are a random sample of ${request.scope === 'document' ? "this document's comments" : 'the archive'}.`
+            ? `The comment limit was reached. These comments are a random sample of ${request.scope === 'document' ? "this document's comments" : 'the archive'}.`
             : '',
           unreadable
             ? `${unreadable.toLocaleString()} ${unreadable === 1 ? 'comment' : 'comments'} could not be read from the archive.`
@@ -432,7 +432,7 @@ export const adapter = {
           .join(' ') || undefined
     } catch (error) {
       issue = signal.aborted
-        ? 'Collection paused. Resume to continue from saved records.'
+        ? 'Collection paused. Resume to continue from saved comments.'
         : error instanceof Error
           ? error.message
           : 'Loading stopped unexpectedly.'
@@ -461,13 +461,15 @@ export function collectionDataset(
   const { source, scope, since } = request
   const fromMirror = request.via === 'mirror'
   const sample = fromMirror && !!mirror && mirror.checked < mirror.archived
+  // Saved collections may have no title. A whole docket found through a document takes that title.
+  const named = source.title && source.title !== source.id ? source.title : undefined
   return {
-    title: scope === source.kind ? source.title : source.docket,
+    title: named ?? (scope === source.kind ? source.id : source.docket),
     source: scope === source.kind ? source.url : `${official}/docket/${source.docket}`,
     description: [
       fromMirror ? mirrorDescription(mirror, sample) : 'Regulations.gov public records',
-      expected === undefined ? '' : `${expected.toLocaleString()} API-reported public records`,
-      fromMirror && mirror?.verified ? describeCheck(mirror.verified).replace(/:.*|\.$/, '') : '',
+      expected === undefined ? '' : `${expected.toLocaleString()} API-reported public comments`,
+      fromMirror && mirror?.verified ? describeCheck(mirror.verified, (on) => on).replace(/:.*|\.$/, '') : '',
       since ? `Posted on or after ${since}` : '',
     ]
       .filter(Boolean)

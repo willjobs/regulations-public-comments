@@ -146,7 +146,7 @@ async function semantic(
 type RawTopics = {
   fitted_ids: string[]
   assignments: Record<string, string | null>
-  topics: { id: string; keywords: string[] }[]
+  topics: { id: string; keywords: string[]; name?: string }[]
   version: string
 }
 

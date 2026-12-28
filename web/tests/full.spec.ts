@@ -46,7 +46,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByText('3 to read · totals cover 6,452 comments')).toBeVisible()
     await page.getByText('About this dataset').click()
     await expect(page.getByText('12 comments are counted but not shown', { exact: false })).toBeVisible()
-    await expect(page.getByText(/Checked against Regulations.gov on 2025-05-02/)).toBeVisible()
+    await expect(page.getByText(/Checked against Regulations.gov on May 2, 2025/)).toBeVisible()
     await fits(page)
 
     const tabs = page.locator('.analysis-tabs button')
@@ -87,9 +87,11 @@ for (const width of [390, 1280]) {
 
     await page.getByRole('button', { name: /^Read \d+ comments? available on this topic/ }).click()
     await expect(page.getByText(/Filters and search work on the 3 comments you can read here/)).toBeVisible()
-    await expect(page.getByText(/of 3 sampled records/)).toBeVisible()
+    await expect(
+      page.getByLabel('Active filters', { exact: true }).getByText(/of 3 sampled comments/),
+    ).toBeVisible()
     await tabs.nth(0).click()
-    await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/sampled\s+submissions/)
+    await expect(page.getByRole('region', { name: 'Overview' })).toContainText(/sampled\s+comments/)
     await expect(page.getByText('4,700 of 6,000')).toHaveCount(0)
     await page.getByRole('button', { name: 'Export', exact: true }).click()
     await expect(page.getByText(/This export holds only the comments you can read here/)).toBeVisible()

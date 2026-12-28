@@ -29,6 +29,25 @@ test('renders comment HTML as plain text and exposes supplied metadata and offic
   )
 })
 
+test('a card omits a zero attachment count and a document every card shares', () => {
+  const record = {
+    id: 'A-1',
+    text: 'Words. '.repeat(100),
+    parent: 'A-9',
+    attachmentCount: 0,
+    attachmentLinks: [],
+  }
+  const { container } = render(Record, {
+    props: { record },
+    context: new Map([['hideParent', (parent: string) => parent === 'A-9']]),
+  })
+  expect(screen.queryByText('Document A-9')).toBeNull()
+  expect(screen.queryByText(/attachment/)).toBeNull()
+  const snippet = container.querySelector('.snippet')!.textContent!.trim()
+  expect(snippet.length).toBeGreaterThan(380)
+  expect(snippet.length).toBeLessThanOrEqual(421)
+})
+
 test('choosing a dated bar emits an inclusive filter with the posted date field', async () => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -46,6 +65,6 @@ test('choosing a dated bar emits an inclusive filter with the posted date field'
     grouped: true,
     apply: (filter: Filter) => filters.push(filter),
   })
-  await fireEvent.click(screen.getByRole('button', { name: /^2025-04-01: 3 total/ }))
+  await fireEvent.click(screen.getByRole('button', { name: /^Apr 1, 2025: 3 total/ }))
   expect(filters[0]).toMatchObject({ category: 'date', value: 'posted/2025-04-01/2025-04-01' })
 })

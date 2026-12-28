@@ -95,10 +95,10 @@ describe('comparing a collection with the official listing', () => {
   test('says when a check covers only some of the collection', () => {
     const check = { on: '2025-05-01', added: 1, updated: 0, removed: 0, withdrawn: 0, unchecked: 0 }
     expect(describeCheck(check)).toBe(
-      'Checked against Regulations.gov on 2025-05-01: 1 comment added, 0 updated.',
+      'Checked against Regulations.gov on May 1, 2025: 1 comment added, 0 updated.',
     )
     expect(describeCheck({ ...check, beforeMore: true })).toBe(
-      'Some comments were checked against Regulations.gov on 2025-05-01, before more were loaded.',
+      'Some comments were checked against Regulations.gov on May 1, 2025, before more were loaded.',
     )
   })
 

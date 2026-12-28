@@ -36,6 +36,19 @@ describe('topic labels', () => {
     expect(topicLabels([topic('a', 'rule', 'rules', 'rule changes', 'water')]).get('a')).toBe('rule · water')
   })
 
+  test('uses the names that the analysis gives', () => {
+    const named = [
+      { ...topic('a', 'water'), name: 'Duration of status' },
+      { ...topic('b', 'water'), name: 'Duration of status' },
+      topic('c', 'water'),
+    ]
+    expect([...topicLabels(named).values()]).toEqual([
+      'Duration of status',
+      'Duration of status (2)',
+      'water',
+    ])
+  })
+
   test('is never empty and never identical between topics', () => {
     const same = [topic('a', 'water'), topic('b', 'water'), topic('c', 'just', 'like')]
     const labels = [...topicLabels(same).values()]
@@ -103,6 +116,52 @@ describe('wording differences', () => {
       expect(signed(ending), ending).toHaveLength(1)
   })
 
+  test('hides a name and place added at the very end, in any letter case', () => {
+    const endings = [
+      'jane doe Springfield, IL',
+      'john q. sample springfield il',
+      'sincerely pat example',
+      'mary placeholder, dayton, ohio.',
+      'lee nobody 62701',
+      'sam invented, st. louis, mo',
+      'Mrs. Pat Example 12 sample lane Exampleton, Lincolnshire ZZ99 9ZZ',
+    ]
+    const signed = endings.map((ending, i) => record(String(i + 3), `${base} ${ending}`))
+    expect(compareWording([record('1', base), record('2', base), ...signed])).toMatchObject({
+      differences: [],
+      hidden: endings.length,
+    })
+  })
+
+  test('hides signatures that share a town or surname, or follow a lost period', () => {
+    for (const [first, second] of [
+      [`${base} jane doe springfield il`, `${base} bob roe springfield il`],
+      [`${base} jane doe`, `${base} bob doe`],
+      [base, `${base.slice(0, -1)} jane doe springfield`],
+    ])
+      expect(
+        compareWording([record('1', first), record('2', first), record('3', second)]),
+        second,
+      ).toMatchObject({ differences: [], hidden: 1 })
+  })
+
+  test('cuts a signature from the end of a longer edit', () => {
+    const edited = `${base.replace('public', 'open to everyone')} jane doe Springfield, IL`
+    const result = compareWording([record('1', base), record('2', base), record('3', edited)])
+    expect(JSON.stringify(result.differences)).not.toMatch(/jane|Springfield/)
+    expect(result.differences[0].added).toContain('open to everyone.')
+  })
+
+  test('still lists a word changed in the middle or a sentence added at the end', () => {
+    const compare = (text: string) =>
+      compareWording([record('1', base), record('2', base), record('3', text)])
+    expect(compare(base.replace('keep', 'strongly keep'))).toMatchObject({
+      differences: [{ removed: '', added: 'strongly', count: 1 }],
+      hidden: 0,
+    })
+    expect(compare(`${base} Do not do this to me.`).differences).toHaveLength(1)
+  })
+
   test('keeps a change of substance, clips long text and reports a cap', () => {
     const result = compareWording([
       record('1', 'I support the schedule.'),
@@ -112,6 +171,46 @@ describe('wording differences', () => {
     expect(result.differences[0].added.length).toBeLessThanOrEqual(161)
     const many = Array.from({ length: maxVariationMembers + 3 }, (_, i) => record(String(i), base))
     expect(compareWording(many)).toMatchObject({ compared: maxVariationMembers, capped: true })
+  })
+
+  test('hides addresses, contact details and names wherever they are', () => {
+    const shown = (first: string, second: string) =>
+      compareWording([record('1', first), record('2', first), record('3', second)])
+    for (const ending of [
+      'Jane Doe 123 North Main Street Apt 4 Springfield, IL 62704',
+      'jane doe 123 north main street apt 4 springfield, il 62704',
+      'Sincerely, Jane Doe 123 North Main Street Apt 4 Springfield, IL 62704 (555) 555-0100',
+      'Jane Doe, Springfield, IL. Thank you.',
+      'Jane Doe. 55 Elm Street. Springfield.',
+      'You can reach me at jane@example.org if you have any questions about what I wrote here.',
+    ])
+      expect(shown(base, `${base} ${ending}`), ending).toMatchObject({ differences: [], hidden: 1 })
+    const phone = 'Sent from my iPhone'
+    for (const [first, second] of [
+      [`${base} Jane Doe ${phone}`, `${base} John Roe ${phone}`],
+      [base, `Jane Doe, Springfield IL. ${base}`],
+      [base, `I am Jane Doe and I live in the mountains. ${base}`],
+      [`${base} Jane Doe wrote this for everyone here.`, `${base} John Roe wrote this for everyone here.`],
+    ])
+      expect(shown(first, second), second).toMatchObject({ differences: [], hidden: 1 })
+    for (const added of ['I hiked 3 times and saw 10000 acres burn.', 'I am a retired nurse.'])
+      expect(shown(base, `${base} ${added}`).differences, added).toHaveLength(1)
+  })
+
+  test('hides names given in the body of a comment', () => {
+    const letter = (name: string, rest = 'I am a student in Ohio.') =>
+      `Dear Secretary, My name is ${name}. ${rest} Please keep school meals free for every child.`
+    const signed = [record('1', letter('Ann Lee')), record('2', letter('Ann Lee'))]
+    for (const text of [
+      letter('Bo Diaz'),
+      letter('Mr. Bo Diaz'),
+      letter('Bo Diaz, RD', 'I am a teacher in Iowa.'),
+      letter('Ann Lee').replace('My name is Ann Lee. ', ''),
+    ])
+      expect(compareWording([...signed, record('3', text)])).toMatchObject({ differences: [], hidden: 1 })
+    expect(
+      compareWording([...signed, record('3', letter('Ann Lee').replace('every child', 'all'))]).differences,
+    ).toHaveLength(1)
   })
 })
 

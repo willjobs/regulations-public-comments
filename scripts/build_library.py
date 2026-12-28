@@ -76,6 +76,7 @@ from regulations_public_comments.analytics import (
     group_similar_comments,
     project_embeddings,
 )
+from regulations_public_comments.analytics._topic_names import TOPIC_NAMES_VERSION, name_topics
 from regulations_public_comments.analytics._words import WORDS_VERSION, standout_words
 from regulations_public_comments.analytics.duplicates import DUPLICATE_VERSION
 from regulations_public_comments.analytics.embeddings import MINILM_REVISION
@@ -315,6 +316,8 @@ class Topic:
     # Distinct messages, nearest to the centre first.
     distinct_message_ids: tuple[str, ...]
     record_ids: tuple[str, ...]
+    # Words that the comments share, or nothing when none set the topic apart.
+    name: str = ""
 
 
 def combine(rows, attachments):
@@ -348,7 +351,7 @@ def combine(rows, attachments):
     return texts, embedded, masked
 
 
-def analyze(rows, provider, *, cache=None, attachments=None):
+def analyze(rows, provider, *, cache=None, attachments=None, title=""):
     """Group all comments as cleaned text, then model topics on the distinct messages."""
     timings = {}
     started = time.monotonic()
@@ -392,12 +395,12 @@ def analyze(rows, provider, *, cache=None, attachments=None):
         min_cluster_size=min_cluster_size,
         min_samples=MIN_SAMPLES,
     )
-    labels = topic_keywords(
-        [comment.text[:KEYWORD_CHARS] for comment in fitted], clusters, stop_words=STOP_WORDS
-    )
+    fitted_texts = [comment.text[:KEYWORD_CHARS] for comment in fitted]
+    labels = topic_keywords(fitted_texts, clusters, stop_words=STOP_WORDS)
+    names = name_topics(fitted_texts, clusters, context=title)
     members = {group.representative_id: group.record_ids for group in duplicates.groups}
     topics = []
-    for indices, keywords in zip(clusters, labels, strict=True):
+    for indices, keywords, name in zip(clusters, labels, names, strict=True):
         if not keywords:
             continue
         keys = tuple(fitted[index].id for index in indices)
@@ -407,6 +410,7 @@ def analyze(rows, provider, *, cache=None, attachments=None):
                 tuple(keywords),
                 keys,
                 tuple(sorted(i for key in keys for i in members.get(key, (key,)))),
+                "" if has_contact(name) else name,
             )
         )
     topics.sort(key=lambda topic: (-len(topic.record_ids), topic.id))
@@ -453,7 +457,11 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
     if not screened:
         raise ValueError("No publishable comments")
     analysis, timings = analyze(
-        published, provider, cache=cache, attachments=attachments.texts if attachments else None
+        published,
+        provider,
+        cache=cache,
+        attachments=attachments.texts if attachments else None,
+        title=entry["title"],
     )
     comments, duplicates = analysis["comments"], analysis["duplicates"]
     distinct, embeddings, vectors = (
@@ -518,6 +526,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
         {
             "id": topic.id,
             "keywords": list(topic.keywords),
+            **({"name": topic.name} if topic.name else {}),
             "submissions": len(topic.record_ids),
             "messages": len(topic.distinct_message_ids),
             "examples": examples(topic),
@@ -588,6 +597,7 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
             item = {
                 "id": topic.id,
                 "keywords": list(topic.keywords),
+                **({"name": topic.name} if topic.name else {}),
                 "color": TOPIC_COLORS[index % len(TOPIC_COLORS)],
             }
             nearest = [key for key in topic.distinct_message_ids if key in assigned]
@@ -676,9 +686,9 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
                 f"archive on {today}. Repeated wording and topics were computed over "
                 + compared_text
                 + (
-                    f"The records shown here are {len(records):,} comments chosen at random. "
+                    f"The comments shown here are {len(records):,} chosen at random. "
                     if len(records) < len(public)
-                    else "The records shown here are every comment that passed screening. "
+                    else "The comments shown here are all that passed screening. "
                 )
                 + f"{excluded:,} comments with apparent contact details or postal addresses are "
                 "counted but not shown. They were compared with those details and signatures "
@@ -788,6 +798,7 @@ def input_fingerprint(entry, listing):
     versions = [
         LIBRARY_ANALYSIS_VERSION,
         LIBRARY_TOPIC_VERSION,
+        TOPIC_NAMES_VERSION,
         DUPLICATE_VERSION,
         MINILM_REVISION,
         WORDS_VERSION,

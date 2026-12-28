@@ -28,6 +28,8 @@ export interface Message {
 export interface Topic {
   id: string
   keywords: string[]
+  /** Phrases from the comments, or a sentence they share in quotation marks. */
+  name?: string
   color: string
   /** Comment IDs nearest the topic centre, when the snapshot records them. */
   examples?: string[]
@@ -68,6 +70,7 @@ export interface FullGroup {
 export interface FullTopic {
   id: string
   keywords: string[]
+  name?: string
   submissions: number
   messages: number
   examples?: { id: string; text: string }[]

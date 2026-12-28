@@ -1,0 +1,118 @@
+/* The About page is static, so it takes the Explorer's fonts, colors and header style from CSS alone. */
+@import '@fontsource-variable/figtree/wght.css';
+@import '@fontsource-variable/fraunces/wght.css';
+@import '../src/style.css';
+
+.about-page .header-inner {
+  flex-wrap: wrap;
+  min-height: 54px;
+  row-gap: 0;
+}
+.about-brand,
+.about-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+.about-brand {
+  font-family: var(--serif);
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+.about-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  font-size: 0.88rem;
+}
+.about-nav a {
+  padding-inline: 0.45rem;
+  border-block: 2px solid transparent;
+}
+.about-nav a[aria-current] {
+  border-bottom-color: var(--apricot);
+}
+.about-nav a:hover {
+  background: var(--aubergine-light);
+}
+
+.about-title {
+  padding-block: clamp(1.8rem, 5vw, 3.6rem);
+  color: var(--cream);
+  background: var(--aubergine);
+}
+.about-title > div,
+.about-page main {
+  width: min(100% - 2.5rem, 880px);
+  margin-inline: auto;
+}
+.about-title h1 {
+  font-size: clamp(2.1rem, 5vw, 3.4rem);
+}
+.about-title p {
+  margin: 0;
+  font-size: 1.1rem;
+  color: #e3cde2;
+}
+.about-page section {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: 0 2rem;
+  padding-block: 2rem 1.4rem;
+}
+.about-page section + section {
+  border-top: 1px solid var(--line);
+}
+.about-page h2 {
+  font-size: 1.45rem;
+}
+.about-page dt {
+  font-weight: 700;
+}
+.about-page dd {
+  margin: 0 0 0.8rem;
+  max-width: 68ch;
+}
+.about-page ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.about-page li {
+  max-width: 68ch;
+  margin-bottom: 0.5rem;
+}
+.about-page ul.about-links {
+  padding: 0;
+  list-style: none;
+}
+.about-links li {
+  margin: 0;
+}
+.about-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.about-page footer {
+  width: min(100% - 2.5rem, 880px);
+}
+
+@media (max-width: 650px) {
+  .about-brand {
+    font-size: 1.22rem;
+  }
+  .about-nav {
+    margin-inline-start: -0.45rem;
+  }
+  .about-title > div,
+  .about-page main,
+  .about-page footer {
+    width: calc(100% - 1.75rem);
+  }
+  .about-page section {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 1.4rem 0.8rem;
+  }
+}

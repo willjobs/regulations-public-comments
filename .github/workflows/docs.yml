@@ -100,6 +100,8 @@ jobs:
         run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Check that link preview images can be drawn
+        run: uv run --locked --with pillow==13.0.0 python scripts/social_images.py "$RUNNER_TEMP/social.png"
       - name: Stage the approved public snapshot
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:
@@ -143,7 +145,8 @@ jobs:
           fi
           library="$RUNNER_TEMP/explorer-library/featured.zip"
           uv run --no-sync python scripts/library_assets.py restore "$library"
-          uv run --no-sync python scripts/library_assets.py stage "$library" web/public
+          # Pillow draws the link preview images and is not a project dependency.
+          uv run --locked --with pillow==13.0.0 python scripts/library_assets.py stage "$library" web/public
       - name: Build Explorer with the repository wheel
         working-directory: web
         run: npm run build

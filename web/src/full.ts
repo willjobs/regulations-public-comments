@@ -1,5 +1,7 @@
 import type { CommentRecord, FullAnalysis, PostedCounts } from './contracts'
 import { postedNote } from './coverage'
+import { formatDay } from './docket'
+import { distinctLabel, quotedLabel } from './topic-labels'
 import { wordsFinding, type Finding } from './findings'
 import { excerpt } from './excerpt'
 import { dominantTexts, percent, textCount, wholePercent } from './selectors'
@@ -12,13 +14,7 @@ export const share = (part: number, total: number) =>
   part && percent(part, total) < 0.1 ? '<0.1%' : `${percent(part, total)}%`
 export const comments = (count: number) => `${number(count)} ${count === 1 ? 'comment' : 'comments'}`
 
-const day = (value: string) =>
-  new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(value + 'T00:00:00Z'))
+const day = (value: string) => formatDay(value, 'short')
 
 export function dateRange(first?: string, last?: string) {
   const from = first ?? last
@@ -67,17 +63,12 @@ export function unassignedLabel(full: FullAnalysis) {
     : 'No clear topic'
 }
 
-/** The builder chooses a few distinct terms for each topic, so all of them make its name. */
+/** The builder names each topic. Older analyses have a few distinct terms instead, which all make its name. */
 export function fullTopicLabels(full: FullAnalysis) {
   const labels = new Map<string, string>()
   const taken = new Set<string>()
-  for (const topic of full.topics) {
-    const name = topic.keywords.slice(0, 4).join(' · ')
-    let label = name
-    for (let next = 2; taken.has(label.toLowerCase()); next++) label = `${name} (${next})`
-    taken.add(label.toLowerCase())
-    labels.set(topic.id, label)
-  }
+  for (const topic of full.topics)
+    labels.set(topic.id, distinctLabel(topic.name ?? topic.keywords.slice(0, 4).join(' · '), taken))
   return labels
 }
 
@@ -128,7 +119,7 @@ export function fullFindings(
       id: 'posted-peak',
       family: 'activity',
       score: 60,
-      text: `${day(peak[0])} was the busiest posted date, with ${number(peak[1])} of ${number(total)} published comments.`,
+      text: `${day(peak[0])} was the busiest single day, with ${number(peak[1])} of ${number(total)} published comments.`,
       method: `Counts every published comment on this document by posted date. ${postedNote}`,
       evidence: { kind: 'dates' },
       action: 'View daily activity',
@@ -139,7 +130,7 @@ export function fullFindings(
       id: 'full-topic',
       family: 'topics',
       score: 50,
-      text: `The largest topic, “${fullTopicLabels(full).get(largest.id)}”, has ${number(largest.submissions)} of ${comments(
+      text: `The largest topic, ${quotedLabel(fullTopicLabels(full).get(largest.id))}, has ${number(largest.submissions)} of ${comments(
         full.analyzed,
       )} with text (${percent(largest.submissions, full.analyzed)}%).`,
       method: 'Each comment has at most one primary topic and may discuss several issues.',

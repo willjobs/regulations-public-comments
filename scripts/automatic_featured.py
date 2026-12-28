@@ -7,6 +7,7 @@ import re
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 
+import social_images
 from discovery_assets import MAX_FEATURED_PACKAGE, MAX_SNAPSHOT, read_member
 from refresh_discovery import DOCUMENT_ID
 
@@ -220,12 +221,32 @@ def write_package(destination, assets):
     temporary.replace(destination)
 
 
-def analysis_page(entry):
-    """A static address with its own title and description that forwards to the analysis."""
+def social_image(entry, directory):
+    """Draw the analysis image into its page's directory and return its version, if possible."""
+    try:
+        image = social_images.analysis_card(entry)
+        (directory / "social.png").write_bytes(image)
+    except Exception as error:  # Any drawing problem must leave the rest of the site intact.
+        print(
+            f"::warning::Using the site image for {entry['id']} ({type(error).__name__}: {error})."
+        )
+        return None
+    return hashlib.sha256(image).hexdigest()[:12]
+
+
+def analysis_page(entry, image_version=None):
+    """A static address with its own title and description that forwards to the analysis.
+
+    It shows the analysis image when one was drawn, and otherwise the site image.
+    """
     title = html.escape(f"{entry['title']} | Public Comment Explorer")
     description = html.escape(entry["insight"])
     canonical = f"{SITE_URL}analyses/{entry['id']}/"
     target = html.escape(f"../../?data=snapshot&featured={entry['id']}")
+    image, alt = f"{SITE_URL}social.png", html.escape(social_images.SITE_ALT)
+    if image_version:
+        image = f"{canonical}social.png?v={image_version}"
+        alt = html.escape(f"{entry['title']}. {entry['insight']}")
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -237,6 +258,14 @@ def analysis_page(entry):
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{description}">
 <meta property="og:url" content="{canonical}">
+<meta property="og:image" content="{image}">
+<meta property="og:image:width" content="{social_images.WIDTH}">
+<meta property="og:image:height" content="{social_images.HEIGHT}">
+<meta property="og:image:alt" content="{alt}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
 <link rel="canonical" href="{canonical}">
 <meta http-equiv="refresh" content="0; url={target}">
 </head>
@@ -267,7 +296,8 @@ def stage_assets(assets, public):
         (directory / f"{entry['id']}-{entry['sha256']}.json").write_bytes(raw)
         page = public / "analyses" / entry["id"]
         page.mkdir(parents=True, exist_ok=True)
-        (page / "index.html").write_text(analysis_page(entry), encoding="utf-8")
+        version = social_image(entry, page)
+        (page / "index.html").write_text(analysis_page(entry, version), encoding="utf-8")
     (public / "featured.json").write_bytes(
         encode(
             {

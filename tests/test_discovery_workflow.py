@@ -506,3 +506,92 @@ def test_analysis_page_escapes_official_text():
         'href="https://willjobs.com/regulations-public-comments/analyses/syn-2025-0001-0001/"'
         in (page)
     )
+
+
+def analysis_entry(**changes):
+    return {
+        "id": "syn-2025-0001-0001",
+        "title": "Synthetic water rule",
+        "agency": "SYN",
+        "insight": "Words that stand out: professional degree (51%), graduate (41%).",
+        "records": 500,
+        "sourceTotal": 19629,
+        **changes,
+    }
+
+
+def staged_page(public, entry):
+    import automatic_featured
+
+    automatic_featured.stage_assets([({**entry, "sha256": "0" * 64}, b'{"dataset": {}}')], public)
+    return (public / "analyses" / entry["id"] / "index.html").read_text(encoding="utf-8")
+
+
+def test_analysis_page_uses_the_site_image_without_pillow(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    monkeypatch.delitem(sys.modules, "PIL.Image", raising=False)
+    monkeypatch.delitem(sys.modules, "PIL.ImageFont", raising=False)
+
+    page = staged_page(tmp_path, analysis_entry())
+
+    site = "https://willjobs.com/regulations-public-comments/social.png"
+    assert f'<meta property="og:image" content="{site}">' in page
+    assert '<meta property="og:image:width" content="1200">' in page
+    assert '<meta property="og:image:height" content="630">' in page
+    assert '<meta name="twitter:card" content="summary_large_image">' in page
+    assert not (tmp_path / "analyses/syn-2025-0001-0001/social.png").exists()
+
+
+def test_analysis_page_links_its_own_image_and_one_failure_keeps_the_rest(tmp_path, monkeypatch):
+    import social_images
+
+    def card(entry):
+        if entry["id"] == "broken":
+            raise OSError("no font")
+        return b"synthetic image"
+
+    monkeypatch.setattr(social_images, "analysis_card", card)
+
+    own = staged_page(tmp_path, analysis_entry(title='A "quoted" rule'))
+    other = staged_page(tmp_path, analysis_entry(id="broken"))
+
+    version = hashlib.sha256(b"synthetic image").hexdigest()[:12]
+    assert f"analyses/syn-2025-0001-0001/social.png?v={version}" in own
+    assert 'og:image:alt" content="A &quot;quoted&quot; rule. Words that stand out' in own
+    assert 'content="https://willjobs.com/regulations-public-comments/social.png"' in other
+
+
+def test_social_image_text_wraps_inside_its_box():
+    from social_images import LATIN, clamp, fit, wrap
+
+    text = "Words that stand out: professional degree (51%), graduate (41%), shortages (40%)."
+    lines = wrap(text, 30, len)
+    assert " ".join(lines) == text
+    assert all(len(line) <= 30 and not line.startswith("(") for line in lines)
+    assert wrap("unbreakable", 5, len) is None
+
+    size, lines = fit(text, 800, 200, (80, 40), lambda size: lambda value: len(value) * size / 2)
+    assert size == 40
+    assert " ".join(lines) == text
+    with pytest.raises(ValueError, match="does not fit"):
+        fit(text, 100, 50, (80,), lambda size: lambda value: len(value) * size)
+
+    assert clamp("one two three", 20, 2, len) == ["one two three"]
+    clamped = clamp("one two three four five six", 9, 2, len)
+    assert len(clamped) == 2
+    assert clamped[-1].endswith("…")
+
+    assert LATIN.fullmatch("Café “rules” cost €5")
+    assert not LATIN.fullmatch("水")
+
+
+def test_social_images_are_drawn_at_the_declared_size():
+    pytest.importorskip("PIL")
+    import social_images
+
+    if not social_images.FONTS.is_dir():
+        pytest.skip("The Explorer fonts are not installed")
+    for image in (social_images.analysis_card(analysis_entry()), social_images.site_card()):
+        assert image.startswith(b"\x89PNG")
+        assert int.from_bytes(image[16:20]) == social_images.WIDTH
+        assert int.from_bytes(image[20:24]) == social_images.HEIGHT

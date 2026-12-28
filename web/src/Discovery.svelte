@@ -4,7 +4,7 @@
   import type { Dataset } from './contracts'
   import { legacyNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
-  import { commentPeriod } from './docket'
+  import { commentPeriod, formatDay } from './docket'
   import { comments, fullCoverage } from './full'
   import { selectQuotes } from './quotes'
   import { analysisHref, officialDocument, plainClick } from './links'
@@ -182,7 +182,7 @@
     <div class={['featured-details', { wide: legacyLead }]}>
       <p class="small">
         {leadCoverage}
-        · Published snapshot · {featuredLead?.date ?? lead?.snapshot}
+        · Published snapshot · {formatDay(featuredLead?.date ?? lead?.snapshot ?? '', 'short')}
       </p>
       <p>{featuredLead?.insight.replaceAll("'", '’') ?? lead?.description}</p>
       {#if legacyLead}<p class="muted small">{legacyNote}</p>{/if}
@@ -276,7 +276,7 @@
         {/each}
       </div>
       <p class="small muted discovery-date">
-        Seven-day window ending before {feed.endExclusive} UTC
+        Seven-day window ending before {formatDay(feed.endExclusive, 'short')} UTC
         {#if Date.now() - Date.parse(feed.generatedAt) > 2 * 86400000}
           · Feed may be out of date{/if}
       </p>

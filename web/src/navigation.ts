@@ -1,4 +1,5 @@
 import type { Collection, Dataset } from './contracts'
+import { dateFilterLabel } from './docket'
 import { parseSource } from './references'
 import {
   commentExcerpt,
@@ -199,7 +200,7 @@ export function readSelection(params: URLSearchParams, dataset: Dataset): Select
         const date = validDateRange(value)
         if (!date) continue
         const [, field, start, end] = date
-        label = `${field === 'posted' ? 'Posted' : 'Received'} ${start}${start === end ? '' : ` to ${end}`}`
+        label = dateFilterLabel(field, start, end)
         break
       }
       case 'attachment':

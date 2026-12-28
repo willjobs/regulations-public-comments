@@ -565,7 +565,7 @@ export async function lookupMirror(source: Source, signal?: AbortSignal): Promis
   )
   if (!record) return
   const { title } = record.attributes
-  return { ...source, title: typeof title === 'string' && title.trim() ? title : source.id }
+  return { ...source, title: typeof title === 'string' && title.trim() ? title : source.title }
 }
 
 export const emptyProgress = (): MirrorProgress => ({

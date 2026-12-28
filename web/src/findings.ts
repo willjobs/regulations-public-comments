@@ -1,8 +1,9 @@
 import type { CommentRecord, Message, PostedCounts, StandoutWord, Topic } from './contracts'
 import { postedNote, type SampleKind } from './coverage'
+import { formatDay } from './docket'
 import { excerpt } from './excerpt'
 import { dominantTexts, percent, textCount, unassigned, wholePercent } from './selectors'
-import { topicLabels } from './topic-labels'
+import { quotedLabel, topicLabels } from './topic-labels'
 
 type Evidence =
   | { kind: 'records' | 'groups' | 'topics' | 'attachments' | 'dates' }
@@ -39,12 +40,6 @@ type Inputs = {
 }
 
 const number = new Intl.NumberFormat('en-US')
-const date = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
 const plural = (count: number, noun: string) => `${number.format(count)} ${noun}${count === 1 ? '' : 's'}`
 
 function increment(counts: Map<string, number>, key: string) {
@@ -92,11 +87,11 @@ export function summarizeFindings({
   const candidates: Finding[] = []
   // Counts from a sample must never read as counts of everything published.
   const sampled = sample === 'complete' ? '' : 'sampled '
-  const submissions = `${sampled}submissions`
+  const comments = `${sampled}comments`
   const selected = sampled ? 'sampled' : 'selected'
   const textLabel = includesAttachmentText ? 'usable text' : 'inline text'
   const textSource = includesAttachmentText
-    ? 'Text includes the submission and any attachment text the workflow could extract.'
+    ? 'The text analyzed includes any attachment text the workflow could extract.'
     : 'Attachment contents are outside this analysis.'
   const days = new Map<string, number>()
   const groups = new Map<string, number>()
@@ -153,12 +148,12 @@ export function summarizeFindings({
       family: 'wording',
       score: 80 + repeated / inline,
       text: dominant
-        ? `${wholePercent(dominant.matching, inline)}% of ${submissions} with ${textLabel} closely match ${textCount(dominant.texts)}.`
-        : `${number.format(repeated)} of ${number.format(inline)} ${submissions} with ${textLabel} belong to repeated-wording groups.`,
-      method: `Counts each selected submission with ${textLabel} once. Similar wording alone cannot establish coordination or intent.`,
+        ? `${wholePercent(dominant.matching, inline)}% of ${comments} with ${textLabel} closely match ${textCount(dominant.texts)}.`
+        : `${number.format(repeated)} of ${number.format(inline)} ${comments} with ${textLabel} belong to repeated-wording groups.`,
+      method: `Counts each selected comment with ${textLabel} once. Similar wording alone cannot establish coordination or intent.`,
       evidence: group ? { kind: 'group', value: group } : { kind: 'groups' },
       action: group
-        ? `Read ${plural(largest.max, `${sampled}submission`)} in the largest group`
+        ? `Read ${plural(largest.max, `${sampled}comment`)} in the largest group`
         : 'Browse wording groups',
       excerpt: group ? excerpt(examples.get(group)!.text!, context, 160) : undefined,
     })
@@ -169,8 +164,8 @@ export function summarizeFindings({
       id: 'distinct-messages',
       family: 'wording',
       score: 49,
-      text: `${number.format(inline)} ${selected} submissions with ${textLabel} represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
-      method: `Counts each wording group once and each ungrouped submission with ${textLabel} once.`,
+      text: `${number.format(inline)} ${selected} comments with ${textLabel} represent ${plural(inline - repeated + groups.size, 'distinct message')}.`,
+      method: `Counts each wording group once and each ungrouped comment with ${textLabel} once.`,
       evidence: { kind: 'groups' },
       action: 'Browse wording groups',
     })
@@ -181,13 +176,13 @@ export function summarizeFindings({
   const totals = sample === 'random-sample' && postedCounts ? new Map(postedCounts) : undefined
   const dateDays = totals ?? days
   const dateTotal = totals ? [...totals.values()].reduce((sum, count) => sum + count, 0) : dated
-  const dateNoun = totals ? 'published comments' : 'dated submissions'
+  const dateNoun = totals ? 'published comments' : 'dated comments'
   const dateEvidence = postedEvidence && (sample === 'complete' || !!totals)
 
   const peak = leaders(dateDays)
   if (dateEvidence && dateTotal >= 5 && peak.max >= 2) {
     const day = peak.keys.length === 1 ? peak.keys[0] : undefined
-    const label = day ? date.format(new Date(day + 'T00:00:00Z')) : undefined
+    const label = day ? formatDay(day, 'short') : undefined
     const loaded = day ? (days.get(day) ?? 0) : 0
     const openDay = !!day && (!totals || loaded > 0)
     candidates.push({
@@ -195,16 +190,16 @@ export function summarizeFindings({
       family: 'activity',
       score: 45 + (30 * peak.max) / dateTotal,
       text: label
-        ? `${label} was the busiest posted date, with ${number.format(peak.max)} of ${number.format(dateTotal)} ${dateNoun}.`
-        : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, totals ? 'published comment' : 'submission')} each.`,
+        ? `${label} was the busiest single day, with ${number.format(peak.max)} of ${number.format(dateTotal)} ${dateNoun}.`
+        : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, totals ? 'published comment' : 'comment')} each.`,
       method: totals
         ? `Counts every published comment on this document by posted date, including comments outside the sample. ${
             day && !loaded ? 'The sample has no comments posted that day. ' : ''
           }${postedNote}`
-        : `Uses posted dates in the current selection. ${plural(records.length - dated, 'submission')} without a posted date excluded.`,
+        : `Uses posted dates in the current selection. ${plural(records.length - dated, 'comment')} without a posted date excluded.`,
       evidence: openDay ? { kind: 'day', value: day } : { kind: 'dates' },
       action: openDay
-        ? `View ${plural(totals ? loaded : peak.max, `${sampled}submission`)} posted that day`
+        ? `View ${plural(totals ? loaded : peak.max, `${sampled}comment`)} posted that day`
         : 'View daily activity',
     })
   }
@@ -244,14 +239,14 @@ export function summarizeFindings({
         byMessage.keys.length > 1
           ? ` ${byMessage.keys.length} categories tie for first when counting distinct messages (${distinctCount} each).`
           : distinctLeader
-            ? ` “${topicLabels(topics).get(distinctLeader.id)}” leads by distinct messages (${distinctCount}).`
+            ? ` ${quotedLabel(topicLabels(topics).get(distinctLeader.id))} leads by distinct messages (${distinctCount}).`
             : ` The largest share of distinct messages has no clear topic (${distinctCount}).`
       candidates.push({
         id: 'topic-ranking',
         family: 'topics',
         score: 74,
         text:
-          `“${topicLabels(topics).get(leading.id)}” leads by volume (${byVolume.max} of ${inline} ${submissions} with text).` +
+          `${quotedLabel(topicLabels(topics).get(leading.id))} leads by volume (${byVolume.max} of ${inline} ${comments} with text).` +
           distinctFinding,
         method:
           'Uses existing topic assignments, with one primary topic per message. Both totals include text with no clear topic.',
@@ -263,10 +258,10 @@ export function summarizeFindings({
         id: 'leading-topic',
         family: 'topics',
         score: 54,
-        text: `${percent(byVolume.max, inline)}% of ${submissions} with ${textLabel} have “${topicLabels(topics).get(leading.id)}” as their primary topic (${byVolume.max} of ${inline}).`,
+        text: `${percent(byVolume.max, inline)}% of ${comments} with ${textLabel} have ${quotedLabel(topicLabels(topics).get(leading.id))} as their primary topic (${byVolume.max} of ${inline}).`,
         method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
         evidence: { kind: 'topic', value: leading.id },
-        action: `View ${plural(byVolume.max, `${sampled}submission`)} on this topic`,
+        action: `View ${plural(byVolume.max, `${sampled}comment`)} on this topic`,
       })
     }
   }
@@ -279,11 +274,11 @@ export function summarizeFindings({
       score: !inline ? 100 : 30,
       text:
         records.length === 1
-          ? `The ${selected} submission has no ${textLabel}.`
-          : `${number.format(missing)} of ${number.format(records.length)} ${selected} submissions have no ${textLabel}.`,
+          ? `The ${selected} comment has no ${textLabel}.`
+          : `${number.format(missing)} of ${number.format(records.length)} ${selected} comments have no ${textLabel}.`,
       method: `Wording and topic analysis use ${textLabel}. ${textSource}`,
       evidence: { kind: 'records' },
-      action: 'Browse source submissions',
+      action: 'Browse source comments',
     })
   }
   if (attachments) {
@@ -293,11 +288,11 @@ export function summarizeFindings({
       score: 25,
       text:
         records.length === 1
-          ? `The ${selected} submission lists attachments.`
-          : `${number.format(attachments)} of ${number.format(records.length)} ${selected} submissions list attachments.`,
-      method: `Counts submissions with a positive attachment count. ${textSource}`,
+          ? `The ${selected} comment lists attachments.`
+          : `${number.format(attachments)} of ${number.format(records.length)} ${selected} comments list attachments.`,
+      method: `Counts comments with a positive attachment count. ${textSource}`,
       evidence: { kind: 'attachments' },
-      action: `View ${plural(attachments, `${sampled}submission`)} with attachments`,
+      action: `View ${plural(attachments, `${sampled}comment`)} with attachments`,
     })
   }
 
@@ -311,11 +306,11 @@ export function summarizeFindings({
       id: 'collection-coverage',
       family: 'coverage',
       score: 90,
-      text: `This collection loaded ${number.format(records.length)} of ${number.format(reportedTotal)} API-reported public submissions.`,
+      text: `This collection loaded ${number.format(records.length)} of ${number.format(reportedTotal)} API-reported public comments.`,
       method:
-        'Compares loaded records with the total reported by Regulations.gov for the collection request.',
+        'Compares what was loaded with the total reported by Regulations.gov for the collection request.',
       evidence: { kind: 'records' },
-      action: 'Browse loaded submissions',
+      action: 'Browse loaded comments',
     })
   }
   if (organizations >= 3)
@@ -323,11 +318,10 @@ export function summarizeFindings({
       id: 'organization-metadata',
       family: 'coverage',
       score: 20,
-      text: `${number.format(organizations)} of ${number.format(records.length)} selected submissions include an organization name.`,
-      method:
-        'Counts submissions with a populated organization field. Several submissions may list the same name.',
+      text: `${number.format(organizations)} of ${number.format(records.length)} selected comments include an organization name.`,
+      method: 'Counts comments with a populated organization field. Several may list the same name.',
       evidence: { kind: 'records' },
-      action: 'Browse source submissions',
+      action: 'Browse source comments',
     })
   candidates.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : Number(a.id > b.id)))
   return candidates

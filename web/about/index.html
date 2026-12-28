@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#2e0f33" />
+    <meta
+      name="description"
+      content="What Public Comment Explorer is, who made it, where its data comes from and how its analyses are made."
+    />
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="About | Public Comment Explorer" />
+    <meta
+      property="og:description"
+      content="What Public Comment Explorer is, who made it, where its data comes from and how its analyses are made."
+    />
+    <meta property="og:url" content="https://willjobs.com/regulations-public-comments/about/" />
+    <meta property="og:image" content="https://willjobs.com/regulations-public-comments/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Public Comment Explorer: explore public comments on federal rules."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>About | Public Comment Explorer</title>
+    <link rel="stylesheet" href="./about.css" />
+  </head>
+  <body class="about-page">
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="about-brand" href="../">Public Comment Explorer</a>
+        <nav class="about-nav" aria-label="Main navigation">
+          <a href="../">Explore</a>
+          <a href="./" aria-current="page">About</a>
+          <a href="https://www.regulations.gov/">Regulations.gov</a>
+        </nav>
+      </div>
+    </header>
+    <div class="about-title">
+      <div>
+        <h1>About Public Comment Explorer</h1>
+        <p>A website for reading and analyzing the comments people send on proposed federal rules.</p>
+      </div>
+    </div>
+    <main id="content">
+      <section aria-labelledby="what">
+        <h2 id="what">What it is</h2>
+        <div>
+          <p>
+            When a federal agency proposes a rule, anyone can send it a written comment. A single rule can
+            draw tens of thousands. Explorer shows when comments were posted, which wording repeats, what
+            topics come up and what individual comments say.
+          </p>
+          <p><a href="../">Explore the published analyses</a></p>
+        </div>
+      </section>
+      <section aria-labelledby="who">
+        <h2 id="who">Who made it</h2>
+        <div>
+          <p>
+            Explorer is made by Will Jobs. It is open source under the MIT license, and you can read the code
+            or report a problem on GitHub.
+          </p>
+          <p>
+            <a href="https://github.com/willjobs/regulations-public-comments">
+              willjobs/regulations-public-comments on GitHub
+            </a>
+          </p>
+        </div>
+      </section>
+      <section aria-labelledby="data">
+        <h2 id="data">Where the data comes from</h2>
+        <div>
+          <p>
+            <a href="https://www.regulations.gov/">Regulations.gov</a> is the official source of these
+            comments.
+          </p>
+          <p>
+            Explorer reads most of them from the
+            <a href="https://registry.opendata.aws/mirrulations/">Mirrulations</a> archive, a public copy of
+            Regulations.gov that needs no key. With your own Regulations.gov API key, you can check a loaded
+            collection against the official source or collect from it directly.
+          </p>
+        </div>
+      </section>
+      <section aria-labelledby="how">
+        <h2 id="how">How analyses are made</h2>
+        <div>
+          <p>
+            Featured analyses are built ahead of time. They use the submitted text of each comment and the
+            text of its public attachments. Scanned pages and images are not read. A docket you load yourself
+            is processed in your browser.
+          </p>
+          <dl>
+            <dt>Posting dates</dt>
+            <dd>Comments are counted by the date the agency posted them.</dd>
+            <dt>Repeated wording</dt>
+            <dd>Comments that share nearly all of their wording are grouped together.</dd>
+            <dt>Topics</dt>
+            <dd>
+              A small language model (MiniLM) compares the distinct messages, and similar ones are clustered.
+              Each topic is labeled with words from its comments.
+            </dd>
+            <dt>Findings and quotes</dt>
+            <dd>Fixed rules choose them from the counts and the comment text.</dd>
+          </dl>
+        </div>
+      </section>
+      <section aria-labelledby="limits">
+        <h2 id="limits">Limits</h2>
+        <div>
+          <ul>
+            <li>Similar wording does not show who wrote a comment or prove that people coordinated.</li>
+            <li>
+              Comments are not a poll. The analyses do not measure support or opposition, or what the public
+              as a whole thinks.
+            </li>
+            <li>For large dockets, the comments you can read are a random sample.</li>
+            <li>Topics are made by software. They can be rough, and many comments may fall outside them.</li>
+            <li>
+              The archive can lag behind Regulations.gov. It may miss new comments or still show ones that
+              were changed or withdrawn.
+            </li>
+            <li>Explorer is not affiliated with Regulations.gov or any government agency.</li>
+          </ul>
+        </div>
+      </section>
+      <section aria-labelledby="tools">
+        <h2 id="tools">Python tools</h2>
+        <div>
+          <p>
+            The same project includes a command-line tool and Python library for downloading and analyzing
+            Regulations.gov data.
+          </p>
+          <ul class="about-links">
+            <li><a href="../docs/">Documentation and quick start</a></li>
+            <li><a href="../docs/examples.html">Examples</a></li>
+            <li><a href="../documentation.html">API reference</a></li>
+          </ul>
+        </div>
+      </section>
+    </main>
+    <footer>
+      Public Comment Explorer <span>·</span>
+      <a href="https://www.regulations.gov/">Official records on Regulations.gov</a>
+    </footer>
+  </body>
+</html>

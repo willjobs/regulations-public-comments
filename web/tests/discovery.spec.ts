@@ -167,7 +167,9 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
   await expect(page.getByRole('radio', { name: /no key needed/ })).toBeChecked()
   await page.getByRole('button', { name: 'Load comments', exact: true }).click()
-  await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('1 of 1 loaded comment'),
+  ).toBeVisible()
   await expect(page.getByText(/From the Mirrulations archive/)).toBeVisible()
   expect(apiRequests.filter((request) => request.includes('api.regulations.gov'))).toEqual([])
 })
@@ -356,14 +358,14 @@ test('a topic search sends one request on submit and keeps local matches when th
   await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
   await context.route('**/discovery.json', (route) => route.fulfill({ status: 404 }))
   await page.goto('./')
-  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  const box = page.getByRole('textbox', { name: /enter a docket ID/ })
   await box.pressSequentially('wetland')
   const results = page.getByRole('region', { name: 'Search results' })
   await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
   expect(requests).toHaveLength(0)
   await box.press('Enter')
   await expect(results.getByRole('button', { name: '<img src=x> Fictional wetland rule' })).toBeVisible()
-  await expect(results).toContainText('Comment deadline July 13, 2025')
+  await expect(results).toContainText('Comment deadline Jul 13, 2025')
   expect(requests).toHaveLength(1)
   expect(requests[0].key).toBe('DEMO_KEY')
   expect(requests[0].url.searchParams.get('page[size]')).toBe('25')
@@ -371,8 +373,12 @@ test('a topic search sends one request on submit and keeps local matches when th
   status = 429
   await box.fill('wetland analysis')
   await box.press('Enter')
-  await expect(results.getByRole('status')).toContainText('shared demo key')
-  await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
+  const notice = results.getByRole('status')
+  await expect(notice).toContainText("You've reached the limit for searching without a key.")
+  const match = results.getByRole('link', { name: 'Synthetic wetland analysis' })
+  await expect(match).toBeVisible()
+  // Explorer's own results come first, with the limit notice below them.
+  expect((await notice.boundingBox())!.y).toBeGreaterThan((await match.boundingBox())!.y)
   await expect(results.getByRole('link', { name: 'Search on Regulations.gov' })).toHaveAttribute(
     'href',
     'https://www.regulations.gov/search?filter=wetland%20analysis',
@@ -501,7 +507,7 @@ test('Back restores a home search without sending it again', async ({ page, cont
   fixture.dataset.title = 'Synthetic wetland analysis'
   await publish(context, fixture)
   await page.goto('./')
-  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  const box = page.getByRole('textbox', { name: /enter a docket ID/ })
   const results = page.getByRole('region', { name: 'Search results' })
   const home = page.url()
   await box.fill('wetland')

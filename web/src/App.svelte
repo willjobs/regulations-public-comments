@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { neutral } from './colors'
-  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { dateFilterLabel, formatDay, readableDates } from './docket'
+  import { fullTopicColor, neutral } from './colors'
+  import { onDestroy, onMount, tick, untrack, setContext } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
   import { archiveChanged, clearListings, listComments, unreadableCount, withoutLoaded } from './mirror'
@@ -23,6 +24,7 @@
   } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
+  import Icon from './Icon.svelte'
   import DocketSummary from './DocketSummary.svelte'
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
@@ -99,8 +101,10 @@
   }
   let dataset = $state.raw<Dataset>()
   const mobileViewNames = ['Overview', 'Timeline', 'Wording', 'Topics', 'Comments']
-  const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
+  const viewIcons = ['overview', 'timeline', 'wording', 'topics', 'comments'] as const
   let view = $state<(typeof views)[number]>('Overview')
+  // Kept here because the panel leaves the page on other tabs.
+  let aboutOpen = $state(false)
   let stage = $state<Stage>()
   let filters = $state<Filter[]>([])
   let selection = $state<string>()
@@ -133,6 +137,9 @@
   let resolveGeneration = 0
   let analysis = $state.raw<AnalysisClient>()
   let analysisBusy = $state('')
+  /** Comments that have no wording groups yet are being compared. */
+  let grouping = $state(false)
+  let refreshing = $state(false)
   let analysisIssue = $state('')
   let ready = $state(false)
   let snapshotSmartReady = $state(false)
@@ -248,6 +255,16 @@
   }
 
   let records = $derived(dataset?.records ?? [])
+  // Cards leave out a document that every card would repeat.
+  let sharedParent = $derived.by(() => {
+    const parents = new Set(records.map((record) => record.parent))
+    return parents.size === 1 ? [...parents][0] : undefined
+  })
+  setContext(
+    'hideParent',
+    (parent: string) =>
+      parent === sharedParent || !!dataset?.source?.endsWith(`/document/${encodeURIComponent(parent)}`),
+  )
   let hasPersonalKey = $derived(!!key && key !== 'DEMO_KEY')
   let archiveStatus = $derived(source && archive?.id === source.id ? archive : undefined)
   // A shared link names its own source, so the archive is offered before the lookup returns.
@@ -266,6 +283,26 @@
       previewLimit >= 1 &&
       previewLimit <= demoLimit,
   )
+  // The closed options must still say what the Load button will do.
+  let optionsSummary = $derived.by(() => {
+    const what = scope === 'document' ? 'This document' : 'Whole docket'
+    const kept = persist ? ', progress kept' : ''
+    if (latestScope) return `${what}, all comments${kept}`
+    if (!mirrorOffered && !hasPersonalKey && !pendingLink)
+      return canPreview ? `${what}, preview of up to ${previewLimit} comments${kept}` : what + kept
+    const count =
+      Number.isInteger(limit) && limit! >= 1 && limit! <= browserLimit
+        ? `up to ${limit!.toLocaleString()} ${limit === 1 ? 'comment' : 'comments'}`
+        : 'check the comment limit'
+    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since, 'short')}` : ''}${kept}`
+  })
+  let optionsOpen = $state(false)
+  let sourceId = $derived(source?.id)
+  // Open the options for a new source only when a link or an earlier choice changed them.
+  $effect(() => {
+    if (sourceId)
+      optionsOpen = untrack(() => !latestScope && (scope !== 'docket' || limit !== 500 || !!since || persist))
+  })
   let loadedCommentCount = $derived(
     `${collected.toLocaleString()} ${collected === 1 ? 'comment' : 'comments'} loaded`,
   )
@@ -494,6 +531,9 @@
           })
         : [],
   )
+  // Findings over a growing or ungrouped collection change as it goes, so wait for both to finish.
+  // A refresh, and a full load behind a published analysis, keep the findings already shown.
+  let settling = $derived(grouping || (busy && !refreshing && !!request && dataset?.origin === 'live'))
   let quotes = $derived(
     view === 'Overview' && dataset ? selectQuotes(matched, dataset.messages, dataset.topics) : [],
   )
@@ -971,6 +1011,7 @@
     summary = undefined
     analysisBusy = ''
     analysisIssue = ''
+    grouping = false
     heavyOffer = false
     runningSemantic = false
   }
@@ -981,6 +1022,7 @@
     closeAnalysis()
     const client = new AnalysisClient(crypto.randomUUID())
     analysis = client
+    grouping = !initial.messages.length
     const progress = (message: string) => {
       if (analysis === client) analysisBusy = message
     }
@@ -996,6 +1038,7 @@
       if (analysis !== client) return
       dataset = groupedData
       stage = 'groups'
+      grouping = false
       const textSize = initial.records.reduce((sum, record) => sum + (record.text?.length ?? 0), 0)
       // Conservative policy based on the Phase 1 500-point projection and
       // 10,000-passage search benchmarks. Long texts also increase inference work.
@@ -1004,7 +1047,10 @@
     } catch (error) {
       if (analysis === client) analysisIssue = error instanceof Error ? error.message : 'Analysis failed.'
     } finally {
-      if (analysis === client) analysisBusy = ''
+      if (analysis === client) {
+        analysisBusy = ''
+        grouping = false
+      }
     }
   }
 
@@ -1138,6 +1184,28 @@
       mobile.removeEventListener('change', syncViewport)
       window.removeEventListener('scroll', update)
     }
+  }
+
+  /** Close the menu. Focus moves to its button, which a dialog opened next gives it back to. */
+  function closeMenu() {
+    if (!menuOpen) return
+    menuOpen = false
+    if (menuToggle.getClientRects().length) menuToggle.focus()
+  }
+
+  function escapeMenu(event: KeyboardEvent) {
+    if (event.key === 'Escape') closeMenu()
+  }
+
+  // A closed details element would keep the browser from showing what is wrong.
+  function revealOptions(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const details = input.closest('details')
+    if (!details || details.open) return
+    // Safari does not focus a field that was hidden when it was checked, so check it again once shown.
+    event.preventDefault()
+    details.open = true
+    requestAnimationFrame(() => input.reportValidity())
   }
 
   function openInstructions(opener?: HTMLElement) {
@@ -1316,7 +1384,11 @@
         topic(evidence.value)
         break
       case 'day':
-        choose('date', `posted/${evidence.value}/${evidence.value}`, `Posted ${evidence.value}`)
+        choose(
+          'date',
+          `posted/${evidence.value}/${evidence.value}`,
+          dateFilterLabel('posted', evidence.value),
+        )
         break
       case 'attachments':
         choose('attachment', 'yes', 'Has attachments')
@@ -1381,6 +1453,7 @@
   }
 
   function reset() {
+    aboutOpen = false
     localDatasetId = crypto.randomUUID()
     activeCollection = undefined
     missingImport = undefined
@@ -1389,6 +1462,7 @@
     refreshFor = ''
     refreshStatus = ''
     savingRefresh = false
+    refreshing = false
     refreshIssue = ''
     updatesAvailable = false
     pendingAnalysis = undefined
@@ -1544,7 +1618,7 @@
   async function prepareFullDocument(url: string) {
     loadFrom = 'mirror'
     if (dataset) {
-      source = { ...adapter.resolve(url), officialSummary: dataset.officialSummary }
+      source = { ...adapter.resolve(url), title: dataset.title, officialSummary: dataset.officialSummary }
       scope = 'document'
       latestScope = true
       limit = browserLimit
@@ -1726,6 +1800,7 @@
     controller = run
     runningVia = fromMirror ? 'mirror' : 'api'
     busy = true
+    refreshing = true
     activity = 'Refreshing comments'
     refreshStatus = 'Refreshing comments…'
     try {
@@ -1775,6 +1850,7 @@
     } finally {
       if (controller === run) {
         controller = undefined
+        refreshing = false
         savingRefresh = false
         busy = false
       }
@@ -2124,7 +2200,7 @@
 
   let searchExportLabel = $derived(
     canExportSearch
-      ? `${sorted.length.toLocaleString()} search matches`
+      ? `${sorted.length.toLocaleString()} search ${sorted.length === 1 ? 'match' : 'matches'}`
       : searchBusy || query !== queryDraft
         ? 'Search in progress'
         : searchIssue || searchUnavailable || unsupportedQuery
@@ -2158,7 +2234,7 @@
         Overview: 'overview-heading',
         Timeline: 'activity-heading',
         'Repeated messages': 'groups-heading',
-        Topics: 'topics-heading',
+        Topics: 'topic-list',
         Comments: 'comments-heading',
       }[next],
     )
@@ -2249,8 +2325,16 @@
 >
   Skip to content
 </a>
+<svelte:window onkeydown={escapeMenu} />
 <header class="site-header">
-  <div class="header-inner">
+  <div
+    class="header-inner"
+    onfocusout={(event) => {
+      // Tabbing past the last item closes the menu, so it does not stay over the page.
+      const next = event.relatedTarget
+      if (next instanceof Node && !event.currentTarget.contains(next)) menuOpen = false
+    }}
+  >
     <button class="brand" onclick={goHome}>Public Comment Explorer</button>
     <button
       class="menu-toggle"
@@ -2260,13 +2344,17 @@
       aria-controls="site-menu"
       onclick={() => (menuOpen = !menuOpen)}
     >
-      ☰
+      <Icon name="menu" />
     </button>
+    {#if menuOpen}
+      <!-- Covers the page, so that a tap outside only closes the menu. Escape does the same for keyboards. -->
+      <button class="menu-backdrop" tabindex="-1" aria-hidden="true" onclick={closeMenu}></button>
+    {/if}
     <nav id="site-menu" class={['site-nav', { menuOpen }]} aria-label="Main navigation">
       <button aria-current="page" onclick={goHome}>Explore</button>
       <button
         onclick={() => {
-          menuOpen = false
+          closeMenu()
           savedDialog.showModal()
         }}
       >
@@ -2280,7 +2368,7 @@
       >
         How it works
       </button>
-      <a href="./docs/" aria-label="About and documentation">About</a>
+      <a href="./about/">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
         bind:this={keyToggle}
@@ -2476,7 +2564,7 @@
     <section class="hero" id="find-regulation">
       <h1>Explore public comments on federal rules</h1>
       <p class="hero-guide">
-        <button class="link" onclick={(event) => openInstructions(event.currentTarget)}>
+        <button id="open-help" class="link" onclick={(event) => openInstructions(event.currentTarget)}>
           New to public comments?
         </button>
       </p>
@@ -2496,11 +2584,11 @@
         }}
       >
         <label>
-          <span>Topic, docket ID, document ID, or Regulations.gov URL</span>
+          <span>Search by topic, or enter a docket ID or Regulations.gov URL</span>
           <input
             id="docket-reference"
             bind:value={input}
-            placeholder="Try “grazing” or paste a URL"
+            placeholder="Try “grazing” or BLM-2026-0298"
             oninput={() => {
               if (latestScope || pendingLink) {
                 limit = 500
@@ -2522,9 +2610,6 @@
         <button type="submit" class="primary" disabled={resolving || busy}>
           {#if resolving}<LoadingIndicator />{/if}
           {resolving ? 'Finding regulation…' : 'Search →'}
-        </button>
-        <button id="open-help" type="button" onclick={(event) => openInstructions(event.currentTarget)}>
-          How it works
         </button>
       </form>
       {#if !isReference(input) && normalizeTerm(input).length >= 2}
@@ -2549,7 +2634,7 @@
         />
       {/if}
       <p class="hero-search-help small">
-        Search by topic, or paste a docket or document URL or ID. You can also
+        You can also
         <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
           search Regulations.gov directly
         </a>.
@@ -2580,7 +2665,7 @@
               The Mirrulations archive, a public copy of Regulations.gov, has
               {total === undefined
                 ? 'this regulation.'
-                : `${total.toLocaleString()} ${total === 1 ? 'comment' : 'comments'} in this docket${archiveStatus?.updated ? ` (archive last updated ${archiveStatus.updated})` : ''}.`}
+                : `${total.toLocaleString()} ${total === 1 ? 'comment' : 'comments'} in this docket${archiveStatus?.updated ? ` (archive last updated ${formatDay(archiveStatus.updated, 'short')})` : ''}.`}
               No key is needed.
               {#if latestScope}
                 All comments on this document will load.
@@ -2588,7 +2673,7 @@
                 A partial load is a random sample of this document's comments.
               {:else if total !== undefined && total <= wanted}
                 {since ? 'Every comment posted on or after that date will load.' : 'All of them will load.'}
-              {:else if total !== undefined}
+              {:else if total !== undefined && wanted}
                 This loads a random sample of up to {wanted.toLocaleString()}.
               {/if}
             </p>
@@ -2612,49 +2697,54 @@
               else if (hasPersonalKey) void collect()
             }}
           >
+            {#if latestScope}
+              <p class="muted">
+                Collect all available public comments for this document.
+                {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
+                Collections above the browser limit of 100,000 comments remain partial.
+              </p>
+            {/if}
             {#snippet options()}
-              <div class="controls">
-                <label>
-                  Collection scope <select
-                    disabled={latestScope}
-                    bind:value={scope}
-                    onchange={() => (needsConfirm = false)}
-                  >
-                    <option value="docket">Whole docket</option>{#if source?.kind === 'document'}<option
-                        value="document"
-                      >
-                        This document
-                      </option>{/if}
-                  </select>
-                </label>
-                {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
-                    Record limit <input
-                      type="number"
-                      min="1"
-                      max={browserLimit}
-                      bind:value={limit}
-                      oninput={() => (needsConfirm = false)}
-                      required
-                    />
-                  </label>
+              <details class="load-options" bind:open={optionsOpen}>
+                <summary>Options · {optionsSummary}</summary>
+                <div class="controls">
                   <label>
-                    Posted on or after <input
-                      type="date"
-                      bind:value={since}
-                      oninput={() => (needsConfirm = false)}
-                    />
-                  </label>{/if}
-              </div>
-              {#if latestScope}
-                <p class="muted">
-                  Collect all available public records for this document.
-                  {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
-                  Collections above the browser limit of 100,000 records remain partial.
-                </p>
-              {/if}
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
+                    Collection scope <select
+                      disabled={latestScope}
+                      bind:value={scope}
+                      onchange={() => (needsConfirm = false)}
+                    >
+                      <option value="docket">Whole docket</option>{#if source?.kind === 'document'}<option
+                          value="document"
+                        >
+                          This document
+                        </option>{/if}
+                    </select>
+                  </label>
+                  {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
+                      Comment limit <input
+                        type="number"
+                        min="1"
+                        max={browserLimit}
+                        bind:value={limit}
+                        oninput={() => (needsConfirm = false)}
+                        oninvalid={revealOptions}
+                        required
+                      />
+                    </label>
+                    <label>
+                      Posted on or after <input
+                        type="date"
+                        bind:value={since}
+                        oninput={() => (needsConfirm = false)}
+                        oninvalid={revealOptions}
+                      />
+                    </label>{/if}
+                </div>
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+              </details>
             {/snippet}
             {#snippet confirmation()}
               {#if needsConfirm && typeof limit === 'number'}<p class="notice" role="status">
@@ -2664,10 +2754,11 @@
                       : `Loading up to ${limit.toLocaleString()} comments may take ${loadTime(filesFor(limit))}.`
                     : latestScope
                       ? 'A full collection may take time and use substantial API quota and device storage.'
-                      : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
+                      : `A collection of ${limit.toLocaleString()} comments may take time and use substantial API quota.`}
                 </p>{/if}
             {/snippet}
             {#if mirrorOffered}
+              {@render options()}
               <div class="controls">
                 {#if loadFrom === 'mirror' || hasPersonalKey}
                   <button
@@ -2695,7 +2786,6 @@
                 {/if}
               </div>
               {#if confirmVia === loadFrom}{@render confirmation()}{/if}
-              {@render options()}
             {:else}
               {@render options()}
               {@render confirmation()}
@@ -2739,7 +2829,7 @@
           records={sample.records}
           openPeak={(day) => {
             openExample()
-            choose('date', `posted/${day}/${day}`, `Posted ${day}`)
+            choose('date', `posted/${day}/${day}`, dateFilterLabel('posted', day))
             showComments()
           }}
         />
@@ -2772,13 +2862,13 @@
                 ? loadedCommentCount
                 : activity}{stage ? ` · ${stages[stage]}` : ''}
         </p>
-        {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
+        {#if expected}<progress max={expected} value={collected} aria-label="Comments collected"
           ></progress>{:else if mirrorProgress?.archived && request?.via === 'mirror'}<progress
             max={request.scope === 'document'
               ? mirrorProgress.archived
               : Math.min(request.limit, mirrorProgress.archived)}
             value={request.scope === 'document' ? mirrorProgress.checked : collected}
-            aria-label="Records collected"
+            aria-label="Comments collected"
           ></progress>{/if}
         <button onclick={stop} disabled={savingRefresh}>
           {isPreview ? 'Pause preview' : 'Pause collection'}
@@ -2833,7 +2923,9 @@
     {/if}
     {#if restoreIssue}<p class="notice" role="status">{restoreIssue}</p>{/if}
     {#if unavailableSelection}
-      <p class="notice" role="status">A selected group, topic, or message is unavailable in these records.</p>
+      <p class="notice" role="status">
+        A selected group, topic, or message is unavailable in these comments.
+      </p>
     {/if}
     <section class="dataset-head">
       <div class="dataset-copy">
@@ -2842,43 +2934,152 @@
             Collection
           </span>
         </div>
-        <h1>{dataset.title}</h1>
-        {#if dataset.source}
-          <p class="source-line">
-            <span>{dataset.source.split('/').at(-1)}</span><a href={dataset.source}>
-              Official page on Regulations.gov
-            </a>
-          </p>
+        <h1 class={{ slim: view !== 'Overview' }}>{dataset.title}</h1>
+        <DocketFacts {dataset} />
+        {#if view === 'Overview' && dataset.officialSummary}
+          <DocketSummary summary={dataset.officialSummary} clamp />
         {/if}
-        {#if dataset.origin === 'snapshot'}<DocketFacts {dataset} />{/if}
-        {#if dataset.officialSummary}<DocketSummary summary={dataset.officialSummary} />{/if}
-        <p class="provenance">
-          <span class="provenance-dot" aria-hidden="true"></span>
-          {dataset.origin === 'synthetic'
-            ? 'Synthetic example'
-            : dataset.origin === 'live'
-              ? activeCollection?.preview
-                ? 'Free preview'
-                : 'Current collection'
-              : dataset.origin === 'snapshot'
-                ? 'Published snapshot'
-                : 'Local import'}
-          · {full
-            ? fullCoverage(full, records.length)
-            : (snapshotCoverage ?? `${records.length.toLocaleString()} loaded comments`)}
-          {#if dataset.origin === 'live' && expected}
-            · {expected.toLocaleString()} API-reported public comments on this document
-          {/if}{#if dataset.snapshot}
-            <span>
-              &nbsp;·&nbsp;<time datetime={dataset.snapshot}>{dataset.snapshot}</time>
-            </span>{/if}{dataset.partial && !full ? ' · Partial collection' : ''}
-        </p>
+        <div class="provenance-row">
+          <!-- Coverage is in the filter bar. Only a sample's published total is not repeated there. -->
+          {#if view === 'Overview' || (!full && (dataset.origin !== 'snapshot' || coverageKind !== 'complete'))}
+            <p class="provenance">
+              <span class="provenance-dot" aria-hidden="true"></span>
+              {dataset.origin === 'synthetic'
+                ? 'Synthetic example'
+                : dataset.origin === 'live'
+                  ? activeCollection?.preview
+                    ? 'Free preview'
+                    : 'Current collection'
+                  : dataset.origin === 'snapshot'
+                    ? 'Published snapshot'
+                    : 'Local import'}
+              {#if !full && coverageKind !== 'complete' && snapshotCoverage}· {snapshotCoverage}{/if}
+              {#if dataset.origin === 'live' && expected}
+                · {expected.toLocaleString()} API-reported public comments on this document
+              {/if}{#if dataset.snapshot}
+                <span>· <time datetime={dataset.snapshot}>{formatDay(dataset.snapshot, 'short')}</time></span>
+              {/if}{dataset.partial && !full ? ' · Partial collection' : ''}
+            </p>
+          {/if}
+          {#if view === 'Overview' && dataset.origin !== 'import'}
+            <details class="dataset-details" bind:open={aboutOpen}>
+              <summary>About this dataset</summary>
+              <p class="small muted">{readableDates(dataset.description)}</p>
+              {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
+                <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
+              {/if}
+              {#if full}
+                <ul class="small muted">
+                  <li>
+                    Every comment was counted: {comments(full.comments)}, of which
+                    {full.analyzed.toLocaleString()} were compared for wording and topics.
+                    {records.length < full.comments
+                      ? `${records.length.toLocaleString()} are here to read.`
+                      : ''}
+                  </li>
+                  <li>
+                    Source: the {full.source} archive of Regulations.gov. Collected {formatDay(
+                      full.collected,
+                      'short',
+                    )}.
+                  </li>
+                  {#if full.verified}<li>
+                      Checked against Regulations.gov on {formatDay(full.verified, 'short')}.
+                    </li>{/if}
+                  {#if full.countedOnly}<li>
+                      {comments(full.countedOnly)}
+                      {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
+                      details or a postal address.
+                    </li>{/if}
+                  {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
+                  {#if full.attachmentText}<li>{attachmentNote(full)}</li>{/if}
+                  {#if full.failed}<li>
+                      {full.failed.toLocaleString()} archive files could not be read and are not counted.
+                    </li>{/if}
+                </ul>
+              {/if}
+              {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm && !archiveStatus}
+                <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
+                <button onclick={() => (latestScope = false)}>Keep browsing</button>
+              {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
+                <SourceChoice bind:value={loadFrom} disabled={busy} />
+                {#if loadFrom === 'mirror'}
+                  <p>
+                    This loads the comments on this document from a public copy of Regulations.gov, which can
+                    lag behind it{archiveStatus?.updated
+                      ? ` (archive last updated ${formatDay(archiveStatus.updated, 'short')})`
+                      : ''}.
+                    {#if archiveStatus?.count !== undefined}
+                      It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
+                    {/if}
+                  </p>
+                {:else}
+                  <p>
+                    This collects the current comments on this document. Each comment takes one request, and a
+                    key allows about {requestsPerHour.toLocaleString()} an hour.
+                  </p>
+                {/if}
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+                <div class="controls">
+                  {#if loadFrom === 'mirror' || hasPersonalKey}
+                    <button
+                      class="primary"
+                      disabled={busy}
+                      onclick={() => void collect(false, false, loadFrom, true)}
+                    >
+                      Load comments
+                    </button>
+                  {:else}
+                    <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
+                  {/if}
+                  <button onclick={() => (latestScope = false)}>Keep browsing</button>
+                </div>
+              {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
+                <p>
+                  This collects up to 100,000 current public comments, on this document only.
+                  {#if snapshotTotal !== undefined}
+                    The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
+                  {:else}
+                    The current total is unavailable.
+                  {/if}
+                  A personal API key is required. Large collections can take time and use substantial quota and
+                  storage.
+                </p>
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+                <div class="controls">
+                  <button
+                    class="primary"
+                    disabled={!key || key === 'DEMO_KEY' || busy}
+                    onclick={() => void collect()}
+                  >
+                    Confirm collection
+                  </button>
+                  {#if !hasPersonalKey}
+                    <button onclick={connectPersonalKey}>Connect API key</button>
+                  {/if}
+                  <button onclick={() => (latestScope = false)}>Keep browsing</button>
+                </div>
+              {:else if dataset.origin === 'snapshot' && dataset.source && !request}
+                <button
+                  disabled={busy}
+                  onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}
+                >
+                  Get latest comments for this document
+                </button>
+              {/if}
+            </details>
+          {/if}
+        </div>
         {#if activeCollection?.via === 'mirror' && mirrorProgress && dataset.origin === 'live'}
           {const unreadable = $derived(unreadableCount(mirrorProgress))}
           {const sampled = $derived(mirrorProgress.checked < mirrorProgress.archived)}
           <p class="small muted">
             From the Mirrulations archive{mirrorProgress.updated
-              ? ` (archive last updated ${mirrorProgress.updated})`
+              ? ` (archive last updated ${formatDay(mirrorProgress.updated, 'short')})`
               : ''}.
             {#if !busy && sampled}
               It holds {mirrorProgress.archived.toLocaleString()}
@@ -2926,111 +3127,8 @@
               : ', so there is no archive copy to check'}.
           </p>
         {/if}
-        {#if dataset.origin === 'import'}
-          <p class="small muted">{dataset.description}</p>
-        {:else}
-          <details class="dataset-details">
-            <summary>About this dataset</summary>
-            <p class="small muted">{dataset.description}</p>
-            {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
-              <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
-            {/if}
-            {#if full}
-              <ul class="small muted">
-                <li>
-                  Every comment was counted: {comments(full.comments)}, of which
-                  {full.analyzed.toLocaleString()} were compared for wording and topics.
-                  {records.length < full.comments
-                    ? `${records.length.toLocaleString()} are here to read.`
-                    : ''}
-                </li>
-                <li>Source: the {full.source} archive of Regulations.gov. Collected {full.collected}.</li>
-                {#if full.verified}<li>Checked against Regulations.gov on {full.verified}.</li>{/if}
-                {#if full.countedOnly}<li>
-                    {comments(full.countedOnly)}
-                    {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
-                    details or a postal address.
-                  </li>{/if}
-                {#if full.analyzed < full.comments}<li>{excludedNote(full)}</li>{/if}
-                {#if full.attachmentText}<li>{attachmentNote(full)}</li>{/if}
-                {#if full.failed}<li>
-                    {full.failed.toLocaleString()} archive files could not be read and are not counted.
-                  </li>{/if}
-              </ul>
-            {/if}
-            {#if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm && !archiveStatus}
-              <p role="status"><LoadingIndicator />Checking the Mirrulations archive…</p>
-              <button onclick={() => (latestScope = false)}>Keep browsing</button>
-            {:else if dataset.origin === 'snapshot' && latestScope && !request && needsConfirm && mirrorOffered}
-              <SourceChoice bind:value={loadFrom} disabled={busy} />
-              {#if loadFrom === 'mirror'}
-                <p>
-                  This loads the comments on this document from a public copy of Regulations.gov, which can
-                  lag behind it{archiveStatus?.updated
-                    ? ` (archive last updated ${archiveStatus.updated})`
-                    : ''}.
-                  {#if archiveStatus?.count !== undefined}
-                    It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
-                  {/if}
-                </p>
-              {:else}
-                <p>
-                  This collects the current comments on this document. Each comment takes one request, and a
-                  key allows about {requestsPerHour.toLocaleString()} an hour.
-                </p>
-              {/if}
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
-              <div class="controls">
-                {#if loadFrom === 'mirror' || hasPersonalKey}
-                  <button
-                    class="primary"
-                    disabled={busy}
-                    onclick={() => void collect(false, false, loadFrom, true)}
-                  >
-                    Load comments
-                  </button>
-                {:else}
-                  <button class="primary" onclick={connectPersonalKey}>Connect API key</button>
-                {/if}
-                <button onclick={() => (latestScope = false)}>Keep browsing</button>
-              </div>
-            {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
-              <p>
-                This collects current public comments on this document only, up to 100,000 records.
-                {#if snapshotTotal !== undefined}
-                  The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
-                {:else}
-                  The current total is unavailable.
-                {/if}
-                A personal API key is required. Large collections can take time and use substantial quota and storage.
-              </p>
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
-              <div class="controls">
-                <button
-                  class="primary"
-                  disabled={!key || key === 'DEMO_KEY' || busy}
-                  onclick={() => void collect()}
-                >
-                  Confirm collection
-                </button>
-                {#if !hasPersonalKey}
-                  <button onclick={connectPersonalKey}>Connect API key</button>
-                {/if}
-                <button onclick={() => (latestScope = false)}>Keep browsing</button>
-              </div>
-            {:else if dataset.origin === 'snapshot' && dataset.source && !request}
-              <button
-                disabled={busy}
-                onclick={() => dataset?.source && void prepareFullDocument(dataset.source)}
-              >
-                Get latest comments for this document
-              </button>
-            {/if}
-          </details>
+        {#if view === 'Overview' && dataset.origin === 'import'}
+          <p class="small muted">{readableDates(dataset.description)}</p>
         {/if}
         {#if activeCollection?.preview && !busy}
           <button onclick={() => void collectMoreFromPreview()}>
@@ -3038,7 +3136,7 @@
           </button>
         {/if}
         {#if activeCollection && !activeCollection.preview}
-          <div class="controls">
+          <div class="controls refresh-controls">
             <button disabled={busy || checkRunning} onclick={() => void refreshCollection()}>
               Refresh data
             </button>
@@ -3061,7 +3159,7 @@
                 {name === 'Repeated messages' ? 'Repeated wording' : name}
               </span>
               <span class="mobile-view-name">
-                <span class="view-symbol" aria-hidden="true">{viewSymbols[i]}</span>
+                <Icon name={viewIcons[i]} />
                 {mobileViewNames[i]}
               </span>
             </button>
@@ -3115,7 +3213,7 @@
         <strong aria-live="polite">
           {whole && records.length < whole.comments
             ? `${records.length.toLocaleString()} to read · totals cover ${comments(whole.comments)}`
-            : `${matched.length.toLocaleString()} of ${records.length.toLocaleString()} ${sampled ? 'sampled' : 'loaded'} records`}
+            : `${matched.length.toLocaleString()} of ${records.length.toLocaleString()} ${sampled ? 'sampled' : 'loaded'} ${records.length === 1 ? 'comment' : 'comments'}`}
         </strong>
         {#if query && view === 'Comments'}
           <button
@@ -3154,7 +3252,7 @@
           {fullCoverage(full, records.length)}. This export holds only the comments you can read here.
         </p>
       {:else if snapshotCoverage}
-        <p class="muted small">{snapshotCoverage}. This export covers loaded snapshot records.</p>
+        <p class="muted small">{snapshotCoverage}. This export covers the snapshot comments loaded here.</p>
       {:else if activeCollection?.preview}
         <p class="muted small">This export covers comments loaded in the free preview.</p>
       {:else if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
@@ -3163,7 +3261,7 @@
       {/if}
       <form class="export-form" onsubmit={submitExport}>
         <fieldset>
-          <legend>Choose submissions</legend>
+          <legend>Choose comments</legend>
           {#if view === 'Comments' && queryDraft.trim()}
             <label class="check">
               <input type="radio" bind:group={exportScope} value="search" disabled={!canExportSearch} />
@@ -3173,13 +3271,13 @@
           {#if filters.length}
             <label class="check">
               <input type="radio" bind:group={exportScope} value="selection" disabled={!matched.length} />
-              {matched.length.toLocaleString()} submissions matching filters
+              {comments(matched.length)} matching filters
             </label>
             <p class="small muted">{filters.map((filter) => filter.label).join(' · ')}</p>
           {/if}
           <label class="check">
             <input type="radio" bind:group={exportScope} value="all" disabled={!records.length} />
-            {records.length.toLocaleString()} loaded submissions
+            {records.length.toLocaleString()} loaded {records.length === 1 ? 'comment' : 'comments'}
           </label>
         </fieldset>
         <label>
@@ -3190,8 +3288,7 @@
           </select>
         </label>
         <button class="primary" disabled={!exportCount}>
-          Download {exportCount.toLocaleString()}
-          {exportCount === 1 ? 'submission' : 'submissions'}
+          Download {comments(exportCount)}
         </button>
       </form>
     </dialog>
@@ -3224,7 +3321,7 @@
               value={postedDay}
               onchange={(event) => {
                 const day = event.currentTarget.value
-                choose('date', day ? `posted/${day}/${day}` : '', `Posted ${day}`)
+                choose('date', day ? `posted/${day}/${day}` : '', dateFilterLabel('posted', day))
               }}
             />
           </label>
@@ -3308,7 +3405,7 @@
       {#if view === 'Comments' && queryDraft.trim()}
         <p class="small muted">
           {matched.length.toLocaleString()}
-          {matched.length === 1 ? 'submission matches' : 'submissions match'} these filters before search.
+          {matched.length === 1 ? 'comment matches' : 'comments match'} these filters before search.
         </p>
       {/if}
       <div class="sheet-actions">
@@ -3329,8 +3426,7 @@
             {#if view === 'Comments' && queryDraft.trim()}
               View search results
             {:else}
-              View {matched.length.toLocaleString()}
-              {matched.length === 1 ? 'submission' : 'submissions'}
+              View {comments(matched.length)}
             {/if}
           </button>
         </form>
@@ -3346,23 +3442,27 @@
         <h3>{dataset.title}</h3>
         <p>
           {view === 'Repeated messages' ? 'Repeated wording' : view}{dataset.snapshot
-            ? ` · ${dataset.snapshot}`
+            ? ` · ${formatDay(dataset.snapshot, 'short')}`
             : ''}
         </p>
         {#if filters.length}<p>{filters.map((filter) => filter.label).join(' · ')}</p>{/if}
         {#if query}<p>Search: {query}</p>{/if}
         <p class="small muted">
           {matched.length.toLocaleString()} of {records.length.toLocaleString()}
-          {full ? 'comments available to read' : 'loaded submissions'}{dataset.partial && !full
+          {full
+            ? 'comments available to read'
+            : `loaded ${records.length === 1 ? 'comment' : 'comments'}`}{dataset.partial && !full
             ? ' · Partial collection'
             : ''}
           {#if view === 'Topics' || view === 'Overview'}
-            · {distinct ? 'Distinct messages' : 'Submissions with text'}{/if}
+            · {distinct ? 'Distinct messages' : 'Comments with text'}{/if}
         </p>
         {#if view === 'Comments' && query.trim() && query === queryDraft && !searchBusy && !searchIssue && !searchUnavailable && !unsupportedQuery}
           <p class="small muted">
             {returned.length.toLocaleString()}
-            {smartMode ? 'ranked submissions' : 'search matches'}
+            {smartMode
+              ? `ranked ${returned.length === 1 ? 'comment' : 'comments'}`
+              : `search ${returned.length === 1 ? 'match' : 'matches'}`}
           </p>
         {/if}
         {#if dataset.source}<p class="small"><a href={dataset.source}>Official source</a></p>{/if}
@@ -3374,7 +3474,7 @@
       <p role="status" class="small">{shareStatus}</p>
       <p class="small muted">
         {dataset.origin === 'import'
-          ? 'Recipients need the matching file. Search text and filters or selections that use local record values are omitted.'
+          ? 'Recipients need the matching file. Search text and filters or selections that use values from the file’s comments are omitted.'
           : 'Recipients may need to load the matching dataset to reproduce this view.'}
       </p>
     </dialog>
@@ -3407,7 +3507,16 @@
         ]}
       >
         {#if view === 'Overview'}
-          {#if findings[0]}
+          {#if settling}
+            <section class="panel editorial-summary" aria-labelledby="overview-heading">
+              <h2 id="overview-heading" tabindex="-1">Loading comments</h2>
+              <p>
+                {busy && request
+                  ? `${comments(collected)} so far.`
+                  : `${comments(records.length)} loaded. Findings appear once they have been compared.`}
+              </p>
+            </section>
+          {:else if findings[0]}
             {const headline = $derived(findings[0])}
             <section class="panel editorial-summary" aria-labelledby="overview-heading">
               {#if whole}
@@ -3415,7 +3524,7 @@
               {:else if filters.length}
                 <p class="finding-context">
                   Filtered selection · {matched.length.toLocaleString()}
-                  {sampled}submissions
+                  {sampled}{matched.length === 1 ? 'comment' : 'comments'}
                 </p>
               {:else if dataset.origin !== 'snapshot'}
                 <p class="finding-context">{dataset.partial ? 'Partial collection' : 'In this collection'}</p>
@@ -3432,7 +3541,9 @@
               <h2 id="overview-heading" tabindex="-1">Collection summary</h2>
               <p class="small muted">
                 {matched.length.toLocaleString()}
-                {sampled || (filters.length ? 'selected ' : 'loaded ')}submissions.
+                {sampled || (filters.length ? 'selected ' : 'loaded ')}{matched.length === 1
+                  ? 'comment'
+                  : 'comments'}.
               </p>
             </section>
           {/if}
@@ -3454,7 +3565,7 @@
           compact={view === 'Overview'}
         />
         {#if view === 'Overview'}
-          {#if findings.length > 1}
+          {#if findings.length > 1 && !settling}
             <section class="panel supporting-findings" aria-labelledby="supporting-heading">
               <h2 id="supporting-heading">Other findings</h2>
               {#each findings.slice(1) as finding (finding.id)}
@@ -3492,10 +3603,7 @@
                             void focusHeading('topic-list')
                           }}
                         >
-                          <i
-                            class="swatch"
-                            style:background={dataset.topics.find((topic) => topic.id === item.id)?.color ??
-                              neutral}
+                          <i class="swatch" style:background={fullTopicColor(whole, item.id)}
                           ></i>{fullLabels?.get(item.id)}
                         </button>
                         <strong>
@@ -3511,7 +3619,7 @@
               {:else if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
                 <p class="muted small">
                   Primary topics across the other active filters. Shares use {topicTotal.toLocaleString()}
-                  {sampled}{distinct ? 'distinct messages' : 'submissions'}.
+                  {sampled}{distinct ? 'distinct messages' : 'comments with text'}.
                 </p>
                 <div class="overview-topics">
                   {#if points.length}
@@ -3593,7 +3701,7 @@
                 {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
                 {#if largestGroup?.tied}
                   <p class="small muted">
-                    Several wording groups tie at {largestGroup.count.toLocaleString()} submissions each.
+                    Several wording groups tie at {comments(largestGroup.count)} each.
                   </p>
                 {:else if largestGroup}
                   {const excerpt = $derived(largestGroupExample?.text)}
@@ -3601,8 +3709,7 @@
                     <h3>Largest wording group</h3>
                     {#if excerpt}<blockquote>“{quote(excerpt, quoteContext, 130)}”</blockquote>{/if}
                     <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
-                      View {largestGroup.count}
-                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
+                      View {comments(largestGroup.count)} →
                     </button>
                   </div>
                 {/if}
@@ -3634,7 +3741,7 @@
               </h2>
               <button class="link" onclick={browseSelection}>
                 {#if whole}
-                  Browse the {records.length.toLocaleString()} comments to read →
+                  Browse the {comments(records.length)} to read →
                 {:else}
                   Browse {matched.length.toLocaleString()}
                   {sampled}comments →
@@ -3643,7 +3750,9 @@
             </div>
             {#each matched.slice(0, 3) as record (record.id)}
               <div class="source-row">
-                <time datetime={record.posted}>{record.posted ?? 'Undated'}</time>
+                <time datetime={record.posted}>
+                  {record.posted ? formatDay(record.posted, 'short') : 'Undated'}
+                </time>
                 <span>
                   {record.text
                     ? quote(record.text, quoteContext, 170)
@@ -3676,11 +3785,11 @@
         {:else}
           <p class="muted">
             Shares use {groupDenominator}
-            {sampled}submissions with {textLabel} across groups. Date and other filters still apply. Group membership
+            {sampled}comments with {textLabel} across groups. Date and other filters still apply. Group membership
             describes similar wording and cannot establish coordination or intent.
           </p>
           {#if !grouped}<p class="empty">
-              Repeated-text groups are unavailable. You can browse the original records in Comments.
+              Repeated-text groups are unavailable. You can still read the originals on the Comments tab.
             </p>
           {:else if !rankedGroups.length}<p class="empty">No repeated-text groups in this selection.</p>{/if}
           <div class="ranked">
@@ -3709,10 +3818,10 @@
                     {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
                         class="muted small"
                       >
-                        This comment falls outside the matching submissions below.
+                        This example is not among the matching comments below.
                       </p>{/if}
                     <CommentCard record={groupRepresentative} expanded />
-                  {:else}<p>Representative record is outside this collection.</p>{/if}
+                  {:else}<p>The representative comment is outside this collection.</p>{/if}
                   <div class="controls evidence-actions">
                     <button
                       disabled={groupFilter === activeGroup.message.groupId}
@@ -3728,7 +3837,7 @@
                       }}
                     >
                       {#if query}View comments in this group{:else}View {activeGroup.count}
-                        {sampled}matching comments{/if}
+                        {sampled}matching {activeGroup.count === 1 ? 'comment' : 'comments'}{/if}
                     </button>
                     <button
                       class="link"
@@ -3744,9 +3853,9 @@
                     members={groupSubmissions}
                     representative={activeGroup.message.representative}
                   />
-                  <h3>Matching submissions ({activeGroup.count})</h3>
+                  <h3>Matching comments ({activeGroup.count})</h3>
                   {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
-                    <CommentCard {record} />
+                    <div class="group-member"><CommentCard {record} /></div>
                   {/each}
                   {#if activeGroup.count > pageSize}
                     <div class="controls pager">
@@ -3768,8 +3877,8 @@
       </section>
     {:else if view === 'Topics'}
       <section class="view" aria-label="Topics">
-        <h2 id="topics-heading" tabindex="-1">Topics</h2>
         {#if stage !== 'topics'}
+          <h2 id="topic-list" tabindex="-1">Topics</h2>
           <p class="empty">
             Topic assignments and map coordinates are unavailable. You can still browse and search comments.
           </p>
@@ -3778,7 +3887,6 @@
             <FullTopics
               full={whole}
               context={quoteContext}
-              topics={dataset.topics}
               readable={readableByTopic}
               bind:distinct
               bind:open={
@@ -3803,16 +3911,16 @@
               <div>
                 <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
                 <p class="muted">
-                  Ranked by share of {`${topicTotal.toLocaleString()} ${sampled}${distinct ? 'distinct messages' : `submissions with ${textLabel}`}`}.
-                  Shares compare across topics. Each message has one primary topic and may discuss several
-                  issues.
+                  Ranked by share of {`${topicTotal.toLocaleString()} ${sampled}${distinct ? 'distinct messages' : `comments with ${textLabel}`}`}.
+                  {#if distinct}Comments with nearly the same wording count as one distinct message.{/if}
+                  Shares compare across topics. Each message has one primary topic and may discuss several issues.
                   {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
                 </p>
               </div>
               <div class="count-switch" role="group" aria-label="Count by">
                 <button aria-pressed={distinct} onclick={() => (distinct = true)}>Distinct messages</button>
                 <button aria-pressed={!distinct} onclick={() => (distinct = false)}>
-                  Submissions with text
+                  Comments with text
                 </button>
               </div>
             </div>
@@ -3831,8 +3939,7 @@
                   <span>
                     <i class="swatch" style:background={item.color}></i>{item.label}
                     <small class="topic-counts">
-                      {item.submissions.toLocaleString()}
-                      {item.submissions === 1 ? 'submission' : 'submissions'} · {item.messages.toLocaleString()}
+                      {comments(item.submissions)} · {item.messages.toLocaleString()}
                       {item.messages === 1 ? 'distinct message' : 'distinct messages'}
                     </small>
                   </span><strong>{percent(item.count, topicTotal)}%</strong>
@@ -3853,7 +3960,7 @@
                       }}
                     >
                       {#if query}View comments in this topic{:else}View {item.submissions}
-                        {sampled}matching comments{/if}
+                        {sampled}matching {item.submissions === 1 ? 'comment' : 'comments'}{/if}
                     </button>
                     {@render topicDetail(item.id, inlineExamples, false)}
                   </div>
@@ -3904,8 +4011,8 @@
                   {#if whole}
                     of the comments you can read {previewTopic.submissions === 1 ? 'is' : 'are'} in this topic.
                   {:else}
-                    {sampled}{previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within
-                    the current comparison.
+                    {sampled}{previewTopic.submissions === 1 ? 'comment' : 'comments'} in this topic within the
+                    current comparison.
                   {/if}
                 </p>
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
@@ -3923,7 +4030,8 @@
                     showComments()
                   }}
                 >
-                  {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching comments{/if}
+                  {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching
+                    {previewTopic.submissions === 1 ? 'comment' : 'comments'}{/if}
                 </button>
               {:else if inspected && selection}
                 {const message = $derived(index.get(selection))}
@@ -3939,13 +4047,13 @@
                 </button>
                 {#if message && message.members.length > 1}
                   <p class="muted">
-                    Representative comment for {message.members.length} submissions with repeated wording.
+                    This one stands for {message.members.length} comments with repeated wording.
                   </p>
                   <button class="link" onclick={() => inspectGroup(message)}>
                     View repeated message group
                   </button>
                 {:else}
-                  <p class="muted">This point represents one submission.</p>
+                  <p class="muted">This point represents one comment.</p>
                 {/if}
                 {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
                     Example from outside the current selection.
@@ -4048,7 +4156,7 @@
             {/if}
           {:else if smartMode}
             <p class="muted small">
-              Smart search ranks up to 100 submissions using keyword and meaning matches.
+              Smart search ranks up to 100 comments using keyword and meaning matches.
             </p>
           {:else if effectiveMode === 'fts'}
             <p class="muted small">Use quoted phrases or combine terms with AND, OR, or NOT.</p>
@@ -4057,6 +4165,11 @@
                 ? 'comment and attachment text'
                 : 'inline text'}, ignoring case.
             </p>{/if}
+          {#if canExportSearch}
+            <button onclick={openExport}>
+              Export {returned.length} search {returned.length === 1 ? 'match' : 'matches'}
+            </button>
+          {/if}
         </div>
         <div class="section-head results-head">
           <p aria-live="polite">
@@ -4070,15 +4183,16 @@
               <strong>{returned.length}</strong>
               {query.trim() && smartMode
                 ? dataset.origin === 'synthetic'
-                  ? 'ranked example submissions'
-                  : `ranked ${sampled}submissions`
-                : `matching ${sampled}submissions`}{collapse && entryCount !== returned.length
+                  ? `ranked example ${returned.length === 1 ? 'comment' : 'comments'}`
+                  : `ranked ${sampled}${returned.length === 1 ? 'comment' : 'comments'}`
+                : `matching ${sampled}${returned.length === 1 ? 'comment' : 'comments'}`}{collapse &&
+              entryCount !== returned.length
                 ? ` · ${entryCount} ${entryCount === 1 ? 'result' : 'results'} with similar wording grouped`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
           </p>
-          <div class="controls">
-            <label>
+          <div class="controls results-actions">
+            <label class="sort">
               Sort <select bind:value={sort} onchange={() => (page = 0)}>
                 <option value="relevance">
                   {query.trim() && smartMode
@@ -4092,15 +4206,10 @@
               </select>
             </label>
             <label class="check">
-              <input type="checkbox" bind:checked={collapse} onchange={() => (page = 0)} /> Group similar submissions
+              <input type="checkbox" bind:checked={collapse} onchange={() => (page = 0)} /> Group similar comments
             </label>
+            <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
           </div>
-        </div>
-        <div class="controls">
-          {#if canExportSearch}
-            <button onclick={openExport}>Export {returned.length} search matches</button>
-          {/if}
-          <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
         </div>
         {#if surpriseRecord}
           <section class="panel surprise" aria-label="Random comment">
@@ -4135,7 +4244,7 @@
               }}
             >
               <summary>
-                {members.length - 1} more matching {members.length === 2 ? 'submission' : 'submissions'}
+                {members.length - 1} more matching {members.length === 2 ? 'comment' : 'comments'}
               </summary>
               {#if expandedResult === members[0].id}
                 {const remainingPages = $derived(Math.ceil((members.length - 1) / pageSize))}

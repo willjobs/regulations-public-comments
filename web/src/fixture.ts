@@ -89,7 +89,7 @@ records.push(
 export const example: Dataset = {
   title: 'Drinking water rate notices',
   description:
-    'A synthetic snapshot of 40 submissions across two fictional documents. Group assignments, topics, map coordinates, and Smart results are supplied for this preview.',
+    'A synthetic snapshot of 40 comments across two fictional documents. Group assignments, topics, map coordinates, and Smart results are supplied for this preview.',
   origin: 'synthetic',
   snapshot: '2025-04-30',
   projection: 'Illustrative',

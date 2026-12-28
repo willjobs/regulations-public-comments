@@ -130,7 +130,7 @@
             <button onclick={() => filterGroup(message)}>Filter to these comments</button>
           {/if}
           {#each readable.slice(current * pageSize, (current + 1) * pageSize) as record (record.id)}
-            <CommentCard {record} />
+            <div class="group-member"><CommentCard {record} /></div>
           {/each}
           {#if readable.length > pageSize}
             <div class="controls pager">

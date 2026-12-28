@@ -533,6 +533,22 @@ test('keeps collections and links without a source on the official API', () => {
   expect(dataset.provenance).not.toHaveProperty('via')
 })
 
+test('the collection takes the source title, and old saves without one show the ID', () => {
+  const saved = collection()
+  const { source } = saved
+  const titled = (changes: object, scope: 'docket' | 'document' = 'docket') =>
+    collectionDataset({ ...saved, scope, source: { ...source, ...changes } }, [], false).title
+  const document = { kind: 'document', id: `${source.docket}-0001` } as const
+
+  expect(titled({ title: 'Fictional title' })).toBe('Fictional title')
+  // A whole docket loaded from a document's page takes the document's title.
+  expect(titled({ ...document, title: 'Fictional title' })).toBe('Fictional title')
+  expect(titled({ ...document, title: 'Fictional title' }, 'document')).toBe('Fictional title')
+  expect(titled({ ...document, title: document.id })).toBe(source.docket)
+  expect(titled({ ...document, title: document.id }, 'document')).toBe(document.id)
+  expect(titled({ ...document, title: undefined })).toBe(source.docket)
+})
+
 describe('changes to the archive', () => {
   const docket = 'SYN-2025-0100'
   const later = (file: File) => ({ ...file, lastModified: '2025-04-01T00:00:00.000Z' })

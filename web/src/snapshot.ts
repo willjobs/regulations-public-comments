@@ -103,6 +103,7 @@ function officialStatus(value: unknown, docket: string): boolean {
 // Python clips by code point, so length is counted the same way here.
 const bounded = (value: unknown, max: number): value is string =>
   text(value) && value.length <= max * 2 && [...value].length <= max
+const maxTopicName = 160
 const unique = (values: unknown[]) => new Set(values).size === values.length
 const entryId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9:._-]{1,100}$/.test(value)
@@ -142,12 +143,13 @@ function fullGroup(value: unknown, records: Set<string>, analyzed: number): bool
 function fullTopic(value: unknown, analyzed: number, distinct: number): boolean {
   if (
     !object(value) ||
-    !keys(value, ['id', 'keywords', 'submissions', 'messages', 'examples']) ||
+    !keys(value, ['id', 'keywords', 'name', 'submissions', 'messages', 'examples']) ||
     !entryId(value.id) ||
     !Array.isArray(value.keywords) ||
     !value.keywords.length ||
     value.keywords.length > 20 ||
     !value.keywords.every((keyword) => bounded(keyword, 100)) ||
+    (value.name !== undefined && !bounded(value.name, maxTopicName)) ||
     !integer(value.submissions, 0, analyzed) ||
     !integer(value.messages, 0, Math.min(value.submissions, distinct))
   )
@@ -394,12 +396,13 @@ export function readSnapshot(value: unknown): Dataset {
   for (const topic of dataset.topics) {
     if (
       !object(topic) ||
-      !keys(topic, ['id', 'keywords', 'color', 'examples']) ||
+      !keys(topic, ['id', 'keywords', 'name', 'color', 'examples']) ||
       !text(topic.id) ||
       topics.has(topic.id) ||
       !Array.isArray(topic.keywords) ||
       !topic.keywords.length ||
       !topic.keywords.every(text) ||
+      (topic.name !== undefined && !bounded(topic.name, maxTopicName)) ||
       typeof topic.color !== 'string' ||
       !/^#[0-9a-f]{6}$/i.test(topic.color)
     )

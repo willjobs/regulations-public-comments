@@ -17,14 +17,14 @@ test('published snapshot opens and exports without starting Python or calling th
   await page.getByRole('link', { name: 'Explore the analysis' }).click()
   const dataset = readSnapshot(await (await response).json())
   await expect(page.getByRole('heading', { name: dataset.title })).toBeVisible()
-  await expect(page.getByRole('link', { name: /Official page on Regulations.gov/ })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'View on Regulations.gov' })).toHaveAttribute(
     'href',
     dataset.source!,
   )
   const group = dataset.messages
     .filter((message) => message.groupId)
     .sort((a, b) => b.members.length - a.members.length)[0]
-  await page.getByRole('button', { name: new RegExp(`View ${group.members.length} submissions`) }).click()
+  await page.getByRole('button', { name: new RegExp(`View ${group.members.length} comments`) }).click()
   await expect(page.getByRole('heading', { name: 'Representative comment' })).toBeVisible()
   await page.getByRole('button', { name: 'Topics', exact: true }).click()
   await expect(
@@ -42,7 +42,7 @@ test('published snapshot opens and exports without starting Python or calling th
   await page.getByText('Export', { exact: true }).click()
   const pending = page.waitForEvent('download')
   await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('json')
-  await page.getByRole('button', { name: /^Download .* submissions?$/ }).click()
+  await page.getByRole('button', { name: /^Download .* comments?$/ }).click()
   const download = await pending
   expect(JSON.parse(await readFile((await download.path())!, 'utf8'))).toHaveLength(expected.length)
   expect(background).toEqual([])

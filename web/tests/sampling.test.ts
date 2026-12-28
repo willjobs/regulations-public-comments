@@ -114,7 +114,7 @@ describe('sampled snapshots', () => {
     const dates = (options: object) =>
       summarizeFindings({ ...input, ...options }).filter((finding) => finding.family === 'activity')
     const [peak] = dates({ sample: 'random-sample', postedCounts: counts })
-    expect(peak.text).toBe('Apr 5, 2025 was the busiest posted date, with 4,252 of 6,452 published comments.')
+    expect(peak.text).toBe('Apr 5, 2025 was the busiest single day, with 4,252 of 6,452 published comments.')
     // The sample holds nothing from that day, so the action cannot open an empty filter.
     expect(peak.evidence).toEqual({ kind: 'dates' })
     expect(peak.method).toContain('The sample has no comments posted that day.')
@@ -129,14 +129,18 @@ describe('sampled snapshots', () => {
     const dataset = readSnapshot(snapshot('random'))
     const filters: Filter[] = []
     timeline(dataset, false, (filter) => void filters.push(filter))
-    await fireEvent.click(screen.getByRole('button', { name: /^2025-04-05: 4252 total/ }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Apr 5, 2025: 4252 total/ }))
     expect(filters[0]).toMatchObject({ value: 'posted/2025-04-05/2025-04-05' })
-    expect(screen.getByText(/Peak · Apr 5 · 4,252\s+published comments/)).toBeTruthy()
+    // The label on the peak bar, which also selects it. Published totals are one series, so no legend.
+    expect(
+      screen.getByRole('button', { name: 'Busiest day · Apr 5 · 4,252 published comments' }),
+    ).toBeTruthy()
+    expect(document.querySelector('.legend')).toBeNull()
     expect(screen.getByText(/when the agency published comments/)).toBeTruthy()
     cleanup()
     timeline(dataset, true)
     expect(screen.queryByRole('button', { name: /4252 total/ })).toBeNull()
-    expect(screen.queryByText(/Peak ·/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Busiest/ })).toBeNull()
     expect(screen.getByText('This chart counts sampled comments only.')).toBeTruthy()
   })
 
