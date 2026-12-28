@@ -55,3 +55,7 @@ export function attachmentNote(full: Pick<FullAnalysis, 'attachmentText'>): stri
     ? `${included}; ${unreadable.toLocaleString('en-US')} could not be read, such as scanned images.`
     : `${included}.`
 }
+
+/** Name the span a peak covers, so that a busiest week is not read as a busiest day. */
+export const busiest = (days: number) =>
+  days === 1 ? 'Busiest day' : days === 7 ? 'Busiest week' : `Busiest ${days} days`

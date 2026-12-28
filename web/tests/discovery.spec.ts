@@ -371,8 +371,12 @@ test('a topic search sends one request on submit and keeps local matches when th
   status = 429
   await box.fill('wetland analysis')
   await box.press('Enter')
-  await expect(results.getByRole('status')).toContainText('shared demo key')
-  await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
+  const notice = results.getByRole('status')
+  await expect(notice).toContainText("You've reached the limit for searching without a key.")
+  const match = results.getByRole('link', { name: 'Synthetic wetland analysis' })
+  await expect(match).toBeVisible()
+  // Explorer's own results come first, with the limit notice below them.
+  expect((await notice.boundingBox())!.y).toBeGreaterThan((await match.boundingBox())!.y)
   await expect(results.getByRole('link', { name: 'Search on Regulations.gov' })).toHaveAttribute(
     'href',
     'https://www.regulations.gov/search?filter=wetland%20analysis',

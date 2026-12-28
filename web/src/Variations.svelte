@@ -34,6 +34,13 @@
         {/each}
       </ul>
     {/if}
+    {#if result.hidden}
+      <p class="small muted">
+        {result.hidden === 1
+          ? '1 comment has a different name, place or closing, which is not shown.'
+          : `${result.hidden.toLocaleString()} comments have a different name, place or closing, which are not shown.`}
+      </p>
+    {/if}
   </section>
 {/if}
 

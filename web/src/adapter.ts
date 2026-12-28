@@ -461,8 +461,10 @@ export function collectionDataset(
   const { source, scope, since } = request
   const fromMirror = request.via === 'mirror'
   const sample = fromMirror && !!mirror && mirror.checked < mirror.archived
+  // Saved collections may have no title. A whole docket found through a document takes that title.
+  const named = source.title && source.title !== source.id ? source.title : undefined
   return {
-    title: scope === source.kind ? source.title : source.docket,
+    title: named ?? (scope === source.kind ? source.id : source.docket),
     source: scope === source.kind ? source.url : `${official}/docket/${source.docket}`,
     description: [
       fromMirror ? mirrorDescription(mirror, sample) : 'Regulations.gov public records',

@@ -849,8 +849,17 @@ button.brand:hover:enabled {
   font-size: 0.8rem;
   font-weight: 700;
 }
+.activity-plot {
+  position: relative;
+}
 .activity-graphic {
-  height: 108px;
+  height: 120px;
+}
+.activity-peak {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  font-size: 0.75rem;
 }
 .activity-labels {
   display: flex;

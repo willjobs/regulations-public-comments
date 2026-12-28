@@ -128,7 +128,7 @@ export function fullFindings(
       id: 'posted-peak',
       family: 'activity',
       score: 60,
-      text: `${day(peak[0])} was the busiest posted date, with ${number(peak[1])} of ${number(total)} published comments.`,
+      text: `${day(peak[0])} was the busiest single day, with ${number(peak[1])} of ${number(total)} published comments.`,
       method: `Counts every published comment on this document by posted date. ${postedNote}`,
       evidence: { kind: 'dates' },
       action: 'View daily activity',

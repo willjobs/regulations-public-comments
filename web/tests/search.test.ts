@@ -141,7 +141,7 @@ const api = (respond: (signal: AbortSignal) => Promise<Response>) =>
 
 describe('topic search states', () => {
   test.each([
-    ['limit', () => Promise.resolve(new Response('', { status: 429 })), /shared demo key/],
+    ['limit', () => Promise.resolve(new Response('', { status: 429 })), /limit for searching without a key/],
     ['failure', () => Promise.reject(new TypeError('offline')), /could not be searched/],
     ['empty', () => Promise.resolve(Response.json({ data: [] })), /No results/],
   ])('announces %s', async (name, respond, expected) => {

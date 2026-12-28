@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { neutral } from './colors'
+  import { fullTopicColor, neutral } from './colors'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
   import { adapter, closeAcquisition, collectionDataset, demoLimit } from './adapter'
@@ -133,6 +133,8 @@
   let resolveGeneration = 0
   let analysis = $state.raw<AnalysisClient>()
   let analysisBusy = $state('')
+  /** Comments that have no wording groups yet are being compared. */
+  let grouping = $state(false)
   let analysisIssue = $state('')
   let ready = $state(false)
   let snapshotSmartReady = $state(false)
@@ -494,6 +496,9 @@
           })
         : [],
   )
+  // Findings over a growing or ungrouped collection change as it goes, so wait for both to finish.
+  // A refresh, and a full load behind a published analysis, keep the findings already shown.
+  let settling = $derived(grouping || (busy && !!request && dataset?.origin === 'live'))
   let quotes = $derived(
     view === 'Overview' && dataset ? selectQuotes(matched, dataset.messages, dataset.topics) : [],
   )
@@ -971,6 +976,7 @@
     summary = undefined
     analysisBusy = ''
     analysisIssue = ''
+    grouping = false
     heavyOffer = false
     runningSemantic = false
   }
@@ -981,6 +987,7 @@
     closeAnalysis()
     const client = new AnalysisClient(crypto.randomUUID())
     analysis = client
+    grouping = !initial.messages.length
     const progress = (message: string) => {
       if (analysis === client) analysisBusy = message
     }
@@ -996,6 +1003,7 @@
       if (analysis !== client) return
       dataset = groupedData
       stage = 'groups'
+      grouping = false
       const textSize = initial.records.reduce((sum, record) => sum + (record.text?.length ?? 0), 0)
       // Conservative policy based on the Phase 1 500-point projection and
       // 10,000-passage search benchmarks. Long texts also increase inference work.
@@ -1004,7 +1012,10 @@
     } catch (error) {
       if (analysis === client) analysisIssue = error instanceof Error ? error.message : 'Analysis failed.'
     } finally {
-      if (analysis === client) analysisBusy = ''
+      if (analysis === client) {
+        analysisBusy = ''
+        grouping = false
+      }
     }
   }
 
@@ -1544,7 +1555,7 @@
   async function prepareFullDocument(url: string) {
     loadFrom = 'mirror'
     if (dataset) {
-      source = { ...adapter.resolve(url), officialSummary: dataset.officialSummary }
+      source = { ...adapter.resolve(url), title: dataset.title, officialSummary: dataset.officialSummary }
       scope = 'document'
       latestScope = true
       limit = browserLimit
@@ -3407,7 +3418,16 @@
         ]}
       >
         {#if view === 'Overview'}
-          {#if findings[0]}
+          {#if settling}
+            <section class="panel editorial-summary" aria-labelledby="overview-heading">
+              <h2 id="overview-heading" tabindex="-1">Loading comments</h2>
+              <p>
+                {busy && request
+                  ? `${comments(collected)} so far.`
+                  : `${comments(records.length)} loaded. Findings appear once they have been compared.`}
+              </p>
+            </section>
+          {:else if findings[0]}
             {const headline = $derived(findings[0])}
             <section class="panel editorial-summary" aria-labelledby="overview-heading">
               {#if whole}
@@ -3454,7 +3474,7 @@
           compact={view === 'Overview'}
         />
         {#if view === 'Overview'}
-          {#if findings.length > 1}
+          {#if findings.length > 1 && !settling}
             <section class="panel supporting-findings" aria-labelledby="supporting-heading">
               <h2 id="supporting-heading">Other findings</h2>
               {#each findings.slice(1) as finding (finding.id)}
@@ -3492,10 +3512,7 @@
                             void focusHeading('topic-list')
                           }}
                         >
-                          <i
-                            class="swatch"
-                            style:background={dataset.topics.find((topic) => topic.id === item.id)?.color ??
-                              neutral}
+                          <i class="swatch" style:background={fullTopicColor(whole, item.id)}
                           ></i>{fullLabels?.get(item.id)}
                         </button>
                         <strong>
@@ -3778,7 +3795,6 @@
             <FullTopics
               full={whole}
               context={quoteContext}
-              topics={dataset.topics}
               readable={readableByTopic}
               bind:distinct
               bind:open={

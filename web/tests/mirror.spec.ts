@@ -116,6 +116,31 @@ test('archive loading pauses, survives a reload and resumes, picking up a new co
   expect(state.api).toEqual([])
 })
 
+test('a docket loaded from a document keeps its title and holds the headline until loaded', async ({
+  page,
+  context,
+}) => {
+  const state = await archive(context)
+  await context.route('**/runtime/**', (route) => route.abort())
+  state.holdAfter(12)
+  await open(page, documentA)
+  await page.getByLabel('Keep collection progress').check()
+  // Comments are first shown a second after the page opens.
+  await page.waitForFunction(() => performance.now() > 1000)
+  await page.getByRole('button', { name: 'Load comments' }).click()
+  const title = page.getByRole('heading', { level: 1, name: 'Fictional rule obj-a' })
+  const headline = page.locator('#overview-heading')
+  await expect.poll(() => state.held).toBeGreaterThan(0)
+  await expect(headline).toHaveText('Loading comments')
+  await expect(page.getByRole('heading', { name: 'Other findings' })).toHaveCount(0)
+  await expect(title).toBeVisible()
+  state.release()
+  await expect(headline).not.toHaveText('Loading comments')
+  await expect(title).toBeVisible()
+  await page.reload()
+  await expect(title).toBeVisible()
+})
+
 test('a document load samples that document, then loads all of it', async ({ page, context }) => {
   const state = await archive(context)
   await open(page, documentA)

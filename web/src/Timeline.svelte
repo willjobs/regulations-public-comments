@@ -1,6 +1,6 @@
 <script lang="ts">
   import { neutral, palette } from './colors'
-  import { legacyNote, postedNote, sampleKind } from './coverage'
+  import { busiest, legacyNote, postedNote, sampleKind } from './coverage'
   import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
   import { timelineDefaults } from './navigation'
@@ -248,7 +248,7 @@
   {#if sample !== 'legacy-sample' && uniquePeak && !showShare}
     <p class="peak-date">
       <button class="link" onclick={() => select(uniquePeak!.start, uniquePeak!.end)}>
-        Peak · {dateLabel(uniquePeak.start)}{uniquePeak.start !== uniquePeak.end
+        {busiest(interval)} · {dateLabel(uniquePeak.start)}{uniquePeak.start !== uniquePeak.end
           ? `–${dateLabel(uniquePeak.end)}`
           : ''} · {uniquePeak.total.toLocaleString()}
         {countNoun}{uniquePeak.total === 1 ? '' : 's'}
@@ -347,7 +347,7 @@
       {interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {showShare
         ? 'Share of dated records within each bin. Empty bins have no share.'
         : !uniquePeak && !sampledCounts
-          ? `Peak bin: ${axis} ${countNoun}s.`
+          ? `${busiest(interval)} (tied): ${axis.toLocaleString()} ${countNoun}${axis === 1 ? '' : 's'}.`
           : 'Counts by date.'}
     </p>
     <div class="chart-plot">

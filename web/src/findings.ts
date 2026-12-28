@@ -195,7 +195,7 @@ export function summarizeFindings({
       family: 'activity',
       score: 45 + (30 * peak.max) / dateTotal,
       text: label
-        ? `${label} was the busiest posted date, with ${number.format(peak.max)} of ${number.format(dateTotal)} ${dateNoun}.`
+        ? `${label} was the busiest single day, with ${number.format(peak.max)} of ${number.format(dateTotal)} ${dateNoun}.`
         : `${plural(peak.keys.length, 'date')} tie for the busiest posted day, with ${plural(peak.max, totals ? 'published comment' : 'submission')} each.`,
       method: totals
         ? `Counts every published comment on this document by posted date, including comments outside the sample. ${

@@ -105,7 +105,7 @@
       : phase === 'limit'
         ? personalKey
           ? "Your API key's request limit has been reached. Try again later or use the official search."
-          : "The shared demo key's request limit has been reached. Use your own key or the official search."
+          : "You've reached the limit for searching without a key. You can still paste a docket ID or URL to load its comments."
         : phase === 'key'
           ? 'Regulations.gov did not accept the API key.'
           : phase === 'failed'
@@ -122,6 +122,9 @@
                 ? `${localCount} ${localCount === 1 ? 'match' : 'matches'} in Explorer. Press Search to include Regulations.gov.`
                 : '',
   )
+
+  // Problems with Regulations.gov go below Explorer's own results, which still work.
+  let problem = $derived(phase === 'limit' || phase === 'key' || phase === 'failed')
 
   function openHere(event: MouseEvent, id: string) {
     if (!plainClick(event)) return
@@ -161,17 +164,10 @@
 {/snippet}
 
 <section class="topic-search" aria-label="Search results">
-  <p role="status" class="small muted">
+  <!-- One live region, moved below the results by CSS so that its announcements are kept. -->
+  <p role="status" class={['small muted', { problem, divided: problem && (localCount || further.length) }]}>
     {#if phase === 'loading'}<LoadingIndicator />{/if}{message}
   </p>
-  {#if phase === 'limit' || phase === 'key' || phase === 'failed'}
-    <div class="controls">
-      {#if phase === 'key' || (phase === 'limit' && !personalKey)}
-        <button onclick={onconnect}>{personalKey ? 'Change API key' : 'Use your own API key'}</button>
-      {/if}
-      <a href={officialSearch(term)}>Search on Regulations.gov</a>
-    </div>
-  {/if}
   {#if localCount || further.length}
     <ol>
       {#each local.analyses as item (item.id)}
@@ -236,6 +232,14 @@
       {/each}
     </ol>
   {/if}
+  {#if problem}
+    <div class="controls problem-actions">
+      {#if phase === 'key' || (phase === 'limit' && !personalKey)}
+        <button onclick={onconnect}>{personalKey ? 'Change API key' : 'Use your own API key'}</button>
+      {/if}
+      <a href={officialSearch(term)}>Search on Regulations.gov</a>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -244,6 +248,26 @@
     margin: 0.75rem auto 0;
     text-align: start;
     overflow-wrap: anywhere;
+  }
+  .topic-search {
+    display: flex;
+    flex-direction: column;
+  }
+  .problem {
+    order: 1;
+  }
+  /* The notice moves below the results, so nothing is left above the first one to divide. */
+  .problem + ol > li:first-child {
+    border-top: 0;
+  }
+  .divided {
+    max-width: none;
+    margin-top: 0;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--line);
+  }
+  .problem-actions {
+    order: 2;
   }
   ol {
     list-style: none;

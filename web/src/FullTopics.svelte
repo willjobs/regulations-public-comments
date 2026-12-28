@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { neutral } from './colors'
+  import { fullTopicColor, neutral } from './colors'
   import { tick } from 'svelte'
-  import type { FullAnalysis, Topic } from './contracts'
+  import type { FullAnalysis } from './contracts'
   import { comments, fullCommentRecord, fullTopicLabels, share, unassignedLabel } from './full'
   import { exampleSentence } from './excerpt'
   import { percent, unassigned } from './selectors'
@@ -9,7 +9,6 @@
 
   let {
     full,
-    topics,
     readable,
     distinct = $bindable(),
     open = $bindable(),
@@ -18,8 +17,6 @@
   }: {
     context: string[]
     full: FullAnalysis
-    /** Sample topics, used for their map colours. */
-    topics: Topic[]
     /** Loaded comments in each topic. */
     readable: Map<string, number>
     distinct: boolean
@@ -33,7 +30,7 @@
       .map((topic) => ({
         ...topic,
         label: labels.get(topic.id)!,
-        color: topics.find((item) => item.id === topic.id)?.color ?? neutral,
+        color: fullTopicColor(full, topic.id),
       }))
       .sort((a, b) => (distinct ? b.messages - a.messages : b.submissions - a.submissions)),
     {
