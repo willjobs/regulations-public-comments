@@ -4,6 +4,7 @@
   import type { Dataset } from './contracts'
   import { legacyNote, publishedCoverage, sampleKind, snapshotSourceTotal } from './coverage'
   import LoadingIndicator from './LoadingIndicator.svelte'
+  import { commentPeriod } from './docket'
   import { comments, fullCoverage } from './full'
   import { selectQuotes } from './quotes'
   import { analysisHref, officialDocument, plainClick } from './links'
@@ -233,7 +234,8 @@
             <a href={analysisHref(item.id)} onclick={(event) => openHere(event, item.id)}>{item.title}</a>
           </h3>
           <p class="muted small">
-            {item.agency} · {comments(item.sourceTotal ?? item.records)} · {item.date}
+            {item.agency} · {comments(item.sourceTotal ?? item.records)}
+            {#if item.commentEnd}<br />{commentPeriod(item.commentEnd)}{/if}
           </p>
           <p class="small">{item.insight.replaceAll("'", '’')}</p>
         </li>

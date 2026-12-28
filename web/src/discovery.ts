@@ -26,7 +26,10 @@ export type Featured = {
   document: string
   title: string
   agency: string
+  /** When the analysis was built. */
   date: string
+  /** The official comment deadline, as a calendar date. */
+  commentEnd?: string
   records: number
   sourceTotal?: number
   insight: string
@@ -105,6 +108,8 @@ export async function loadFeatured(signal?: AbortSignal): Promise<Featured[]> {
         !nonempty(row.title) ||
         !nonempty(row.agency) ||
         !validDate(row.date) ||
+        (row.commentEnd !== undefined &&
+          (!/^\d{4}-\d\d-\d\d$/.test(row.commentEnd) || !validDate(row.commentEnd))) ||
         !count(row.records) ||
         (row.sourceTotal !== undefined && (!count(row.sourceTotal) || row.sourceTotal < row.records)) ||
         !nonempty(row.insight) ||

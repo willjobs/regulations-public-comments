@@ -242,6 +242,9 @@ it. It is used only when there is no artifact or published copy, and only when i
 `SEED_SHA256` in `scripts/library_assets.py`. If it is missing, changed or more than 45 days old, the
 first library run builds every docket.
 
+The cards under **All analyses** show each docket's official comment deadline, which staging copies from
+the snapshot into `featured.json`. A docket without a known deadline shows no date.
+
 A listed document without a library entry keeps the analysis the site already publishes, for up
 to 45 days after its snapshot date. Before there is any library, every published analysis is kept.
 This holds existing `analyses/<id>/` links while the first build runs. The
