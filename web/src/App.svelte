@@ -1199,8 +1199,13 @@
 
   // A closed details element would keep the browser from showing what is wrong.
   function revealOptions(event: Event) {
-    const details = (event.currentTarget as HTMLElement).closest('details')
-    if (details) details.open = true
+    const input = event.currentTarget as HTMLInputElement
+    const details = input.closest('details')
+    if (!details || details.open) return
+    // Safari does not focus a field that was hidden when it was checked, so check it again once shown.
+    event.preventDefault()
+    details.open = true
+    requestAnimationFrame(() => input.reportValidity())
   }
 
   function openInstructions(opener?: HTMLElement) {

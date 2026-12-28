@@ -509,8 +509,8 @@ test('opening a reference does not download comments until the visitor chooses a
   test.skip(!(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)))
   await page.getByLabel('enter a docket ID').fill(documentId)
   await page.getByRole('button', { name: 'Search →' }).click()
-  await page.locator('.load-options summary').click()
-  await page.getByLabel('Collection scope').selectOption('document', { timeout: 30_000 })
+  await page.locator('.load-options summary').click({ timeout: 30_000 })
+  await page.getByLabel('Collection scope').selectOption('document')
   const summary = page.getByRole('complementary', { name: 'Docket summary' })
   await expect(summary).toContainText('The agency proposes a reporting change.')
   await expect(summary.getByRole('link')).toHaveAttribute(
