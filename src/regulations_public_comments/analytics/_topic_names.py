@@ -10,6 +10,7 @@ import html
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
+from functools import lru_cache
 from importlib import import_module
 from math import log
 
@@ -92,11 +93,19 @@ def _fold(word: str) -> str:
     return word[:-1] if len(word) > 3 and re.search(r"[^su]s$", word) else word
 
 
+@lru_cache(maxsize=65_536)
+def _forms(word: str) -> tuple[str, str]:
+    """Return a word in lower case and folded. Comments repeat a small vocabulary."""
+    lower = normalize_text(word)
+    return lower, _fold(lower)
+
+
 def _words(part: str, stops: frozenset[str]) -> tuple[list[str], list[str], list[bool], list[bool]]:
     """Return the written and folded words, which may open or close a phrase, and which link one."""
     words = _TOKEN.findall(part)
-    lower = [normalize_text(word) for word in words]
-    folded = [_fold(word) for word in lower]
+    pairs = [_forms(word) for word in words]
+    lower = [pair[0] for pair in pairs]
+    folded = [pair[1] for pair in pairs]
     edge = [
         word not in stops
         and fold not in stops
@@ -148,7 +157,7 @@ def _sentences(text: str) -> dict[str, str]:
         words = _TOKEN.findall(sentence)
         # A line that stops without punctuation may be half of a wrapped sentence.
         if len(words) >= MIN_SENTENCE and sentence[0].isupper() and sentence[-1] in ".!":
-            found.setdefault(" ".join(map(normalize_text, words[:60])), sentence)
+            found.setdefault(" ".join(_forms(word)[0] for word in words[:60]), sentence)
     return found
 
 
@@ -191,14 +200,15 @@ class _Cluster:
         self.sentences = {key: count for key, count in sentences.items() if count >= least}
         self.forms: dict[str, Counter[str]] = defaultdict(Counter)
         self.around: dict[str, Counter[str]] = defaultdict(Counter)
-        for index in members:
-            for key, (form, around) in _phrases(texts[index], stops, known).items():
-                if key in self.phrases:
-                    self.forms[key][form] += 1
-                    self.around[key][around] += 1
-            for key, form in _sentences(texts[index]).items():
-                if key in self.sentences:
-                    self.forms[f"“{key}”"][_clip(form)] += 1
+
+    def add(self, phrases: dict[str, tuple[str, str]], sentences: dict[str, str]) -> None:
+        """Record how one of the topic's messages writes what it shares."""
+        for key in phrases.keys() & self.phrases.keys():
+            form, around = phrases[key]
+            self.forms[key][form] += 1
+            self.around[key][around] += 1
+        for key in sentences.keys() & self.sentences.keys():
+            self.forms[f"“{key}”"][_clip(sentences[key])] += 1
 
     def score(self, count: int, total: int, messages: int) -> float:
         here = count / self.size
@@ -269,14 +279,19 @@ def name_topics(
     sentences = frozenset(key for group in groups for key in group.sentences)
     phrase_totals: Counter[str] = Counter()
     sentence_totals: Counter[str] = Counter()
-    for text in cleaned:
-        phrase_totals.update(_phrases(text, stops, known).keys() & phrases)
-        sentence_totals.update(_sentences(text).keys() & sentences)
+    owners = {index: group for group, members in zip(groups, clusters) for index in members}
+    for index, text in enumerate(cleaned):
+        found, said = _phrases(text, stops, known), _sentences(text)
+        phrase_totals.update(found.keys() & phrases)
+        sentence_totals.update(said.keys() & sentences)
+        if index in owners:
+            owners[index].add(found, said)
     names = []
     taken: set[str] = set()
     for group in groups:
-        found = group.rank_phrases(phrase_totals, len(cleaned))
-        ranked = [item for item in found if item[1] not in taken]
+        ranked = [
+            item for item in group.rank_phrases(phrase_totals, len(cleaned)) if item[1] not in taken
+        ]
         quotes = [
             item
             for item in group.rank_sentences(sentence_totals, len(cleaned), known)
