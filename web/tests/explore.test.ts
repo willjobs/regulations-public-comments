@@ -160,6 +160,30 @@ describe('wording differences', () => {
     expect(compareWording(many)).toMatchObject({ compared: maxVariationMembers, capped: true })
   })
 
+  test('hides addresses, contact details and names wherever they are', () => {
+    const shown = (first: string, second: string) =>
+      compareWording([record('1', first), record('2', first), record('3', second)])
+    for (const ending of [
+      'Jane Doe 123 North Main Street Apt 4 Springfield, IL 62704',
+      'jane doe 123 north main street apt 4 springfield, il 62704',
+      'Sincerely, Jane Doe 123 North Main Street Apt 4 Springfield, IL 62704 (555) 555-0100',
+      'Jane Doe, Springfield, IL. Thank you.',
+      'Jane Doe. 55 Elm Street. Springfield.',
+      'You can reach me at jane@example.org if you have any questions about what I wrote here.',
+    ])
+      expect(shown(base, `${base} ${ending}`), ending).toMatchObject({ differences: [], hidden: 1 })
+    const phone = 'Sent from my iPhone'
+    for (const [first, second] of [
+      [`${base} Jane Doe ${phone}`, `${base} John Roe ${phone}`],
+      [base, `Jane Doe, Springfield IL. ${base}`],
+      [base, `I am Jane Doe and I live in the mountains. ${base}`],
+      [`${base} Jane Doe wrote this for everyone here.`, `${base} John Roe wrote this for everyone here.`],
+    ])
+      expect(shown(first, second), second).toMatchObject({ differences: [], hidden: 1 })
+    for (const added of ['I hiked 3 times and saw 10000 acres burn.', 'I am a retired nurse.'])
+      expect(shown(base, `${base} ${added}`).differences, added).toHaveLength(1)
+  })
+
   test('hides names given in the body of a comment', () => {
     const letter = (name: string, rest = 'I am a student in Ohio.') =>
       `Dear Secretary, My name is ${name}. ${rest} Please keep school meals free for every child.`

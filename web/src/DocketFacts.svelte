@@ -6,7 +6,7 @@
   let { dataset, now = new Date() }: { dataset: Dataset; now?: Date } = $props()
   let id = $derived(dataset.source?.split('/').at(-1))
   // Regulations.gov document IDs begin with the agency's own code.
-  let agency = $derived(id?.split('-')[0])
+  let agency = $derived(id?.split(/[-_]/)[0])
   let status = $derived(dataset.officialStatus)
 </script>
 
@@ -40,6 +40,12 @@
     list-style: none;
     padding: 0;
     font-variant-numeric: tabular-nums;
+  }
+  .docket-facts a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: -0.7rem;
   }
   .later-rule {
     display: -webkit-box;

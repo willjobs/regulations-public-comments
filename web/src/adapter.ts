@@ -469,7 +469,7 @@ export function collectionDataset(
     description: [
       fromMirror ? mirrorDescription(mirror, sample) : 'Regulations.gov public records',
       expected === undefined ? '' : `${expected.toLocaleString()} API-reported public comments`,
-      fromMirror && mirror?.verified ? describeCheck(mirror.verified).replace(/:.*|\.$/, '') : '',
+      fromMirror && mirror?.verified ? describeCheck(mirror.verified, (on) => on).replace(/:.*|\.$/, '') : '',
       since ? `Posted on or after ${since}` : '',
     ]
       .filter(Boolean)

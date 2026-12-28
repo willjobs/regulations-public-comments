@@ -139,6 +139,7 @@
   let analysisBusy = $state('')
   /** Comments that have no wording groups yet are being compared. */
   let grouping = $state(false)
+  let refreshing = $state(false)
   let analysisIssue = $state('')
   let ready = $state(false)
   let snapshotSmartReady = $state(false)
@@ -285,14 +286,15 @@
   // The closed options must still say what the Load button will do.
   let optionsSummary = $derived.by(() => {
     const what = scope === 'document' ? 'This document' : 'Whole docket'
-    if (latestScope) return `${what}, all comments`
+    const kept = persist ? ', progress kept' : ''
+    if (latestScope) return `${what}, all comments${kept}`
     if (!mirrorOffered && !hasPersonalKey && !pendingLink)
-      return canPreview ? `${what}, preview of up to ${previewLimit} comments` : what
+      return canPreview ? `${what}, preview of up to ${previewLimit} comments${kept}` : what + kept
     const count =
       Number.isInteger(limit) && limit! >= 1 && limit! <= browserLimit
         ? `up to ${limit!.toLocaleString()} ${limit === 1 ? 'comment' : 'comments'}`
         : 'check the comment limit'
-    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since, 'short')}` : ''}${persist ? ', progress kept' : ''}`
+    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since, 'short')}` : ''}${kept}`
   })
   let optionsOpen = $state(false)
   let sourceId = $derived(source?.id)
@@ -531,7 +533,7 @@
   )
   // Findings over a growing or ungrouped collection change as it goes, so wait for both to finish.
   // A refresh, and a full load behind a published analysis, keep the findings already shown.
-  let settling = $derived(grouping || (busy && !!request && dataset?.origin === 'live'))
+  let settling = $derived(grouping || (busy && !refreshing && !!request && dataset?.origin === 'live'))
   let quotes = $derived(
     view === 'Overview' && dataset ? selectQuotes(matched, dataset.messages, dataset.topics) : [],
   )
@@ -1195,11 +1197,6 @@
     if (event.key === 'Escape') closeMenu()
   }
 
-  function leaveMenu(event: PointerEvent) {
-    const target = event.target as Element
-    if (menuOpen && !target.closest('.site-nav, .menu-toggle')) menuOpen = false
-  }
-
   // A closed details element would keep the browser from showing what is wrong.
   function revealOptions(event: Event) {
     const details = (event.currentTarget as HTMLElement).closest('details')
@@ -1460,6 +1457,7 @@
     refreshFor = ''
     refreshStatus = ''
     savingRefresh = false
+    refreshing = false
     refreshIssue = ''
     updatesAvailable = false
     pendingAnalysis = undefined
@@ -1797,6 +1795,7 @@
     controller = run
     runningVia = fromMirror ? 'mirror' : 'api'
     busy = true
+    refreshing = true
     activity = 'Refreshing comments'
     refreshStatus = 'Refreshing comments…'
     try {
@@ -1846,6 +1845,7 @@
     } finally {
       if (controller === run) {
         controller = undefined
+        refreshing = false
         savingRefresh = false
         busy = false
       }
@@ -2195,7 +2195,7 @@
 
   let searchExportLabel = $derived(
     canExportSearch
-      ? `${sorted.length.toLocaleString()} search matches`
+      ? `${sorted.length.toLocaleString()} search ${sorted.length === 1 ? 'match' : 'matches'}`
       : searchBusy || query !== queryDraft
         ? 'Search in progress'
         : searchIssue || searchUnavailable || unsupportedQuery
@@ -2320,7 +2320,7 @@
 >
   Skip to content
 </a>
-<svelte:window onkeydown={escapeMenu} onpointerdown={leaveMenu} />
+<svelte:window onkeydown={escapeMenu} />
 <header class="site-header">
   <div
     class="header-inner"
@@ -2341,6 +2341,10 @@
     >
       <Icon name="menu" />
     </button>
+    {#if menuOpen}
+      <!-- Covers the page, so that a tap outside only closes the menu. Escape does the same for keyboards. -->
+      <button class="menu-backdrop" tabindex="-1" aria-hidden="true" onclick={closeMenu}></button>
+    {/if}
     <nav id="site-menu" class={['site-nav', { menuOpen }]} aria-label="Main navigation">
       <button aria-current="page" onclick={goHome}>Explore</button>
       <button
@@ -2664,7 +2668,7 @@
                 A partial load is a random sample of this document's comments.
               {:else if total !== undefined && total <= wanted}
                 {since ? 'Every comment posted on or after that date will load.' : 'All of them will load.'}
-              {:else if total !== undefined}
+              {:else if total !== undefined && wanted}
                 This loads a random sample of up to {wanted.toLocaleString()}.
               {/if}
             </p>
@@ -3846,7 +3850,7 @@
                   />
                   <h3>Matching comments ({activeGroup.count})</h3>
                   {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
-                    <CommentCard {record} />
+                    <div class="group-member"><CommentCard {record} /></div>
                   {/each}
                   {#if activeGroup.count > pageSize}
                     <div class="controls pager">
@@ -4157,7 +4161,9 @@
                 : 'inline text'}, ignoring case.
             </p>{/if}
           {#if canExportSearch}
-            <button onclick={openExport}>Export {returned.length} search matches</button>
+            <button onclick={openExport}>
+              Export {returned.length} search {returned.length === 1 ? 'match' : 'matches'}
+            </button>
           {/if}
         </div>
         <div class="section-head results-head">

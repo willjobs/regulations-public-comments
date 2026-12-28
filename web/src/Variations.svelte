@@ -37,8 +37,8 @@
     {#if result.hidden}
       <p class="small muted">
         {result.hidden === 1
-          ? '1 comment has a different name, place or closing, which is not shown.'
-          : `${result.hidden.toLocaleString()} comments have a different name, place or closing, which are not shown.`}
+          ? 'The difference in 1 comment is not shown because it may include a name, address or closing.'
+          : `The differences in ${result.hidden.toLocaleString()} comments are not shown because they may include a name, address or closing.`}
       </p>
     {/if}
   </section>

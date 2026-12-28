@@ -676,9 +676,9 @@ def build_snapshot(entry, rows, provider, *, failed=0, cache=None, attachments=N
                 f"archive on {today}. Repeated wording and topics were computed over "
                 + compared_text
                 + (
-                    f"The records shown here are {len(records):,} comments chosen at random. "
+                    f"The comments shown here are {len(records):,} chosen at random. "
                     if len(records) < len(public)
-                    else "The records shown here are every comment that passed screening. "
+                    else "The comments shown here are all that passed screening. "
                 )
                 + f"{excluded:,} comments with apparent contact details or postal addresses are "
                 "counted but not shown. They were compared with those details and signatures "

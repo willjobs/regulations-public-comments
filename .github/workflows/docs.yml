@@ -100,6 +100,8 @@ jobs:
         run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Check that link preview images can be drawn
+        run: uv run --locked --with pillow==13.0.0 python scripts/social_images.py "$RUNNER_TEMP/social.png"
       - name: Stage the approved public snapshot
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         env:

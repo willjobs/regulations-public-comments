@@ -400,6 +400,8 @@ button.link {
   /* The margin cancels the side padding, so link text lines up with the text around it. */
   padding: 0.2rem 0.16rem;
   margin-inline: -0.16rem;
+  /* A limit of 100% would leave out the margin and wrap a link that fits. */
+  max-width: calc(100% + 0.32rem);
   text-decoration: underline;
   text-underline-offset: 0.2em;
   text-align: left;
@@ -571,6 +573,11 @@ button.link.example-query {
   line-clamp: 5;
   overflow: hidden;
 }
+/* The group's wording is shown in full above, so its comments need only a glimpse. */
+.group-member .snippet {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
 .record-meta strong {
   color: var(--ink);
   font-weight: 500;
@@ -679,7 +686,8 @@ button.brand:hover:enabled {
 .external-nav {
   margin-left: clamp(0px, 100vw - 1024px, 55px);
 }
-.menu-toggle {
+.menu-toggle,
+.menu-backdrop {
   display: none;
 }
 .icon {
@@ -1507,6 +1515,17 @@ button.link.bar-peak {
     border-radius: 0 0 8px 8px;
     box-shadow: 0 12px 28px #12041459;
     padding: 0.4rem 0.6rem;
+  }
+  .menu-backdrop,
+  .menu-backdrop:hover:enabled {
+    display: block;
+    position: fixed;
+    inset: 54px 0 0;
+    z-index: 3;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    cursor: default;
   }
   .site-nav.menuOpen {
     display: grid;

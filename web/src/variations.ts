@@ -37,6 +37,18 @@ const honorific = /^(?:mr|mrs|ms|miss|mx)(?![\p{L}])/iu
 // A name can also be given in the body, right before the difference or inside it.
 const introduction = /(?<!\p{L})my name(?: is|['’]s)(?!\p{L})/iu
 const introduced = /(?<!\p{L})(?:my name(?: is|['’]s)|(?:sincerely|regards|signed),?)\s*$/iu
+const selfNamed = /(?<!\p{L})I(?: am|['’]m),? \p{Lu}[\p{L}.'’-]* \p{Lu}\p{L}/u
+// A street address, a state with a postcode, a phone number or an email address.
+const contact = [
+  /(?<!\S)\d{1,6}[a-z]? (?:[\p{L}\d.'’-]+ ){1,4}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|court|ct|way|boulevard|blvd|place|pl|circle|cir|terrace|trail|highway|hwy|parkway|pkwy)(?![\p{L}\d])/iu,
+  /(?<!\p{L})p\.? ?o\.? box \d/iu,
+  /(?<!\p{L})\p{L}{2,}[.,]* \d{5}(?:-\d{4})?(?![\d,]|\.\d| \p{Ll})/u,
+  /(?<!\d)\(?\d{3}\)?[ .-]{1,2}\d{3}[ .-]\d{4}(?!\d)/,
+  /\S@\S+\.\p{L}/u,
+]
+// Words after a signature, which would otherwise make it look like part of the comment.
+const afterword =
+  /[\s,.–—-]*(?<!\p{L})(?:thank you(?: very much| for your time)?|thanks|sent from my [\p{L}\d ]{1,20})[\s.!]*$/iu
 const endsSentence = (word: string) => /[.!?;:]$/.test(word) && !abbreviated.test(word)
 
 /** An optional closing followed by at most eight capitalised words, places or postcodes. */
@@ -99,10 +111,37 @@ function unshared(removed: string, added: string): [string, string] {
   return rest[0] || rest[1] ? rest : [removed, added]
 }
 
-/** The difference to show, or undefined when it is or includes a name, place or closing. */
+const identifies = (text: string) =>
+  introduction.test(text) || selfNamed.test(text) || contact.some((pattern) => pattern.test(text))
+
+/** Whether both sides, with the word that follows them, read as a name such as "Jane Doe". */
+function isName(removed: string, added: string, rest: string) {
+  const next = rest.split(' ', 1)[0]
+  const named = (side: string) => {
+    if (!side) return true
+    if (!isSignature(side)) return false
+    const words = side.split(' ')
+    return words.length > 1 || (!endsSentence(side) && capitalised.test(next))
+  }
+  return named(removed) && named(added)
+}
+
+/** Cut a short closing line, looking only at the last words. */
+function withoutAfterword(text: string) {
+  const at = Math.max(0, text.length - 60)
+  return text.slice(0, at) + text.slice(at).replace(afterword, '')
+}
+
+/** The difference to show, or undefined when it may identify someone or is only a closing. */
 function visible(base: string, other: string) {
+  const shown = withoutNames(withoutAfterword(base), withoutAfterword(other))
+  return shown && (identifies(shown.removed) || identifies(shown.added)) ? undefined : shown
+}
+
+function withoutNames(base: string, other: string) {
+  if (base === other) return
   const { removed, added, rest, lead } = difference(base, other)
-  if (introduced.test(lead) || introduction.test(removed) || introduction.test(added)) return
+  if (introduced.test(lead) || isName(removed, added, rest)) return
   if (isSignature(removed) && isSignature(added) && isSignature(rest)) return
   // A shared surname, town or state after the difference is still part of the signature.
   if (!rest || isSignature(rest) || (rest.split(' ').length <= 2 && isEnding(rest))) {
@@ -136,7 +175,7 @@ function difference(base: string, other: string) {
   }
 }
 
-/** Describe how the submissions of one wording group differ from their most common wording. */
+/** Describe how the comments of one wording group differ from their most common wording. */
 export function compareWording(members: CommentRecord[], representative?: string) {
   const readable = members.filter((record) => record.text)
   const compared = readable.slice(0, maxVariationMembers)
@@ -167,7 +206,7 @@ export function compareWording(members: CommentRecord[], representative?: string
     identical: counts.get(base) ?? 0,
     compared: compared.length,
     capped: readable.length > compared.length,
-    /** Comments left out because their difference has a name, place or closing. */
+    /** Comments whose difference is left out because it may identify someone or is only a closing. */
     hidden,
     differences: [...differences.values()]
       .sort((a, b) => b.count - a.count)

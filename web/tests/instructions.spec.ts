@@ -68,6 +68,13 @@ test('the menu closes on Escape, outside clicks and tabbing away', async ({ page
   await menu.click()
   await page.mouse.click(10, 500)
   await expect(about).toBeHidden()
+  // The tap that closes the menu does not also press what is under it.
+  const help = page.getByRole('button', { name: 'New to public comments?' })
+  const box = (await help.boundingBox())!
+  await menu.click()
+  await page.mouse.click(box.x + 5, box.y + box.height / 2)
+  await expect(about).toBeHidden()
+  await expect(page.getByRole('dialog')).toBeHidden()
   await menu.click()
   await page.getByRole('button', { name: 'API key' }).focus()
   await page.keyboard.press('Tab')

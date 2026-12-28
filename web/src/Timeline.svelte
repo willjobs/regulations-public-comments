@@ -423,11 +423,13 @@
     </p>{/if}
   {#if bins.length}
     <p class="muted small">
-      {interval === 1 ? 'Each bar is one day' : `Each bar is ${interval} days`} · {showShare
-        ? 'Share of dated comments in each bar. Bars with no comments have no share.'
+      {interval === 1 ? 'Each bar is one day' : `Each bar is ${interval} days`}{showShare
+        ? '. Share of dated comments in each bar. Bars with no comments have no share.'
         : !uniquePeak && !sampledCounts
-          ? `${busiest(interval)} (tied): ${axis.toLocaleString()} ${countNoun}${axis === 1 ? '' : 's'}.`
-          : 'Counts by date.'}
+          ? `. ${busiest(interval)} (tied): ${axis.toLocaleString()} ${countNoun}${axis === 1 ? '' : 's'}.`
+          : width && uniquePeak
+            ? `. ${busiest(interval)}: ${span(uniquePeak.start, uniquePeak.end)}, ${uniquePeak.total.toLocaleString()} ${countNoun}${uniquePeak.total === 1 ? '' : 's'}.`
+            : '.'}
     </p>
     <details>
       <summary>Activity counts by date</summary>
