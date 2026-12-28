@@ -356,7 +356,7 @@ test('a topic search sends one request on submit and keeps local matches when th
   await context.route('**/featured/*.json', (route) => route.fulfill({ status: 404 }))
   await context.route('**/discovery.json', (route) => route.fulfill({ status: 404 }))
   await page.goto('./')
-  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  const box = page.getByRole('textbox', { name: /enter a docket ID/ })
   await box.pressSequentially('wetland')
   const results = page.getByRole('region', { name: 'Search results' })
   await expect(results.getByRole('link', { name: 'Synthetic wetland analysis' })).toBeVisible()
@@ -505,7 +505,7 @@ test('Back restores a home search without sending it again', async ({ page, cont
   fixture.dataset.title = 'Synthetic wetland analysis'
   await publish(context, fixture)
   await page.goto('./')
-  const box = page.getByRole('textbox', { name: /Topic, docket ID/ })
+  const box = page.getByRole('textbox', { name: /enter a docket ID/ })
   const results = page.getByRole('region', { name: 'Search results' })
   const home = page.url()
   await box.fill('wetland')

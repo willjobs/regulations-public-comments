@@ -73,9 +73,10 @@
     line-clamp: 2;
     overflow: hidden;
   }
+  /* Same type as the text, centered on its last line, so that their baselines meet. */
   .clamp button {
     min-height: 44px;
-    margin-block: -0.45rem;
-    font-size: 0.85rem;
+    margin-block: calc((1.55em - 44px) / 2);
+    font-size: inherit;
   }
 </style>

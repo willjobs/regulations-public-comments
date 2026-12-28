@@ -397,7 +397,9 @@ button.link {
   background: transparent;
   color: var(--accent);
   border: 0;
+  /* The margin cancels the side padding, so link text lines up with the text around it. */
   padding: 0.2rem 0.16rem;
+  margin-inline: -0.16rem;
   text-decoration: underline;
   text-underline-offset: 0.2em;
   text-align: left;
@@ -532,7 +534,7 @@ canvas {
 .search-controls {
   margin-bottom: 0.65rem;
 }
-.example-query {
+button.link.example-query {
   margin-inline: 0.2rem;
 }
 .filter-options .controls > label {
@@ -545,7 +547,17 @@ canvas {
   min-width: 0;
 }
 .results-head {
-  margin-block: 1rem 0.5rem;
+  align-items: center;
+  margin-block: 1rem 0;
+  padding-bottom: 0.75rem;
+}
+.results-actions {
+  align-items: center;
+}
+.results-actions .sort {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 .record {
   padding-block: 0.85rem;
@@ -665,10 +677,20 @@ button.brand:hover:enabled {
   background: var(--aubergine-light);
 }
 .external-nav {
-  margin-left: clamp(0px, 4vw, 55px);
+  margin-left: clamp(0px, 100vw - 1024px, 55px);
 }
 .menu-toggle {
   display: none;
+}
+.icon {
+  display: block;
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* The shadow carries the color to both edges of the window, and the clip keeps it off the rest of the page. */
@@ -698,7 +720,7 @@ button.brand:hover:enabled {
 }
 .open-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 0.55rem;
   max-width: 700px;
@@ -731,7 +753,8 @@ button.brand:hover:enabled {
   margin: 0.4rem 0 0;
 }
 .hero-guide button {
-  min-height: 36px;
+  min-height: 44px;
+  margin-block: -0.3rem;
 }
 .connection-head {
   display: flex;
@@ -803,6 +826,12 @@ button.brand:hover:enabled {
 
 .resolved h3 {
   margin-top: 0;
+}
+.load-options summary {
+  display: list-item;
+  width: auto;
+  min-height: 44px;
+  padding-block: 0.6rem;
 }
 
 .featured-analysis {
@@ -924,6 +953,7 @@ button.brand:hover:enabled {
 }
 button.discussion-title {
   min-height: 0;
+  margin: 0;
   padding: 0;
 }
 .discussion-metric {
@@ -1331,6 +1361,7 @@ a.button-link.primary:hover {
   height: var(--headroom);
 }
 button.link.bar-peak {
+  margin: 0;
   position: absolute;
   bottom: 0;
   display: flex;
@@ -1442,6 +1473,72 @@ button.link.bar-peak {
   margin-top: 0.6rem;
 }
 
+/* Below this width the name and the navigation, with "API key connected", do not fit on one line. */
+@media (max-width: 1023px) {
+  .header-inner {
+    position: relative;
+    min-height: 54px;
+  }
+  .menu-toggle,
+  .menu-toggle:hover:enabled {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+    /* Lines the icon up with the page edge and leaves the name room at 320px. */
+    margin-inline-end: -0.625rem;
+    background: transparent;
+    border: 0;
+    color: inherit;
+  }
+  .site-nav {
+    --ink: #2a1029;
+    --accent: #8c1d58;
+    --tint: #fbe6ef;
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 3;
+    min-width: 15rem;
+    color: var(--ink);
+    background: var(--cream);
+    border: 1px solid #b99cba;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 12px 28px #12041459;
+    padding: 0.4rem 0.6rem;
+  }
+  .site-nav.menuOpen {
+    display: grid;
+    align-items: stretch;
+    gap: 0;
+  }
+  .site-nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .site-nav a:hover,
+  .site-nav button:hover:enabled {
+    background: var(--tint);
+  }
+  .site-nav button {
+    text-align: left;
+  }
+  .site-nav button[aria-current] {
+    border-radius: 0;
+    border-bottom-color: var(--accent);
+  }
+  .site-nav .status-dot:not(.connected) {
+    background: #a86a0c;
+  }
+  .site-nav .status-dot.connected {
+    background: #2f7d5b;
+  }
+  .external-nav {
+    margin: 0;
+  }
+}
 @media (max-width: 850px) {
   .overview-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1461,41 +1558,17 @@ button.link.bar-peak {
   footer {
     width: calc(100% - 1.75rem);
   }
-  .header-inner {
-    position: relative;
-    min-height: 54px;
-  }
   button.brand {
     font-size: 1.22rem;
   }
-  .menu-toggle,
-  .menu-toggle:hover:enabled {
-    display: inline-block;
-    background: transparent;
-    border: 0;
-    color: inherit;
-    font-size: 1.2rem;
+  .header-inner {
+    gap: 0.25rem;
   }
   .site-nav {
-    display: none;
-    position: absolute;
-    top: 100%;
-    right: 0;
-    z-index: 3;
-    background: var(--aubergine);
-    border-radius: 0 0 6px 6px;
-    padding: 0.4rem 0.6rem;
-  }
-  .site-nav.menuOpen {
-    display: grid;
-    align-items: stretch;
-    gap: 0;
-  }
-  .site-nav button {
-    text-align: left;
-  }
-  .external-nav {
-    margin: 0;
+    left: -0.875rem;
+    right: -0.875rem;
+    border-inline: 0;
+    border-radius: 0;
   }
   .hero {
     text-align: left;
@@ -1506,10 +1579,7 @@ button.link.bar-peak {
     margin-inline: 0;
   }
   .open-form {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .open-form label {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
   }
   .featured-analysis,
   .overview-grid,
@@ -1597,23 +1667,26 @@ button.link.bar-peak {
   .desktop-view-name {
     display: none;
   }
-  .mobile-view-name,
-  .view-symbol {
+  .mobile-view-name {
     display: block;
   }
-  .view-symbol {
-    font-size: 1.35rem;
-    line-height: 1.2;
+  .analysis-tabs .icon {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: 0 auto 0.1rem;
   }
-  .workspace-toolbar nav.is-compact .view-symbol {
-    font-size: 1.15rem;
+  .workspace-toolbar nav.is-compact .icon {
+    width: 1.3rem;
+    height: 1.3rem;
   }
   @media (prefers-reduced-motion: no-preference) {
     .workspace-toolbar nav button {
       transition: min-height 150ms ease;
     }
-    .view-symbol {
-      transition: font-size 150ms ease;
+    .analysis-tabs .icon {
+      transition:
+        width 150ms ease,
+        height 150ms ease;
     }
   }
   .workspace-actions {
@@ -1718,6 +1791,7 @@ button.link.bar-peak {
   --bar-min: 0px;
 }
 .date-selection {
+  align-items: baseline;
   margin-block: 0.35rem 0.6rem;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;

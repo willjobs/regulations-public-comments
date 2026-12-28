@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatDay } from './docket'
   import { fullTopicColor, neutral } from './colors'
   import { onDestroy, onMount, tick, untrack, setContext } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
@@ -23,6 +24,7 @@
   } from './contracts'
   import { download, exportBlob, exportRows } from './files'
   import Discovery from './Discovery.svelte'
+  import Icon from './Icon.svelte'
   import DocketSummary from './DocketSummary.svelte'
   import DocketFacts from './DocketFacts.svelte'
   import QuoteCard from './QuoteCard.svelte'
@@ -99,7 +101,7 @@
   }
   let dataset = $state.raw<Dataset>()
   const mobileViewNames = ['Overview', 'Timeline', 'Wording', 'Topics', 'Comments']
-  const viewSymbols = ['▤', '▥', '≡', '◉', '▧']
+  const viewIcons = ['overview', 'timeline', 'wording', 'topics', 'comments'] as const
   let view = $state<(typeof views)[number]>('Overview')
   // Kept here because the panel leaves the page on other tabs.
   let aboutOpen = $state(false)
@@ -280,6 +282,25 @@
       previewLimit >= 1 &&
       previewLimit <= demoLimit,
   )
+  // The closed options must still say what the Load button will do.
+  let optionsSummary = $derived.by(() => {
+    const what = scope === 'document' ? 'This document' : 'Whole docket'
+    if (latestScope) return `${what}, all comments`
+    if (!mirrorOffered && !hasPersonalKey && !pendingLink)
+      return canPreview ? `${what}, preview of up to ${previewLimit} comments` : what
+    const count =
+      Number.isInteger(limit) && limit! >= 1 && limit! <= browserLimit
+        ? `up to ${limit!.toLocaleString()} ${limit === 1 ? 'comment' : 'comments'}`
+        : 'check the record limit'
+    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since)}` : ''}${persist ? ', progress kept' : ''}`
+  })
+  let optionsOpen = $state(false)
+  let sourceId = $derived(source?.id)
+  // Open the options for a new source only when a link or an earlier choice changed them.
+  $effect(() => {
+    if (sourceId)
+      optionsOpen = untrack(() => !latestScope && (scope !== 'docket' || limit !== 500 || !!since || persist))
+  })
   let loadedCommentCount = $derived(
     `${collected.toLocaleString()} ${collected === 1 ? 'comment' : 'comments'} loaded`,
   )
@@ -1161,6 +1182,28 @@
       mobile.removeEventListener('change', syncViewport)
       window.removeEventListener('scroll', update)
     }
+  }
+
+  /** Close the menu. Focus moves to its button, which a dialog opened next gives it back to. */
+  function closeMenu() {
+    if (!menuOpen) return
+    menuOpen = false
+    if (menuToggle.getClientRects().length) menuToggle.focus()
+  }
+
+  function escapeMenu(event: KeyboardEvent) {
+    if (event.key === 'Escape') closeMenu()
+  }
+
+  function leaveMenu(event: PointerEvent) {
+    const target = event.target as Element
+    if (menuOpen && !target.closest('.site-nav, .menu-toggle')) menuOpen = false
+  }
+
+  // A closed details element would keep the browser from showing what is wrong.
+  function revealOptions(event: Event) {
+    const details = (event.currentTarget as HTMLElement).closest('details')
+    if (details) details.open = true
   }
 
   function openInstructions(opener?: HTMLElement) {
@@ -2273,8 +2316,16 @@
 >
   Skip to content
 </a>
+<svelte:window onkeydown={escapeMenu} onpointerdown={leaveMenu} />
 <header class="site-header">
-  <div class="header-inner">
+  <div
+    class="header-inner"
+    onfocusout={(event) => {
+      // Tabbing past the last item closes the menu, so it does not stay over the page.
+      const next = event.relatedTarget
+      if (next instanceof Node && !event.currentTarget.contains(next)) menuOpen = false
+    }}
+  >
     <button class="brand" onclick={goHome}>Public Comment Explorer</button>
     <button
       class="menu-toggle"
@@ -2284,13 +2335,13 @@
       aria-controls="site-menu"
       onclick={() => (menuOpen = !menuOpen)}
     >
-      ☰
+      <Icon name="menu" />
     </button>
     <nav id="site-menu" class={['site-nav', { menuOpen }]} aria-label="Main navigation">
       <button aria-current="page" onclick={goHome}>Explore</button>
       <button
         onclick={() => {
-          menuOpen = false
+          closeMenu()
           savedDialog.showModal()
         }}
       >
@@ -2500,7 +2551,7 @@
     <section class="hero" id="find-regulation">
       <h1>Explore public comments on federal rules</h1>
       <p class="hero-guide">
-        <button class="link" onclick={(event) => openInstructions(event.currentTarget)}>
+        <button id="open-help" class="link" onclick={(event) => openInstructions(event.currentTarget)}>
           New to public comments?
         </button>
       </p>
@@ -2520,11 +2571,11 @@
         }}
       >
         <label>
-          <span>Topic, docket ID, document ID, or Regulations.gov URL</span>
+          <span>Search by topic, or enter a docket ID or Regulations.gov URL</span>
           <input
             id="docket-reference"
             bind:value={input}
-            placeholder="Try “grazing” or paste a URL"
+            placeholder="Try “grazing” or BLM-2026-0298"
             oninput={() => {
               if (latestScope || pendingLink) {
                 limit = 500
@@ -2546,9 +2597,6 @@
         <button type="submit" class="primary" disabled={resolving || busy}>
           {#if resolving}<LoadingIndicator />{/if}
           {resolving ? 'Finding regulation…' : 'Search →'}
-        </button>
-        <button id="open-help" type="button" onclick={(event) => openInstructions(event.currentTarget)}>
-          How it works
         </button>
       </form>
       {#if !isReference(input) && normalizeTerm(input).length >= 2}
@@ -2573,7 +2621,7 @@
         />
       {/if}
       <p class="hero-search-help small">
-        Search by topic, or paste a docket or document URL or ID. You can also
+        You can also
         <a href="https://www.regulations.gov/search" target="_blank" rel="noopener">
           search Regulations.gov directly
         </a>.
@@ -2636,49 +2684,54 @@
               else if (hasPersonalKey) void collect()
             }}
           >
+            {#if latestScope}
+              <p class="muted">
+                Collect all available public records for this document.
+                {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
+                Collections above the browser limit of 100,000 records remain partial.
+              </p>
+            {/if}
             {#snippet options()}
-              <div class="controls">
-                <label>
-                  Collection scope <select
-                    disabled={latestScope}
-                    bind:value={scope}
-                    onchange={() => (needsConfirm = false)}
-                  >
-                    <option value="docket">Whole docket</option>{#if source?.kind === 'document'}<option
-                        value="document"
-                      >
-                        This document
-                      </option>{/if}
-                  </select>
-                </label>
-                {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
-                    Record limit <input
-                      type="number"
-                      min="1"
-                      max={browserLimit}
-                      bind:value={limit}
-                      oninput={() => (needsConfirm = false)}
-                      required
-                    />
-                  </label>
+              <details class="load-options" bind:open={optionsOpen}>
+                <summary>Options · {optionsSummary}</summary>
+                <div class="controls">
                   <label>
-                    Posted on or after <input
-                      type="date"
-                      bind:value={since}
-                      oninput={() => (needsConfirm = false)}
-                    />
-                  </label>{/if}
-              </div>
-              {#if latestScope}
-                <p class="muted">
-                  Collect all available public records for this document.
-                  {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
-                  Collections above the browser limit of 100,000 records remain partial.
-                </p>
-              {/if}
-              <label class="check">
-                <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
-              </label>
+                    Collection scope <select
+                      disabled={latestScope}
+                      bind:value={scope}
+                      onchange={() => (needsConfirm = false)}
+                    >
+                      <option value="docket">Whole docket</option>{#if source?.kind === 'document'}<option
+                          value="document"
+                        >
+                          This document
+                        </option>{/if}
+                    </select>
+                  </label>
+                  {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
+                      Record limit <input
+                        type="number"
+                        min="1"
+                        max={browserLimit}
+                        bind:value={limit}
+                        oninput={() => (needsConfirm = false)}
+                        oninvalid={revealOptions}
+                        required
+                      />
+                    </label>
+                    <label>
+                      Posted on or after <input
+                        type="date"
+                        bind:value={since}
+                        oninput={() => (needsConfirm = false)}
+                        oninvalid={revealOptions}
+                      />
+                    </label>{/if}
+                </div>
+                <label class="check">
+                  <input type="checkbox" bind:checked={persist} /> Keep collection progress on this device
+                </label>
+              </details>
             {/snippet}
             {#snippet confirmation()}
               {#if needsConfirm && typeof limit === 'number'}<p class="notice" role="status">
@@ -2692,6 +2745,7 @@
                 </p>{/if}
             {/snippet}
             {#if mirrorOffered}
+              {@render options()}
               <div class="controls">
                 {#if loadFrom === 'mirror' || hasPersonalKey}
                   <button
@@ -2719,7 +2773,6 @@
                 {/if}
               </div>
               {#if confirmVia === loadFrom}{@render confirmation()}{/if}
-              {@render options()}
             {:else}
               {@render options()}
               {@render confirmation()}
@@ -3084,7 +3137,7 @@
                 {name === 'Repeated messages' ? 'Repeated wording' : name}
               </span>
               <span class="mobile-view-name">
-                <span class="view-symbol" aria-hidden="true">{viewSymbols[i]}</span>
+                <Icon name={viewIcons[i]} />
                 {mobileViewNames[i]}
               </span>
             </button>
@@ -4085,6 +4138,9 @@
                 ? 'comment and attachment text'
                 : 'inline text'}, ignoring case.
             </p>{/if}
+          {#if canExportSearch}
+            <button onclick={openExport}>Export {returned.length} search matches</button>
+          {/if}
         </div>
         <div class="section-head results-head">
           <p aria-live="polite">
@@ -4105,8 +4161,8 @@
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
           </p>
-          <div class="controls">
-            <label>
+          <div class="controls results-actions">
+            <label class="sort">
               Sort <select bind:value={sort} onchange={() => (page = 0)}>
                 <option value="relevance">
                   {query.trim() && smartMode
@@ -4122,13 +4178,8 @@
             <label class="check">
               <input type="checkbox" bind:checked={collapse} onchange={() => (page = 0)} /> Group similar submissions
             </label>
+            <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
           </div>
-        </div>
-        <div class="controls">
-          {#if canExportSearch}
-            <button onclick={openExport}>Export {returned.length} search matches</button>
-          {/if}
-          <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
         </div>
         {#if surpriseRecord}
           <section class="panel surprise" aria-label="Random comment">

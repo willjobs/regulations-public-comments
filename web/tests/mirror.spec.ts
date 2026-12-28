@@ -10,7 +10,7 @@ async function open(page: Page, reference = docket, { promiseIntegration = false
       Reflect.deleteProperty(WebAssembly, 'promising')
     })
   await page.goto('./')
-  await page.getByLabel('Docket ID, document ID').fill(reference)
+  await page.getByLabel('enter a docket ID').fill(reference)
   await page.getByRole('button', { name: 'Search →' }).click()
 }
 
@@ -48,10 +48,14 @@ test('a visitor without a key loads comments from the archive, shares and refres
   await expect(page.getByRole('button', { name: 'Preview a few comments' })).toHaveCount(0)
   await expect(page.getByLabel('Record limit')).toHaveValue('500')
   expect(await overflows(page)).toBe(false)
-  // The load action comes first in keyboard order, before its options.
-  await page.getByRole('button', { name: 'Load comments' }).focus()
+  // The closed options say what will load, and come before the load action in keyboard order.
+  const options = page.locator('.load-options summary')
+  await expect(options).toHaveText('Options · Whole docket, up to 500 comments')
+  await expect(page.getByLabel('Record limit')).toBeHidden()
+  await options.focus()
   await page.keyboard.press('Tab')
-  await expect(page.getByLabel('Collection scope')).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Load comments' })).toBeFocused()
+  await options.click()
   await page.getByLabel('Record limit').fill('10')
   await expect(page.getByText('random sample of up to 10')).toBeVisible()
   await expect(page.getByRole('button', { name: /Load all comments \(about 1 second\)/ })).toBeVisible()
@@ -74,6 +78,8 @@ test('a visitor without a key loads comments from the archive, shares and refres
   const recipient = await context.newPage()
   await recipient.goto(link)
   await expect(recipient.getByText(`Download comments for ${docket}`)).toBeVisible()
+  // A link that sets a limit opens the options.
+  await expect(recipient.getByLabel('Record limit')).toBeVisible()
   await expect(recipient.getByLabel('Record limit')).toHaveValue('10')
   await recipient.getByRole('button', { name: 'Load comments' }).click()
   await expect(recipient.getByRole('heading', { name: 'Original comments' })).toBeVisible()
@@ -89,6 +95,7 @@ test('archive loading pauses, survives a reload and resumes, picking up a new co
   const state = await archive(context)
   state.holdAfter(12)
   await open(page)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   await page.getByRole('button', { name: 'Load comments' }).click()
   const progress = page.getByRole('region', { name: 'Collection progress' })
@@ -124,6 +131,7 @@ test('a docket loaded from a document keeps its title and holds the headline unt
   await context.route('**/runtime/**', (route) => route.abort())
   state.holdAfter(12)
   await open(page, documentA)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   // Comments are first shown a second after the page opens.
   await page.waitForFunction(() => performance.now() > 1000)
@@ -144,6 +152,7 @@ test('a docket loaded from a document keeps its title and holds the headline unt
 test('a document load samples that document, then loads all of it', async ({ page, context }) => {
   const state = await archive(context)
   await open(page, documentA)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Collection scope').selectOption('document')
   await expect(page.getByText("random sample of this document's comments")).toBeVisible()
   await page.getByLabel('Record limit').fill('10')
@@ -162,6 +171,7 @@ test('a document load samples that document, then loads all of it', async ({ pag
 test('loading more continues the sample and the share link reproduces it', async ({ page, context }) => {
   const state = await archive(context, { count: 520 })
   await open(page)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Record limit').fill('10')
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('10 of 10 sampled records')).toBeVisible()
@@ -188,6 +198,7 @@ test('loading more continues the sample and the share link reproduces it', async
 test('Load all in the lookup takes the whole docket', async ({ page, context }) => {
   await archive(context)
   await open(page)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Record limit').fill('5')
   await page.getByRole('button', { name: /Load all comments/ }).click()
   await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
@@ -196,6 +207,7 @@ test('Load all in the lookup takes the whole docket', async ({ page, context }) 
 test('a saved collection learns of archive changes without a key', async ({ page, context }) => {
   const state = await archive(context)
   await open(page)
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
@@ -236,6 +248,7 @@ test('a check against Regulations.gov fetches only differences and is safe to re
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
     'This browser does not support JSPI acquisition.',
   )
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
@@ -323,7 +336,7 @@ test('a docket missing from the archive offers the official API', async ({ page,
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
     'This browser does not support JSPI acquisition.',
   )
-  await page.getByLabel('Docket ID, document ID').fill('EPA-HQ-2025-0010')
+  await page.getByLabel('enter a docket ID').fill('EPA-HQ-2025-0010')
   await page.getByRole('button', { name: 'Search →' }).click()
   await expect(page.getByRole('heading', { name: 'Only on the API' })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/archive has no comments for this regulation/)).toBeVisible()
@@ -340,6 +353,7 @@ test('a visitor with a key gets the same archive lookup, with the official API a
   await open(page)
   await expect(page.getByRole('radio', { name: /Mirrulations archive/ })).toBeChecked()
   await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeVisible()
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Record limit').fill('5')
   await page.getByRole('button', { name: 'Load comments' }).click()
   await expect(page.getByText('5 of 5 sampled records')).toBeVisible()
@@ -425,6 +439,7 @@ async function check(page: Page, { limit = '' } = {}) {
     !(await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)),
     'This browser does not support JSPI acquisition.',
   )
+  await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   if (limit) await page.getByLabel('Record limit').fill(limit)
   await page.getByRole('button', { name: 'Load comments' }).click()
@@ -524,4 +539,19 @@ test('loading more after a check keeps a record of the check', async ({ page, co
   await expect(note.filter({ visible: true })).toBeVisible()
   await page.getByText('About this dataset', { exact: true }).click()
   await expect(note).toHaveCount(2)
+})
+
+test('an invalid record limit opens the closed options instead of failing silently', async ({
+  page,
+  context,
+}) => {
+  await archive(context)
+  await open(page)
+  const options = page.locator('.load-options summary')
+  await options.click()
+  await page.getByLabel('Record limit').fill('0')
+  await options.click()
+  await expect(options).toContainText('check the record limit')
+  await page.getByRole('button', { name: 'Load comments' }).click()
+  await expect(page.getByLabel('Record limit')).toBeFocused()
 })

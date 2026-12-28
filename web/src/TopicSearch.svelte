@@ -268,6 +268,7 @@
   }
   .problem-actions {
     order: 2;
+    align-items: center;
   }
   ol {
     list-style: none;
@@ -281,6 +282,7 @@
   .result-title {
     display: inline-block;
     min-height: 0;
+    margin: 0;
     padding: 0.2rem 0;
     text-align: start;
     font-weight: 650;
