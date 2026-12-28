@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte'
 import { afterEach, describe, expect, test } from 'vitest'
 import type { CommentRecord, Message, Topic } from '../src/contracts'
-import { commentPeriod } from '../src/docket'
+import { commentPeriod, dateFilterLabel, formatDay, readableDates } from '../src/docket'
 import DocketFacts from '../src/DocketFacts.svelte'
 import { example } from '../src/fixture'
 import QuoteCard from '../src/QuoteCard.svelte'
@@ -49,6 +49,26 @@ const record = (id: string, text: string, extra: Partial<CommentRecord> = {}): C
   ...extra,
 })
 const single = (id: string, topic?: string): Message => ({ representative: id, members: [id], topic })
+
+describe('readable dates', () => {
+  test('formats a calendar date without shifting it and leaves anything else alone', () => {
+    expect(formatDay('2026-12-22', 'short')).toBe('Dec 22, 2026')
+    expect(formatDay('2026-01-01')).toBe('January 1, 2026')
+    expect(formatDay('2026-01-01', 'axis')).toBe('Jan 1')
+    for (const value of ['', 'soon', '2026-02-30', '2026-13-01', '2026-12-22T10:00:00Z'])
+      expect(formatDay(value, 'short')).toBe(value)
+  })
+
+  test('names a date filter and the dates inside generated text', () => {
+    expect(dateFilterLabel('posted', '2026-12-10')).toBe('Posted Dec 10, 2026')
+    expect(dateFilterLabel('received', '2026-12-01', '2026-12-10')).toBe(
+      'Received Dec 1, 2026 to Dec 10, 2026',
+    )
+    expect(readableDates('Collected on 2026-12-26 from EPA-HQ-OW-2005-0011.')).toBe(
+      'Collected on Dec 26, 2026 from EPA-HQ-OW-2005-0011.',
+    )
+  })
+})
 
 describe('quote selection', () => {
   test('accepts whole first-person experience sentences only', () => {

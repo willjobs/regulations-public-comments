@@ -1,5 +1,6 @@
 import type { CommentRecord, FullAnalysis, PostedCounts } from './contracts'
 import { postedNote } from './coverage'
+import { formatDay } from './docket'
 import { wordsFinding, type Finding } from './findings'
 import { excerpt } from './excerpt'
 import { dominantTexts, percent, textCount, wholePercent } from './selectors'
@@ -12,13 +13,7 @@ export const share = (part: number, total: number) =>
   part && percent(part, total) < 0.1 ? '<0.1%' : `${percent(part, total)}%`
 export const comments = (count: number) => `${number(count)} ${count === 1 ? 'comment' : 'comments'}`
 
-const day = (value: string) =>
-  new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(value + 'T00:00:00Z'))
+const day = (value: string) => formatDay(value, 'short')
 
 export function dateRange(first?: string, last?: string) {
   const from = first ?? last

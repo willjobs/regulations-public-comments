@@ -65,6 +65,6 @@ test('choosing a dated bar emits an inclusive filter with the posted date field'
     grouped: true,
     apply: (filter: Filter) => filters.push(filter),
   })
-  await fireEvent.click(screen.getByRole('button', { name: /^2025-04-01: 3 total/ }))
+  await fireEvent.click(screen.getByRole('button', { name: /^Apr 1, 2025: 3 total/ }))
   expect(filters[0]).toMatchObject({ category: 'date', value: 'posted/2025-04-01/2025-04-01' })
 })

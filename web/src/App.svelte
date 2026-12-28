@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDay } from './docket'
+  import { dateFilterLabel, formatDay, readableDates } from './docket'
   import { fullTopicColor, neutral } from './colors'
   import { onDestroy, onMount, tick, untrack, setContext } from 'svelte'
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity'
@@ -291,8 +291,8 @@
     const count =
       Number.isInteger(limit) && limit! >= 1 && limit! <= browserLimit
         ? `up to ${limit!.toLocaleString()} ${limit === 1 ? 'comment' : 'comments'}`
-        : 'check the record limit'
-    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since)}` : ''}${persist ? ', progress kept' : ''}`
+        : 'check the comment limit'
+    return `${what}, ${count}${since ? `, posted on or after ${formatDay(since, 'short')}` : ''}${persist ? ', progress kept' : ''}`
   })
   let optionsOpen = $state(false)
   let sourceId = $derived(source?.id)
@@ -1382,7 +1382,11 @@
         topic(evidence.value)
         break
       case 'day':
-        choose('date', `posted/${evidence.value}/${evidence.value}`, `Posted ${evidence.value}`)
+        choose(
+          'date',
+          `posted/${evidence.value}/${evidence.value}`,
+          dateFilterLabel('posted', evidence.value),
+        )
         break
       case 'attachments':
         choose('attachment', 'yes', 'Has attachments')
@@ -2652,7 +2656,7 @@
               The Mirrulations archive, a public copy of Regulations.gov, has
               {total === undefined
                 ? 'this regulation.'
-                : `${total.toLocaleString()} ${total === 1 ? 'comment' : 'comments'} in this docket${archiveStatus?.updated ? ` (archive last updated ${archiveStatus.updated})` : ''}.`}
+                : `${total.toLocaleString()} ${total === 1 ? 'comment' : 'comments'} in this docket${archiveStatus?.updated ? ` (archive last updated ${formatDay(archiveStatus.updated, 'short')})` : ''}.`}
               No key is needed.
               {#if latestScope}
                 All comments on this document will load.
@@ -2686,9 +2690,9 @@
           >
             {#if latestScope}
               <p class="muted">
-                Collect all available public records for this document.
+                Collect all available public comments for this document.
                 {mirrorOffered && loadFrom === 'mirror' ? '' : 'A personal API key is required.'}
-                Collections above the browser limit of 100,000 records remain partial.
+                Collections above the browser limit of 100,000 comments remain partial.
               </p>
             {/if}
             {#snippet options()}
@@ -2709,7 +2713,7 @@
                     </select>
                   </label>
                   {#if !latestScope && (mirrorOffered || hasPersonalKey || pendingLink)}<label>
-                      Record limit <input
+                      Comment limit <input
                         type="number"
                         min="1"
                         max={browserLimit}
@@ -2741,7 +2745,7 @@
                       : `Loading up to ${limit.toLocaleString()} comments may take ${loadTime(filesFor(limit))}.`
                     : latestScope
                       ? 'A full collection may take time and use substantial API quota and device storage.'
-                      : `A collection of ${limit.toLocaleString()} records may take time and use substantial API quota.`}
+                      : `A collection of ${limit.toLocaleString()} comments may take time and use substantial API quota.`}
                 </p>{/if}
             {/snippet}
             {#if mirrorOffered}
@@ -2816,7 +2820,7 @@
           records={sample.records}
           openPeak={(day) => {
             openExample()
-            choose('date', `posted/${day}/${day}`, `Posted ${day}`)
+            choose('date', `posted/${day}/${day}`, dateFilterLabel('posted', day))
             showComments()
           }}
         />
@@ -2849,13 +2853,13 @@
                 ? loadedCommentCount
                 : activity}{stage ? ` · ${stages[stage]}` : ''}
         </p>
-        {#if expected}<progress max={expected} value={collected} aria-label="Records collected"
+        {#if expected}<progress max={expected} value={collected} aria-label="Comments collected"
           ></progress>{:else if mirrorProgress?.archived && request?.via === 'mirror'}<progress
             max={request.scope === 'document'
               ? mirrorProgress.archived
               : Math.min(request.limit, mirrorProgress.archived)}
             value={request.scope === 'document' ? mirrorProgress.checked : collected}
-            aria-label="Records collected"
+            aria-label="Comments collected"
           ></progress>{/if}
         <button onclick={stop} disabled={savingRefresh}>
           {isPreview ? 'Pause preview' : 'Pause collection'}
@@ -2910,7 +2914,9 @@
     {/if}
     {#if restoreIssue}<p class="notice" role="status">{restoreIssue}</p>{/if}
     {#if unavailableSelection}
-      <p class="notice" role="status">A selected group, topic, or message is unavailable in these records.</p>
+      <p class="notice" role="status">
+        A selected group, topic, or message is unavailable in these comments.
+      </p>
     {/if}
     <section class="dataset-head">
       <div class="dataset-copy">
@@ -2942,14 +2948,14 @@
               {#if dataset.origin === 'live' && expected}
                 · {expected.toLocaleString()} API-reported public comments on this document
               {/if}{#if dataset.snapshot}
-                <span>· <time datetime={dataset.snapshot}>{dataset.snapshot}</time></span>
+                <span>· <time datetime={dataset.snapshot}>{formatDay(dataset.snapshot, 'short')}</time></span>
               {/if}{dataset.partial && !full ? ' · Partial collection' : ''}
             </p>
           {/if}
           {#if view === 'Overview' && dataset.origin !== 'import'}
             <details class="dataset-details" bind:open={aboutOpen}>
               <summary>About this dataset</summary>
-              <p class="small muted">{dataset.description}</p>
+              <p class="small muted">{readableDates(dataset.description)}</p>
               {#if mirrorProgress?.verified && activeCollection?.via === 'mirror' && !mirrorProgress.verified.beforeMore && mirrorProgress.verified !== newCheck}
                 <p class="small muted">{describeCheck(mirrorProgress.verified)}</p>
               {/if}
@@ -2962,8 +2968,15 @@
                       ? `${records.length.toLocaleString()} are here to read.`
                       : ''}
                   </li>
-                  <li>Source: the {full.source} archive of Regulations.gov. Collected {full.collected}.</li>
-                  {#if full.verified}<li>Checked against Regulations.gov on {full.verified}.</li>{/if}
+                  <li>
+                    Source: the {full.source} archive of Regulations.gov. Collected {formatDay(
+                      full.collected,
+                      'short',
+                    )}.
+                  </li>
+                  {#if full.verified}<li>
+                      Checked against Regulations.gov on {formatDay(full.verified, 'short')}.
+                    </li>{/if}
                   {#if full.countedOnly}<li>
                       {comments(full.countedOnly)}
                       {full.countedOnly === 1 ? 'is' : 'are'} counted but not shown, because the text contains contact
@@ -2985,7 +2998,7 @@
                   <p>
                     This loads the comments on this document from a public copy of Regulations.gov, which can
                     lag behind it{archiveStatus?.updated
-                      ? ` (archive last updated ${archiveStatus.updated})`
+                      ? ` (archive last updated ${formatDay(archiveStatus.updated, 'short')})`
                       : ''}.
                     {#if archiveStatus?.count !== undefined}
                       It may take {loadTime(archiveStatus.files ?? archiveStatus.count)}.
@@ -3016,7 +3029,7 @@
                 </div>
               {:else if dataset.origin === 'snapshot' && dataset.source && latestScope && !request && needsConfirm}
                 <p>
-                  This collects current public comments on this document only, up to 100,000 records.
+                  This collects up to 100,000 current public comments, on this document only.
                   {#if snapshotTotal !== undefined}
                     The snapshot recorded {snapshotTotal.toLocaleString()} public comments on the document.
                   {:else}
@@ -3057,7 +3070,7 @@
           {const sampled = $derived(mirrorProgress.checked < mirrorProgress.archived)}
           <p class="small muted">
             From the Mirrulations archive{mirrorProgress.updated
-              ? ` (archive last updated ${mirrorProgress.updated})`
+              ? ` (archive last updated ${formatDay(mirrorProgress.updated, 'short')})`
               : ''}.
             {#if !busy && sampled}
               It holds {mirrorProgress.archived.toLocaleString()}
@@ -3106,7 +3119,7 @@
           </p>
         {/if}
         {#if view === 'Overview' && dataset.origin === 'import'}
-          <p class="small muted">{dataset.description}</p>
+          <p class="small muted">{readableDates(dataset.description)}</p>
         {/if}
         {#if activeCollection?.preview && !busy}
           <button onclick={() => void collectMoreFromPreview()}>
@@ -3191,7 +3204,7 @@
         <strong aria-live="polite">
           {whole && records.length < whole.comments
             ? `${records.length.toLocaleString()} to read · totals cover ${comments(whole.comments)}`
-            : `${matched.length.toLocaleString()} of ${records.length.toLocaleString()} ${sampled ? 'sampled' : 'loaded'} records`}
+            : `${matched.length.toLocaleString()} of ${records.length.toLocaleString()} ${sampled ? 'sampled' : 'loaded'} ${records.length === 1 ? 'comment' : 'comments'}`}
         </strong>
         {#if query && view === 'Comments'}
           <button
@@ -3230,7 +3243,7 @@
           {fullCoverage(full, records.length)}. This export holds only the comments you can read here.
         </p>
       {:else if snapshotCoverage}
-        <p class="muted small">{snapshotCoverage}. This export covers loaded snapshot records.</p>
+        <p class="muted small">{snapshotCoverage}. This export covers the snapshot comments loaded here.</p>
       {:else if activeCollection?.preview}
         <p class="muted small">This export covers comments loaded in the free preview.</p>
       {:else if dataset.partial}<p class="muted small">This is a partial collection.</p>{/if}
@@ -3239,7 +3252,7 @@
       {/if}
       <form class="export-form" onsubmit={submitExport}>
         <fieldset>
-          <legend>Choose submissions</legend>
+          <legend>Choose comments</legend>
           {#if view === 'Comments' && queryDraft.trim()}
             <label class="check">
               <input type="radio" bind:group={exportScope} value="search" disabled={!canExportSearch} />
@@ -3249,13 +3262,13 @@
           {#if filters.length}
             <label class="check">
               <input type="radio" bind:group={exportScope} value="selection" disabled={!matched.length} />
-              {matched.length.toLocaleString()} submissions matching filters
+              {comments(matched.length)} matching filters
             </label>
             <p class="small muted">{filters.map((filter) => filter.label).join(' · ')}</p>
           {/if}
           <label class="check">
             <input type="radio" bind:group={exportScope} value="all" disabled={!records.length} />
-            {records.length.toLocaleString()} loaded submissions
+            {records.length.toLocaleString()} loaded {records.length === 1 ? 'comment' : 'comments'}
           </label>
         </fieldset>
         <label>
@@ -3266,8 +3279,7 @@
           </select>
         </label>
         <button class="primary" disabled={!exportCount}>
-          Download {exportCount.toLocaleString()}
-          {exportCount === 1 ? 'submission' : 'submissions'}
+          Download {comments(exportCount)}
         </button>
       </form>
     </dialog>
@@ -3300,7 +3312,7 @@
               value={postedDay}
               onchange={(event) => {
                 const day = event.currentTarget.value
-                choose('date', day ? `posted/${day}/${day}` : '', `Posted ${day}`)
+                choose('date', day ? `posted/${day}/${day}` : '', dateFilterLabel('posted', day))
               }}
             />
           </label>
@@ -3384,7 +3396,7 @@
       {#if view === 'Comments' && queryDraft.trim()}
         <p class="small muted">
           {matched.length.toLocaleString()}
-          {matched.length === 1 ? 'submission matches' : 'submissions match'} these filters before search.
+          {matched.length === 1 ? 'comment matches' : 'comments match'} these filters before search.
         </p>
       {/if}
       <div class="sheet-actions">
@@ -3405,8 +3417,7 @@
             {#if view === 'Comments' && queryDraft.trim()}
               View search results
             {:else}
-              View {matched.length.toLocaleString()}
-              {matched.length === 1 ? 'submission' : 'submissions'}
+              View {comments(matched.length)}
             {/if}
           </button>
         </form>
@@ -3422,23 +3433,27 @@
         <h3>{dataset.title}</h3>
         <p>
           {view === 'Repeated messages' ? 'Repeated wording' : view}{dataset.snapshot
-            ? ` · ${dataset.snapshot}`
+            ? ` · ${formatDay(dataset.snapshot, 'short')}`
             : ''}
         </p>
         {#if filters.length}<p>{filters.map((filter) => filter.label).join(' · ')}</p>{/if}
         {#if query}<p>Search: {query}</p>{/if}
         <p class="small muted">
           {matched.length.toLocaleString()} of {records.length.toLocaleString()}
-          {full ? 'comments available to read' : 'loaded submissions'}{dataset.partial && !full
+          {full
+            ? 'comments available to read'
+            : `loaded ${records.length === 1 ? 'comment' : 'comments'}`}{dataset.partial && !full
             ? ' · Partial collection'
             : ''}
           {#if view === 'Topics' || view === 'Overview'}
-            · {distinct ? 'Distinct messages' : 'Submissions with text'}{/if}
+            · {distinct ? 'Distinct messages' : 'Comments with text'}{/if}
         </p>
         {#if view === 'Comments' && query.trim() && query === queryDraft && !searchBusy && !searchIssue && !searchUnavailable && !unsupportedQuery}
           <p class="small muted">
             {returned.length.toLocaleString()}
-            {smartMode ? 'ranked submissions' : 'search matches'}
+            {smartMode
+              ? `ranked ${returned.length === 1 ? 'comment' : 'comments'}`
+              : `search ${returned.length === 1 ? 'match' : 'matches'}`}
           </p>
         {/if}
         {#if dataset.source}<p class="small"><a href={dataset.source}>Official source</a></p>{/if}
@@ -3450,7 +3465,7 @@
       <p role="status" class="small">{shareStatus}</p>
       <p class="small muted">
         {dataset.origin === 'import'
-          ? 'Recipients need the matching file. Search text and filters or selections that use local record values are omitted.'
+          ? 'Recipients need the matching file. Search text and filters or selections that use values from the file’s comments are omitted.'
           : 'Recipients may need to load the matching dataset to reproduce this view.'}
       </p>
     </dialog>
@@ -3500,7 +3515,7 @@
               {:else if filters.length}
                 <p class="finding-context">
                   Filtered selection · {matched.length.toLocaleString()}
-                  {sampled}submissions
+                  {sampled}{matched.length === 1 ? 'comment' : 'comments'}
                 </p>
               {:else if dataset.origin !== 'snapshot'}
                 <p class="finding-context">{dataset.partial ? 'Partial collection' : 'In this collection'}</p>
@@ -3517,7 +3532,9 @@
               <h2 id="overview-heading" tabindex="-1">Collection summary</h2>
               <p class="small muted">
                 {matched.length.toLocaleString()}
-                {sampled || (filters.length ? 'selected ' : 'loaded ')}submissions.
+                {sampled || (filters.length ? 'selected ' : 'loaded ')}{matched.length === 1
+                  ? 'comment'
+                  : 'comments'}.
               </p>
             </section>
           {/if}
@@ -3593,7 +3610,7 @@
               {:else if stage === 'topics' && rankedTopics.some((item) => item.count && item.id !== unassigned)}
                 <p class="muted small">
                   Primary topics across the other active filters. Shares use {topicTotal.toLocaleString()}
-                  {sampled}{distinct ? 'distinct messages' : 'submissions'}.
+                  {sampled}{distinct ? 'distinct messages' : 'comments with text'}.
                 </p>
                 <div class="overview-topics">
                   {#if points.length}
@@ -3675,7 +3692,7 @@
                 {#if !repeats}<p class="empty">No repeated wording groups found in this selection.</p>{/if}
                 {#if largestGroup?.tied}
                   <p class="small muted">
-                    Several wording groups tie at {largestGroup.count.toLocaleString()} submissions each.
+                    Several wording groups tie at {comments(largestGroup.count)} each.
                   </p>
                 {:else if largestGroup}
                   {const excerpt = $derived(largestGroupExample?.text)}
@@ -3683,8 +3700,7 @@
                     <h3>Largest wording group</h3>
                     {#if excerpt}<blockquote>“{quote(excerpt, quoteContext, 130)}”</blockquote>{/if}
                     <button class="link" onclick={() => largestGroup && inspectGroup(largestGroup.message)}>
-                      View {largestGroup.count}
-                      {largestGroup.count === 1 ? 'submission' : 'submissions'} →
+                      View {comments(largestGroup.count)} →
                     </button>
                   </div>
                 {/if}
@@ -3716,7 +3732,7 @@
               </h2>
               <button class="link" onclick={browseSelection}>
                 {#if whole}
-                  Browse the {records.length.toLocaleString()} comments to read →
+                  Browse the {comments(records.length)} to read →
                 {:else}
                   Browse {matched.length.toLocaleString()}
                   {sampled}comments →
@@ -3725,7 +3741,9 @@
             </div>
             {#each matched.slice(0, 3) as record (record.id)}
               <div class="source-row">
-                <time datetime={record.posted}>{record.posted ?? 'Undated'}</time>
+                <time datetime={record.posted}>
+                  {record.posted ? formatDay(record.posted, 'short') : 'Undated'}
+                </time>
                 <span>
                   {record.text
                     ? quote(record.text, quoteContext, 170)
@@ -3758,11 +3776,11 @@
         {:else}
           <p class="muted">
             Shares use {groupDenominator}
-            {sampled}submissions with {textLabel} across groups. Date and other filters still apply. Group membership
+            {sampled}comments with {textLabel} across groups. Date and other filters still apply. Group membership
             describes similar wording and cannot establish coordination or intent.
           </p>
           {#if !grouped}<p class="empty">
-              Repeated-text groups are unavailable. You can browse the original records in Comments.
+              Repeated-text groups are unavailable. You can still read the originals on the Comments tab.
             </p>
           {:else if !rankedGroups.length}<p class="empty">No repeated-text groups in this selection.</p>{/if}
           <div class="ranked">
@@ -3791,10 +3809,10 @@
                     {#if !groupSubmissions.some((record) => record.id === groupRepresentative?.id)}<p
                         class="muted small"
                       >
-                        This comment falls outside the matching submissions below.
+                        This example is not among the matching comments below.
                       </p>{/if}
                     <CommentCard record={groupRepresentative} expanded />
-                  {:else}<p>Representative record is outside this collection.</p>{/if}
+                  {:else}<p>The representative comment is outside this collection.</p>{/if}
                   <div class="controls evidence-actions">
                     <button
                       disabled={groupFilter === activeGroup.message.groupId}
@@ -3810,7 +3828,7 @@
                       }}
                     >
                       {#if query}View comments in this group{:else}View {activeGroup.count}
-                        {sampled}matching comments{/if}
+                        {sampled}matching {activeGroup.count === 1 ? 'comment' : 'comments'}{/if}
                     </button>
                     <button
                       class="link"
@@ -3826,7 +3844,7 @@
                     members={groupSubmissions}
                     representative={activeGroup.message.representative}
                   />
-                  <h3>Matching submissions ({activeGroup.count})</h3>
+                  <h3>Matching comments ({activeGroup.count})</h3>
                   {#each groupSubmissions.slice(groupPage * pageSize, (groupPage + 1) * pageSize) as record (record.id)}
                     <CommentCard {record} />
                   {/each}
@@ -3884,16 +3902,16 @@
               <div>
                 <h2 id="topic-list" tabindex="-1">Topics in this selection</h2>
                 <p class="muted">
-                  Ranked by share of {`${topicTotal.toLocaleString()} ${sampled}${distinct ? 'distinct messages' : `submissions with ${textLabel}`}`}.
-                  Shares compare across topics. Each message has one primary topic and may discuss several
-                  issues.
+                  Ranked by share of {`${topicTotal.toLocaleString()} ${sampled}${distinct ? 'distinct messages' : `comments with ${textLabel}`}`}.
+                  {#if distinct}Comments with nearly the same wording count as one distinct message.{/if}
+                  Shares compare across topics. Each message has one primary topic and may discuss several issues.
                   {#if topicFilter}The ranking compares all topics across the other active filters.{/if}
                 </p>
               </div>
               <div class="count-switch" role="group" aria-label="Count by">
                 <button aria-pressed={distinct} onclick={() => (distinct = true)}>Distinct messages</button>
                 <button aria-pressed={!distinct} onclick={() => (distinct = false)}>
-                  Submissions with text
+                  Comments with text
                 </button>
               </div>
             </div>
@@ -3912,8 +3930,7 @@
                   <span>
                     <i class="swatch" style:background={item.color}></i>{item.label}
                     <small class="topic-counts">
-                      {item.submissions.toLocaleString()}
-                      {item.submissions === 1 ? 'submission' : 'submissions'} · {item.messages.toLocaleString()}
+                      {comments(item.submissions)} · {item.messages.toLocaleString()}
                       {item.messages === 1 ? 'distinct message' : 'distinct messages'}
                     </small>
                   </span><strong>{percent(item.count, topicTotal)}%</strong>
@@ -3934,7 +3951,7 @@
                       }}
                     >
                       {#if query}View comments in this topic{:else}View {item.submissions}
-                        {sampled}matching comments{/if}
+                        {sampled}matching {item.submissions === 1 ? 'comment' : 'comments'}{/if}
                     </button>
                     {@render topicDetail(item.id, inlineExamples, false)}
                   </div>
@@ -3985,8 +4002,8 @@
                   {#if whole}
                     of the comments you can read {previewTopic.submissions === 1 ? 'is' : 'are'} in this topic.
                   {:else}
-                    {sampled}{previewTopic.submissions === 1 ? 'submission' : 'submissions'} in this topic within
-                    the current comparison.
+                    {sampled}{previewTopic.submissions === 1 ? 'comment' : 'comments'} in this topic within the
+                    current comparison.
                   {/if}
                 </p>
                 {const example = $derived(previewExample && byId.get(previewExample.representative))}
@@ -4004,7 +4021,8 @@
                     showComments()
                   }}
                 >
-                  {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching comments{/if}
+                  {#if query}View comments in this topic{:else}View {previewTopic.submissions} matching
+                    {previewTopic.submissions === 1 ? 'comment' : 'comments'}{/if}
                 </button>
               {:else if inspected && selection}
                 {const message = $derived(index.get(selection))}
@@ -4020,13 +4038,13 @@
                 </button>
                 {#if message && message.members.length > 1}
                   <p class="muted">
-                    Representative comment for {message.members.length} submissions with repeated wording.
+                    This one stands for {message.members.length} comments with repeated wording.
                   </p>
                   <button class="link" onclick={() => inspectGroup(message)}>
                     View repeated message group
                   </button>
                 {:else}
-                  <p class="muted">This point represents one submission.</p>
+                  <p class="muted">This point represents one comment.</p>
                 {/if}
                 {#if !topicBasisIds.has(inspected.id)}<p class="muted small">
                     Example from outside the current selection.
@@ -4129,7 +4147,7 @@
             {/if}
           {:else if smartMode}
             <p class="muted small">
-              Smart search ranks up to 100 submissions using keyword and meaning matches.
+              Smart search ranks up to 100 comments using keyword and meaning matches.
             </p>
           {:else if effectiveMode === 'fts'}
             <p class="muted small">Use quoted phrases or combine terms with AND, OR, or NOT.</p>
@@ -4154,9 +4172,10 @@
               <strong>{returned.length}</strong>
               {query.trim() && smartMode
                 ? dataset.origin === 'synthetic'
-                  ? 'ranked example submissions'
-                  : `ranked ${sampled}submissions`
-                : `matching ${sampled}submissions`}{collapse && entryCount !== returned.length
+                  ? `ranked example ${returned.length === 1 ? 'comment' : 'comments'}`
+                  : `ranked ${sampled}${returned.length === 1 ? 'comment' : 'comments'}`
+                : `matching ${sampled}${returned.length === 1 ? 'comment' : 'comments'}`}{collapse &&
+              entryCount !== returned.length
                 ? ` · ${entryCount} ${entryCount === 1 ? 'result' : 'results'} with similar wording grouped`
                 : ''}
             {:else}Smart search in this preview supports only the examples above.{/if}
@@ -4176,7 +4195,7 @@
               </select>
             </label>
             <label class="check">
-              <input type="checkbox" bind:checked={collapse} onchange={() => (page = 0)} /> Group similar submissions
+              <input type="checkbox" bind:checked={collapse} onchange={() => (page = 0)} /> Group similar comments
             </label>
             <button disabled={!matched.some((record) => record.text)} onclick={surprise}>Surprise me</button>
           </div>
@@ -4214,7 +4233,7 @@
               }}
             >
               <summary>
-                {members.length - 1} more matching {members.length === 2 ? 'submission' : 'submissions'}
+                {members.length - 1} more matching {members.length === 2 ? 'comment' : 'comments'}
               </summary>
               {#if expandedResult === members[0].id}
                 {const remainingPages = $derived(Math.ceil((members.length - 1) / pageSize))}

@@ -10,7 +10,7 @@ test('the example exposes repetition, comparative topic counts and the posted pe
   const findings = summarizeFindings({ ...input, records: dataset.records })
   expect(findings.map(({ id }) => id)).toEqual(['repetition', 'topic-ranking', 'posted-peak'])
   expect(findings[0].text).toContain('30 of 37')
-  expect(findings[0].action).toContain('16 submissions')
+  expect(findings[0].action).toContain('16 comments')
   expect(findings[1].text).toContain('18 of 37')
   expect(findings[1].text).toContain('3 of 10')
   expect(findings[2].evidence).toEqual({ kind: 'day', value: '2025-04-06' })
@@ -41,7 +41,7 @@ test('quotes a matching record when the full-group representative is filtered ou
     postedEvidence: false,
   })
   expect(findings[0].text).toContain('29 of 36')
-  expect(findings[0].action).toContain('15 submissions')
+  expect(findings[0].action).toContain('15 comments')
   expect(findings[0].evidence).toEqual({ kind: 'group', value: 'sample-group-1' })
   expect(findings[0].excerpt).toBeTruthy()
 })
@@ -66,6 +66,6 @@ test('names the unassigned bucket when it leads by distinct messages', () => {
     postedEvidence: false,
   })
   const topic = findings.find(({ id }) => id === 'topic-ranking')
-  expect(topic?.text).toContain('8 of 12 submissions with text')
+  expect(topic?.text).toContain('8 of 12 comments with text')
   expect(topic?.text).toContain('The largest share of distinct messages has no clear topic (4 of 5)')
 })

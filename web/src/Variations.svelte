@@ -16,11 +16,11 @@
     {#if note}<p class="small muted">{note}</p>{/if}
     <p>
       {result.identical > 1
-        ? `${result.identical.toLocaleString()} of ${result.compared.toLocaleString()} submissions are word-for-word identical.`
-        : `No two of these ${result.compared.toLocaleString()} submissions are word-for-word identical.`}
+        ? `${result.identical.toLocaleString()} of ${result.compared.toLocaleString()} comments are word-for-word identical.`
+        : `No two of these ${result.compared.toLocaleString()} comments are word-for-word identical.`}
     </p>
     {#if result.capped}
-      <p class="small muted">Only the first {maxVariationMembers} submissions were compared.</p>
+      <p class="small muted">Only the first {maxVariationMembers} comments were compared.</p>
     {/if}
     {#if result.differences.length}
       <p class="small muted">Differences from the most common wording:</p>
@@ -29,7 +29,7 @@
           <li>
             {#if item.added}<p><strong>Added:</strong> <ins>{item.added}</ins></p>{/if}
             {#if item.removed}<p><strong>Removed:</strong> <del>{item.removed}</del></p>{/if}
-            {#if item.count > 1}<p class="small muted">{item.count.toLocaleString()} submissions</p>{/if}
+            {#if item.count > 1}<p class="small muted">{item.count.toLocaleString()} comments</p>{/if}
           </li>
         {/each}
       </ul>

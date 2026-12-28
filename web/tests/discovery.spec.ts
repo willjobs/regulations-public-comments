@@ -167,7 +167,9 @@ test('discovery opens a verified featured analysis and keeps it available when p
   await page.getByRole('button', { name: 'Get latest comments for this document' }).click()
   await expect(page.getByRole('radio', { name: /no key needed/ })).toBeChecked()
   await page.getByRole('button', { name: 'Load comments', exact: true }).click()
-  await expect(page.getByText('1 of 1 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('1 of 1 loaded comment'),
+  ).toBeVisible()
   await expect(page.getByText(/From the Mirrulations archive/)).toBeVisible()
   expect(apiRequests.filter((request) => request.includes('api.regulations.gov'))).toEqual([])
 })
@@ -363,7 +365,7 @@ test('a topic search sends one request on submit and keeps local matches when th
   expect(requests).toHaveLength(0)
   await box.press('Enter')
   await expect(results.getByRole('button', { name: '<img src=x> Fictional wetland rule' })).toBeVisible()
-  await expect(results).toContainText('Comment deadline July 13, 2025')
+  await expect(results).toContainText('Comment deadline Jul 13, 2025')
   expect(requests).toHaveLength(1)
   expect(requests[0].key).toBe('DEMO_KEY')
   expect(requests[0].url.searchParams.get('page[size]')).toBe('25')

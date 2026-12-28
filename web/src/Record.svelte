@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getContext, tick } from 'svelte'
   import type { CommentRecord } from './contracts'
+  import { formatDay } from './docket'
   import { formatCommentText } from './comment-text'
   import Highlight from './Highlight.svelte'
   import { matchRanges } from './highlight'
@@ -80,8 +81,12 @@
   <div class="record-meta">
     <strong>{formatCommentText(record.title || record.id)}</strong>
     {#if record.title && record.title !== record.id}<span>{record.id}</span>{/if}
-    {#if record.posted}<span>Posted <time datetime={record.posted}>{record.posted}</time></span>{/if}
-    {#if record.received}<span>Received <time datetime={record.received}>{record.received}</time></span>{/if}
+    {#if record.posted}<span>
+        Posted <time datetime={record.posted}>{formatDay(record.posted, 'short')}</time>
+      </span>{/if}
+    {#if record.received}<span>
+        Received <time datetime={record.received}>{formatDay(record.received, 'short')}</time>
+      </span>{/if}
     {#if record.parent}{#if !hideParent?.(record.parent)}<span>Document {record.parent}</span>{/if}
     {:else if record.parentObject}<span>Parent object {record.parentObject}</span>{/if}
     {#if record.submitter}<span>{record.submitter}</span>{/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { neutral, palette } from './colors'
+  import { dateFilterLabel, formatDay } from './docket'
   import { busiest, legacyNote, postedNote, sampleKind } from './coverage'
   import { includesAttachmentText } from './contracts'
   import { tick } from 'svelte'
@@ -42,8 +43,9 @@
 
   const dayMs = 86_400_000
   const iso = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10)
-  const dateLabel = (day: number) =>
-    new Date(day * dayMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const dateLabel = (day: number) => formatDay(iso(day), 'axis')
+  const span = (start: number, end: number) =>
+    formatDay(iso(start), 'short') + (start === end ? '' : ` to ${formatDay(iso(end), 'short')}`)
   let { field, width, share, breakdown } = $derived(options)
   let startDate = $state('')
   let endDate = $state('')
@@ -228,7 +230,7 @@
         ),
   )
   let shown = $derived(legend.filter((item) => bins.some((bin) => bin.counts.get(item.id))))
-  let countNoun = $derived(totals ? 'published comment' : sampledCounts ? 'sampled comment' : 'submission')
+  let countNoun = $derived(totals ? 'published comment' : sampledCounts ? 'sampled comment' : 'comment')
   function overlapsSelection(start: number, end: number) {
     const [selectedField, from, to] = selectedDate?.value.split('/') ?? []
     return selectedField === field && iso(start) <= to && iso(end) >= from
@@ -240,7 +242,7 @@
     apply({
       category: 'date',
       value: `${field}/${iso(start)}/${iso(end)}`,
-      label: `${field === 'posted' ? 'Posted' : 'Received'} ${iso(start)}${start !== end ? ` to ${iso(end)}` : ''}`,
+      label: dateFilterLabel(field, iso(start), iso(end)),
     })
     await tick()
     dateActions?.focus()
@@ -280,6 +282,7 @@
     {:else if showComments && selectedCount !== undefined}
       <button class="link" onclick={showComments}>
         View {selectedCount.toLocaleString()}{sample === 'complete' ? '' : ' sampled'}
+        {selectedCount === 1 ? 'comment' : 'comments'}
       </button>
     {/if}
     {#if undoDate}<button class="link" onclick={undoDate}>Clear date</button>{/if}
@@ -320,13 +323,13 @@
           >
             {#each bins as bin, i (bin.start)}
               {const label = $derived(
-                `${iso(bin.start)}${bin.start === bin.end ? '' : ` to ${iso(bin.end)}`}: ${bin.total} total; ${legend.map((item) => `${item.label}: ${bin.counts.get(item.id) ?? 0}`).join('; ')}`,
+                `${span(bin.start, bin.end)}: ${bin.total} total; ${legend.map((item) => `${item.label}: ${bin.counts.get(item.id) ?? 0}`).join('; ')}`,
               )}
               <button
                 class="bar"
                 aria-pressed={overlapsSelection(bin.start, bin.end)}
                 title={label}
-                aria-label={`${label}. ${dateLabel(bin.start)}`}
+                aria-label={label}
                 onclick={() => select(bin.start, bin.end)}
               >
                 {#each legend as item (item.id)}
@@ -360,7 +363,7 @@
   {#if !totals && records.length > dated.length}
     <p class="muted small">
       {records.length - dated.length}
-      {records.length - dated.length === 1 ? 'submission has' : 'submissions have'} no {field} date.
+      {records.length - dated.length === 1 ? 'comment has' : 'comments have'} no {field} date.
     </p>
   {/if}
   <details class="chart-options">
@@ -373,9 +376,9 @@
         </select>
       </label>
       <label>
-        Bin width
+        Bar width
         <select bind:value={options.width}>
-          <option value={0}>Auto</option><option value={1}>Daily</option><option value={7}>
+          <option value={0}>Auto</option><option value={1}>One day</option><option value={7}>
             7 days
           </option><option value={30}>30 days</option>
         </select>
@@ -420,8 +423,8 @@
     </p>{/if}
   {#if bins.length}
     <p class="muted small">
-      {interval === 1 ? 'Daily bins' : `${interval}-day bins`} · {showShare
-        ? 'Share of dated records within each bin. Empty bins have no share.'
+      {interval === 1 ? 'Each bar is one day' : `Each bar is ${interval} days`} · {showShare
+        ? 'Share of dated comments in each bar. Bars with no comments have no share.'
         : !uniquePeak && !sampledCounts
           ? `${busiest(interval)} (tied): ${axis.toLocaleString()} ${countNoun}${axis === 1 ? '' : 's'}.`
           : 'Counts by date.'}
@@ -442,7 +445,9 @@
               <tr>
                 <th scope="row">
                   <button class="link" onclick={() => select(bin.start, bin.end)}>
-                    {iso(bin.start)}{bin.start !== bin.end ? ` – ${iso(bin.end)}` : ''}
+                    {formatDay(iso(bin.start), 'short')}{bin.start !== bin.end
+                      ? ` – ${formatDay(iso(bin.end), 'short')}`
+                      : ''}
                   </button>
                 </th>
                 {#if !totals}<td>{bin.total}</td>{/if}
@@ -457,7 +462,9 @@
       </div>
     </details>
     {#if dataset.deadline}<p class="small">
-        Official comment deadline <time datetime={dataset.deadline}>{dataset.deadline}</time>
+        Official comment deadline <time datetime={dataset.deadline}>
+          {formatDay(dataset.deadline, 'short')}
+        </time>
       </p>{/if}
   {/if}
 {/snippet}

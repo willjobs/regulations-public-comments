@@ -138,8 +138,8 @@
     {[
       '',
       item.type,
-      item.posted && `Posted ${formatDay(item.posted)}`,
-      item.commentEnd && `Comment deadline ${formatDay(item.commentEnd)}`,
+      item.posted && `Posted ${formatDay(item.posted, 'short')}`,
+      item.commentEnd && `Comment deadline ${formatDay(item.commentEnd, 'short')}`,
     ]
       .filter((part) => part !== undefined)
       .join(' · ')}
@@ -177,7 +177,9 @@
           </a>
           <p><span class="tag">Analysis available</span></p>
           <p class="small muted">
-            {item.agency} · Published snapshot {item.date}{@render details(byDocument.get(item.document))}
+            {item.agency} · Published snapshot {formatDay(item.date, 'short')}{@render details(
+              byDocument.get(item.document),
+            )}
           </p>
           {@render analysisActions(item, item.document)}
         </li>

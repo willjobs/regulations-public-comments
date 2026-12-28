@@ -1,3 +1,4 @@
+import { formatDay } from './docket'
 import { normalizeRow } from './files'
 import { readingOrder } from './mirror'
 import type { OfficialCheck } from './contracts'
@@ -58,14 +59,14 @@ export const keepUnlisted = (plan: Plan): Plan => ({
 
 export function describeCheck(check: OfficialCheck) {
   if (check.beforeMore)
-    return `Some comments were checked against Regulations.gov on ${check.on}, before more were loaded.`
+    return `Some comments were checked against Regulations.gov on ${formatDay(check.on, 'short')}, before more were loaded.`
   const result = [
     `${check.added.toLocaleString()} ${check.added === 1 ? 'comment' : 'comments'} added, ${check.updated.toLocaleString()} updated`,
     check.removed ? `${check.removed.toLocaleString()} no longer listed by Regulations.gov and removed` : '',
     check.withdrawn ? `${check.withdrawn.toLocaleString()} withdrawn and removed` : '',
     check.unchecked ? `${check.unchecked.toLocaleString()} could not be checked and were kept as loaded` : '',
   ]
-  return `Checked against Regulations.gov on ${check.on}: ${result.filter(Boolean).join('; ')}.`
+  return `Checked against Regulations.gov on ${formatDay(check.on, 'short')}: ${result.filter(Boolean).join('; ')}.`
 }
 
 /** Compare a collection with a complete header listing. */

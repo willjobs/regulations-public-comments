@@ -42,25 +42,27 @@ test('a visitor without a key loads comments from the archive, shares and refres
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page)
   await expect(page.getByRole('heading', { name: 'Fictional archive docket' })).toBeVisible()
-  await expect(page.getByText('40 comments in this docket (archive last updated 2025-03-06)')).toBeVisible()
+  await expect(page.getByText('40 comments in this docket (archive last updated Mar 6, 2025)')).toBeVisible()
   await expect(page.getByText(/All of them will load/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Load all/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Preview a few comments' })).toHaveCount(0)
-  await expect(page.getByLabel('Record limit')).toHaveValue('500')
+  await expect(page.getByLabel('Comment limit')).toHaveValue('500')
   expect(await overflows(page)).toBe(false)
   // The closed options say what will load, and come before the load action in keyboard order.
   const options = page.locator('.load-options summary')
   await expect(options).toHaveText('Options · Whole docket, up to 500 comments')
-  await expect(page.getByLabel('Record limit')).toBeHidden()
+  await expect(page.getByLabel('Comment limit')).toBeHidden()
   await options.focus()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Load comments' })).toBeFocused()
   await options.click()
-  await page.getByLabel('Record limit').fill('10')
+  await page.getByLabel('Comment limit').fill('10')
   await expect(page.getByText('random sample of up to 10')).toBeVisible()
   await expect(page.getByRole('button', { name: /Load all comments \(about 1 second\)/ })).toBeVisible()
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('10 of 10 sampled records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('10 of 10 sampled comments'),
+  ).toBeVisible()
   await expect(page.getByText('This partial load is a random sample')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Fictional archive docket' })).toBeVisible()
   expect(await overflows(page)).toBe(false)
@@ -79,11 +81,13 @@ test('a visitor without a key loads comments from the archive, shares and refres
   await recipient.goto(link)
   await expect(recipient.getByText(`Download comments for ${docket}`)).toBeVisible()
   // A link that sets a limit opens the options.
-  await expect(recipient.getByLabel('Record limit')).toBeVisible()
-  await expect(recipient.getByLabel('Record limit')).toHaveValue('10')
+  await expect(recipient.getByLabel('Comment limit')).toBeVisible()
+  await expect(recipient.getByLabel('Comment limit')).toHaveValue('10')
   await recipient.getByRole('button', { name: 'Load comments' }).click()
   await expect(recipient.getByRole('heading', { name: 'Original comments' })).toBeVisible()
-  await expect(recipient.getByText('10 of 10 sampled records')).toBeVisible()
+  await expect(
+    recipient.getByLabel('Active filters', { exact: true }).getByText('10 of 10 sampled comments'),
+  ).toBeVisible()
   await expect(recipient.getByText(/differs from the shared version/)).toHaveCount(0)
   expect(state.api).toEqual([])
 })
@@ -113,13 +117,17 @@ test('archive loading pauses, survives a reload and resumes, picking up a new co
   const reads = state.reads.length
   await progress.getByRole('button', { name: 'Resume collection' }).click()
   // The one withdrawn comment is left out.
-  await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('40 of 40 loaded comments'),
+  ).toBeVisible()
   await expect(page.getByText('Withdrawn comments left out: 1.')).toBeVisible()
   await expect(page.getByText('Partial collection')).toHaveCount(0)
   expect(state.reads.length - reads).toBeLessThan(41)
   expect(state.reads.slice(reads).some((key) => key.includes(id(added)))).toBe(true)
   await page.reload()
-  await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('40 of 40 loaded comments'),
+  ).toBeVisible()
   expect(state.api).toEqual([])
 })
 
@@ -155,14 +163,18 @@ test('a document load samples that document, then loads all of it', async ({ pag
   await page.locator('.load-options summary').click()
   await page.getByLabel('Collection scope').selectOption('document')
   await expect(page.getByText("random sample of this document's comments")).toBeVisible()
-  await page.getByLabel('Record limit').fill('10')
+  await page.getByLabel('Comment limit').fill('10')
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('10 of 10 sampled records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('10 of 10 sampled comments'),
+  ).toBeVisible()
   await expect(
     page.getByText("This partial load is a random sample of this document's comments"),
   ).toBeVisible()
   await page.getByRole('button', { name: /^Load all \(/ }).click()
-  await expect(page.getByText('30 of 30 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('30 of 30 loaded comments'),
+  ).toBeVisible()
   await expect(page.getByText('Partial collection')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Load all/ })).toHaveCount(0)
   expect(state.api).toEqual([])
@@ -172,12 +184,16 @@ test('loading more continues the sample and the share link reproduces it', async
   const state = await archive(context, { count: 520 })
   await open(page)
   await page.locator('.load-options summary').click()
-  await page.getByLabel('Record limit').fill('10')
+  await page.getByLabel('Comment limit').fill('10')
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('10 of 10 sampled records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('10 of 10 sampled comments'),
+  ).toBeVisible()
   const reads = state.reads.length
   await page.getByRole('button', { name: 'Load 500 more' }).click()
-  await expect(page.getByText('510 of 510 sampled records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('510 of 510 sampled comments'),
+  ).toBeVisible()
   // The first ten are not requested again, apart from reads that were still in flight.
   expect(state.reads.length - reads).toBeLessThanOrEqual(510)
   const link = await shareLink(page)
@@ -187,11 +203,15 @@ test('loading more continues the sample and the share link reproduces it', async
   await recipient.goto(link)
   await recipient.getByRole('button', { name: 'Load comments' }).click()
   await recipient.getByRole('button', { name: 'Confirm load' }).click()
-  await expect(recipient.getByText('510 of 510 sampled records')).toBeVisible()
+  await expect(
+    recipient.getByLabel('Active filters', { exact: true }).getByText('510 of 510 sampled comments'),
+  ).toBeVisible()
   await expect(recipient.getByText(/differs from the shared version/)).toHaveCount(0)
 
   await page.getByRole('button', { name: /^Load all \(/ }).click()
-  await expect(page.getByText('519 of 519 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('519 of 519 loaded comments'),
+  ).toBeVisible()
   expect(state.api).toEqual([])
 })
 
@@ -199,9 +219,11 @@ test('Load all in the lookup takes the whole docket', async ({ page, context }) 
   await archive(context)
   await open(page)
   await page.locator('.load-options summary').click()
-  await page.getByLabel('Record limit').fill('5')
+  await page.getByLabel('Comment limit').fill('5')
   await page.getByRole('button', { name: /Load all comments/ }).click()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
 })
 
 test('a saved collection learns of archive changes without a key', async ({ page, context }) => {
@@ -210,11 +232,15 @@ test('a saved collection learns of archive changes without a key', async ({ page
   await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   const reopen = async (days: number) => {
     await page.clock.setFixedTime(Date.now() + days * 86_400_000)
     await page.reload()
-    await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+    await expect(
+      page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+    ).toBeVisible()
   }
   await reopen(2)
   await expect
@@ -225,7 +251,9 @@ test('a saved collection learns of archive changes without a key', async ({ page
   await reopen(4)
   await expect(page.getByText('Updates available')).toBeVisible()
   await page.getByRole('button', { name: 'Refresh data' }).click()
-  await expect(page.getByText('40 of 40 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('40 of 40 loaded comments'),
+  ).toBeVisible()
   expect(state.api).toEqual([])
 })
 
@@ -251,7 +279,9 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   expect(api.requests).toBe(0)
   await expect(page.getByText('Comments that could not be read: 2.')).toBeVisible()
 
@@ -263,18 +293,22 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   await expect(page.getByRole('alert').filter({ hasText: 'Check failed' })).toContainText(
     /rate limit.*Your collection is unchanged/,
   )
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   await expect(page.getByText(/Checked against Regulations.gov on/)).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Retry check' }).click()
   // The two comments already fetched are not requested again.
   await page.getByRole('button', { name: 'Fetch 6 comments' }).click()
-  const result = page.getByText(/Checked against Regulations.gov on \d{4}-\d\d-\d\d:/)
+  const result = page.getByText(/Checked against Regulations.gov on [A-Z][a-z]{2} \d{1,2}, \d{4}:/)
   await expect(result).toContainText(
     '7 comments added, 1 updated; 1 no longer listed by Regulations.gov and removed',
   )
   await expect(page.getByText('Comments that could not be read: 1.')).toBeVisible()
-  await expect(page.getByText('45 of 45 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('45 of 45 loaded comments'),
+  ).toBeVisible()
   await expect(page.getByText(/differs from the shared version/)).toHaveCount(0)
   expect(api.details).toHaveLength(8)
   expect(new Set(api.details).size).toBe(8)
@@ -285,7 +319,9 @@ test('a check against Regulations.gov fetches only differences and is safe to re
   await page.getByText('About this dataset', { exact: true }).click()
   await expect(result).toBeVisible()
   await page.reload()
-  await expect(page.getByText('45 of 45 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('45 of 45 loaded comments'),
+  ).toBeVisible()
   await expect(result).toBeHidden()
   await page.getByText('About this dataset', { exact: true }).click()
   await expect(result).toContainText('7 comments added, 1 updated')
@@ -318,7 +354,9 @@ test('stopping a check leaves the collection alone', async ({ page, context }) =
   await expect(page.getByRole('alert').filter({ hasText: 'Check stopped' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Retry check' })).toBeFocused()
   await expect(page.getByRole('button', { name: 'Refresh data' })).toBeEnabled()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
 })
 
 test('a docket missing from the archive offers the official API', async ({ page, context }) => {
@@ -354,9 +392,11 @@ test('a visitor with a key gets the same archive lookup, with the official API a
   await expect(page.getByRole('radio', { name: /Mirrulations archive/ })).toBeChecked()
   await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeVisible()
   await page.locator('.load-options summary').click()
-  await page.getByLabel('Record limit').fill('5')
+  await page.getByLabel('Comment limit').fill('5')
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('5 of 5 sampled records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('5 of 5 sampled comments'),
+  ).toBeVisible()
   expect(state.api).toEqual([])
 })
 
@@ -415,7 +455,9 @@ test('choosing Regulations.gov asks for a key, confirms it and loads from the AP
 
   await expect(page.getByRole('radio', { name: /Regulations.gov/ })).toBeChecked()
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByText('5 of 5 loaded records')).toBeVisible({ timeout: 45_000 })
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('5 of 5 loaded comments'),
+  ).toBeVisible({ timeout: 45_000 })
   await expect(page.getByText(/Loaded directly from Regulations.gov/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Check against Regulations.gov/ })).toHaveCount(0)
   expect(api.requests).toBeGreaterThan(0)
@@ -441,7 +483,7 @@ async function check(page: Page, { limit = '' } = {}) {
   )
   await page.locator('.load-options summary').click()
   await page.getByLabel('Keep collection progress').check()
-  if (limit) await page.getByLabel('Record limit').fill(limit)
+  if (limit) await page.getByLabel('Comment limit').fill(limit)
   await page.getByRole('button', { name: 'Load comments' }).click()
   await page.getByRole('button', { name: 'Check against Regulations.gov', exact: true }).click()
 }
@@ -462,7 +504,9 @@ for (const [name, listedComments, kept] of [
       `${kept} could not be checked and were kept as loaded`,
       { timeout: 45_000 },
     )
-    await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+    await expect(
+      page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+    ).toBeVisible()
   })
 }
 
@@ -474,22 +518,30 @@ test('many removals need agreement, and stopping leaves the collection alone', a
   const keep = page.getByRole('button', { name: 'Keep them' })
   await expect(keep).toBeFocused({ timeout: 45_000 })
   await expect(page.getByText('no longer listed by Regulations.gov: 20.')).toBeVisible()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Stop check' }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'Check stopped' })).toBeVisible()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   await expect(page.getByText(/Checked against Regulations.gov on/)).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Retry check' }).click()
   await keep.click()
   const result = page.getByText(/Checked against Regulations.gov on .*:/)
   await expect(result).toContainText('20 could not be checked')
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
 
   await page.getByRole('button', { name: 'Check against Regulations.gov', exact: true }).click()
   await page.getByRole('button', { name: 'Remove 20 comments' }).click()
   await expect(result).toContainText('20 no longer listed by Regulations.gov and removed')
-  await expect(page.getByText('19 of 19 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('19 of 19 loaded comments'),
+  ).toBeVisible()
   expect(api.details).toEqual([])
 })
 
@@ -501,7 +553,9 @@ test('fetching and removing are agreed to together', async ({ page, context }) =
     timeout: 45_000,
   })
   await page.getByRole('button', { name: 'Remove 20 comments and fetch 6' }).click()
-  await expect(page.getByText('25 of 25 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('25 of 25 loaded comments'),
+  ).toBeVisible()
 })
 
 test('a check with many documents asks before listing comments', async ({ page, context }) => {
@@ -528,20 +582,24 @@ test('loading more after a check keeps a record of the check', async ({ page, co
   await check(page, { limit: '10' })
   await expect(page.getByText(/Checked against Regulations.gov on .*:/)).toBeVisible({ timeout: 45_000 })
   await page.getByRole('button', { name: /^Load all \(/ }).click()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   const note = page.getByText(
     /Some comments were checked against Regulations.gov on .*, before more were loaded/,
   )
   await expect(note.filter({ visible: true })).toBeVisible()
   await expect(page.getByText('Refreshing drops the results of the check.')).toBeVisible()
   await page.reload()
-  await expect(page.getByText('39 of 39 loaded records')).toBeVisible()
+  await expect(
+    page.getByLabel('Active filters', { exact: true }).getByText('39 of 39 loaded comments'),
+  ).toBeVisible()
   await expect(note.filter({ visible: true })).toBeVisible()
   await page.getByText('About this dataset', { exact: true }).click()
   await expect(note).toHaveCount(2)
 })
 
-test('an invalid record limit opens the closed options instead of failing silently', async ({
+test('an invalid comment limit opens the closed options instead of failing silently', async ({
   page,
   context,
 }) => {
@@ -549,9 +607,9 @@ test('an invalid record limit opens the closed options instead of failing silent
   await open(page)
   const options = page.locator('.load-options summary')
   await options.click()
-  await page.getByLabel('Record limit').fill('0')
+  await page.getByLabel('Comment limit').fill('0')
   await options.click()
-  await expect(options).toContainText('check the record limit')
+  await expect(options).toContainText('check the comment limit')
   await page.getByRole('button', { name: 'Load comments' }).click()
-  await expect(page.getByLabel('Record limit')).toBeFocused()
+  await expect(page.getByLabel('Comment limit')).toBeFocused()
 })

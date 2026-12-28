@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { CommentRecord, PostedCounts } from './contracts'
+  import { formatDay } from './docket'
   import { busiest, legacyNote, postedNote, type SampleKind } from './coverage'
 
   let {
@@ -20,7 +21,7 @@
   let height = $state(0)
   let labelWidth = $state(0)
   const dayMs = 86_400_000
-  const format = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const axisDay = (time: number) => formatDay(new Date(time).toISOString().slice(0, 10), 'axis')
   let totals = $derived(sample === 'random-sample' ? postedCounts : undefined)
   let sampled = $derived(sample === 'random-sample' && !totals)
   let noun = $derived(totals ? 'published' : sampled ? 'sampled' : 'dated')
@@ -98,8 +99,8 @@
     <figcaption>
       {totals ? 'Published comments' : sampled ? 'Sampled comments' : 'Posted comments'} · {bins.interval ===
       1
-        ? 'Daily'
-        : `${bins.interval}-day bins`}{tied
+        ? 'Each bar is one day'
+        : `Each bar is ${bins.interval} days`}{tied
         ? ` · ${busiest(bins.interval)} (tied): ${bins.peak.toLocaleString()}`
         : ''}
       {#if note}<span class="small muted activity-coverage">{note}</span>{/if}
@@ -110,7 +111,7 @@
         bind:clientWidth={width}
         bind:clientHeight={height}
         role="img"
-        aria-label={`${bins.dated} ${noun} comments from ${format.format(bins.start)} to ${format.format(bins.end)}.${sampled ? '' : ` ${busiest(bins.interval)}: ${bins.peak} comments.`}`}
+        aria-label={`${bins.dated} ${noun} comments from ${axisDay(bins.start)} to ${axisDay(bins.end)}.${sampled ? '' : ` ${busiest(bins.interval)}: ${bins.peak} comments.`}`}
       >
         <canvas bind:this={canvas} aria-hidden="true"></canvas>
       </div>
@@ -121,9 +122,9 @@
             <button
               class="link"
               onclick={() => openPeak(new Date(day).toISOString().slice(0, 10))}
-              aria-label={`${busiest(1)}: view ${bins.peak} submissions posted on ${format.format(day)}`}
+              aria-label={`${busiest(1)}: view ${bins.peak} ${bins.peak === 1 ? 'comment' : 'comments'} posted on ${axisDay(day)}`}
             >
-              {busiest(1)} · {format.format(day)} · {bins.peak.toLocaleString()}
+              {busiest(1)} · {axisDay(day)} · {bins.peak.toLocaleString()}
             </button>
           {:else}
             <span>{busiest(bins.interval)} · {bins.peak.toLocaleString()}</span>
@@ -132,8 +133,8 @@
       {/if}
     </div>
     <div class="activity-labels">
-      <span>{format.format(bins.start)}</span>
-      <span>{format.format(bins.end)}</span>
+      <span>{axisDay(bins.start)}</span>
+      <span>{axisDay(bins.end)}</span>
     </div>
     <p class="muted small posted-note">{postedNote}</p>
   </figure>

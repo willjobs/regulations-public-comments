@@ -57,7 +57,7 @@
     <p class="muted">
       Ranked by share of {total.toLocaleString()}
       {distinct ? 'distinct messages' : 'comments with text'}. Each message has one primary topic and may
-      discuss several issues.
+      discuss several issues. Comments with nearly the same wording count as one distinct message.
     </p>
   </div>
   <div class="count-switch" role="group" aria-label="Count by">

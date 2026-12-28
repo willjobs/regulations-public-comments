@@ -129,7 +129,7 @@ describe('sampled snapshots', () => {
     const dataset = readSnapshot(snapshot('random'))
     const filters: Filter[] = []
     timeline(dataset, false, (filter) => void filters.push(filter))
-    await fireEvent.click(screen.getByRole('button', { name: /^2025-04-05: 4252 total/ }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Apr 5, 2025: 4252 total/ }))
     expect(filters[0]).toMatchObject({ value: 'posted/2025-04-05/2025-04-05' })
     // The label on the peak bar, which also selects it. Published totals are one series, so no legend.
     expect(
