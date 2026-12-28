@@ -28,7 +28,7 @@ To reproduce the 10,000-record JSON import and export check with the analysis ru
 
 ## Explore an example
 
-The Explorer is the Pages home page. Use **About** in the header to open the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
+The Explorer is the Pages home page. **About** in the header opens a short page for visitors, which links to the generated package guides. [Hosted Explorer](https://willjobs.com/regulations-public-comments/) · [Hosted documentation](https://willjobs.com/regulations-public-comments/docs/)
 
 Open the key-free example and start in **Overview** to see submission volume and repeated wording over time. In **Repeated messages**, select a group to compare its representative text with its submissions. Use **Topics** to browse the map or topic list, and **Comments** to search the available text, open official links, or export records. Filters follow you between views and can be cleared individually or together.
 

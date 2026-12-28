@@ -1,6 +1,6 @@
 # Public Comment Explorer launch
 
-The Explorer is a static Svelte application. The existing GitHub Pages workflow publishes the Explorer at the project root and the documentation under `docs/`. The Explorer header links to the documentation. Existing guide and API reference URLs continue to work. A single Pages artifact contains the site, the wheel built from the checked-out commit, the pinned Pyodide and MiniLM runtime, and the approved snapshot when configured. The application serves these assets from the Pages origin and uses no backend or custom cross-origin isolation headers.
+The Explorer is a static Svelte application. The existing GitHub Pages workflow publishes the Explorer at the project root and the documentation under `docs/`. The Explorer header links to a static About page (`web/about/index.html`, published at `about/`), which links to the documentation. Existing guide and API reference URLs continue to work. A single Pages artifact contains the site, the wheel built from the checked-out commit, the pinned Pyodide and MiniLM runtime, and the approved snapshot when configured. The application serves these assets from the Pages origin and uses no backend or custom cross-origin isolation headers.
 
 ## Prepare and approve a public example
 
@@ -25,7 +25,7 @@ Keep candidates in the ignored `build/` directory. Never add corpus files or key
 
 1. Confirm **Settings → Pages → Build and deployment → Source** is **GitHub Actions**. The repository already used this source when checked during Phase 4.
 2. For the initial real example, make only the approved JSON available at a temporary HTTPS URL that GitHub Actions can fetch. Set repository Actions variables `EXPLORER_SNAPSHOT_URL` to that URL and `EXPLORER_SNAPSHOT_SHA256` to the lowercase checksum from `sha256sum` for the reviewed file. The workflow checks the digest, the 5 MB file limit, and schema version 1 before upload. With both variables unset, the Explorer uses its clearly labeled synthetic example. With either variable malformed, the source unavailable, or validation failing, the Pages build fails.
-3. Merge the reviewed release change or dispatch **Documentation and Explorer Pages** from `master`. Check the `github-pages` deployment status and open the Explorer at the project root. Follow **Documentation** and check that the documentation links back to the Explorer.
+3. Merge the reviewed release change or dispatch **Documentation and Explorer Pages** from `master`. Check the `github-pages` deployment status and open the Explorer at the project root. Follow **About**, then the documentation link, and check that the documentation links back to the Explorer.
 4. Once the new snapshot is published, point `EXPLORER_SNAPSHOT_URL` at its own HTTPS `example.json` URL and keep the same digest for subsequent code-only builds. For a refresh, repeat approval, stage the new file, and update both variables before dispatching. Retain the original staging file until the deployment and reuse path have been verified.
 
 A private Regulations.gov key belongs only in the local preparation environment. The Pages workflow consumes the approved file without a collection key. Pull request builds use the synthetic example. The Explorer bundle was about 83 MiB uncompressed locally, within the 1 GB Pages site limit. GitHub also documents a 10-minute Pages deployment timeout and a soft 100 GB monthly bandwidth limit. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
@@ -133,6 +133,16 @@ analytics, without an API key or browser collection. Other highlight rows open t
 Explorer. **Get latest comments for this document**, under **About this dataset**, loads the archive's records
 without a key, or collects current records from Regulations.gov with a personal key. The home page shows the synthetic example when real discovery and featured entries
 are unavailable. Existing links still work.
+
+### Link preview images
+
+Shared links show a 1200x630 image. The site's own is committed as `web/public/social.png`. Staging
+draws one for each published analysis at `analyses/<id>/social.png` with its title, headline finding,
+agency and comment count. Drawing needs Pillow, which the Pages workflow adds to the staging step only,
+and the fonts that `npm ci` installs under `web/node_modules`. Without them, or if one image cannot be
+drawn, that page uses the site image and staging continues. To stage the images locally, run the staging
+command through `uv run --locked --with pillow==13.0.0`. The docstring of `scripts/social_images.py`
+gives the command that redraws the site image.
 
 The Share dialog gives `analyses/<id>/` for an unchanged Overview of a featured snapshot. That static
 page carries the analysis title and description for link previews and forwards to the app. Links to any

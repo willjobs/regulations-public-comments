@@ -2291,7 +2291,7 @@
       >
         How it works
       </button>
-      <a href="./docs/" aria-label="About and documentation">About</a>
+      <a href="./about/">About</a>
       <a class="external-nav" href="https://www.regulations.gov/">Regulations.gov</a>
       <button
         bind:this={keyToggle}

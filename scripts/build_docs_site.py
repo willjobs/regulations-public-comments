@@ -25,6 +25,18 @@ PAGES = {
 }
 
 
+def icon_links(directory: str) -> str:
+    """Link the Explorer's icons, which are published at the site root."""
+    return "\n".join(
+        f'<link rel="{rel}" href="{relpath(name, directory)}"{extra}>'
+        for rel, name, extra in (
+            ("icon", "favicon.svg", ' type="image/svg+xml"'),
+            ("icon", "favicon-32.png", ' type="image/png" sizes="32x32"'),
+            ("apple-touch-icon", "apple-touch-icon.png", ""),
+        )
+    )
+
+
 class SiteRenderer(mistune.HTMLRenderer):
     def __init__(self, source: str, destination: str) -> None:
         super().__init__()
@@ -75,6 +87,7 @@ def page_html(source: str, destination: str, title: str, markdown: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)} | Regulations.gov downloader</title>
+{icon_links(directory)}
 <style>
 body {{ font: 1rem/1.6 system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }}
 nav {{ padding-bottom: 1rem; border-bottom: 1px solid #ccd3db; }}
@@ -99,7 +112,8 @@ def main() -> None:
         path = args.output / destination
         path.parent.mkdir(parents=True, exist_ok=True)
         if source == "documentation.html":
-            content = render_reference(quick_start="docs/", guide_suffix=".html")
+            reference = render_reference(quick_start="docs/", guide_suffix=".html")
+            content = reference.replace("</title>\n", f"</title>\n{icon_links('.')}\n", 1)
         else:
             markdown = (
                 render_schema()

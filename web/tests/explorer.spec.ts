@@ -18,7 +18,7 @@ test('desktop analytical views, synchronized filters, original records, and down
   await page.goto('./')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
-  await expect(page.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', './docs/')
+  await expect(page.getByRole('link', { name: 'About', exact: true })).toHaveAttribute('href', './about/')
   await capture(page, info, 'opening')
   await page.getByRole('button', { name: 'Open example' }).click()
   await expect(

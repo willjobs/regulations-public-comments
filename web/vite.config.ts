@@ -20,6 +20,8 @@ export default defineConfig(() => {
       'import.meta.env.EXPLORER_PYODIDE_VERSION': JSON.stringify(dependencies.pyodide),
     },
     base: './',
+    // The About page is a second, static entry that shares the fonts and styles.
+    build: { rolldownOptions: { input: ['index.html', 'about/index.html'] } },
     plugins: [svelte({ preprocess: vitePreprocess() }), svelteTesting()],
     test: { environment: 'jsdom', include: ['tests/**/*.test.ts'] },
   }

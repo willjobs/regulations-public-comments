@@ -143,7 +143,8 @@ jobs:
           fi
           library="$RUNNER_TEMP/explorer-library/featured.zip"
           uv run --no-sync python scripts/library_assets.py restore "$library"
-          uv run --no-sync python scripts/library_assets.py stage "$library" web/public
+          # Pillow draws the link preview images and is not a project dependency.
+          uv run --locked --with pillow==13.0.0 python scripts/library_assets.py stage "$library" web/public
       - name: Build Explorer with the repository wheel
         working-directory: web
         run: npm run build
