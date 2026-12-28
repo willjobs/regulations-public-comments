@@ -28,6 +28,7 @@ from regulations_public_comments.analytics import (
     project_embeddings,
     text_variants,
 )
+from regulations_public_comments.analytics._topic_names import name_topics
 from regulations_public_comments.analytics._words import standout_words
 
 API = "https://api.regulations.gov/v4"
@@ -279,10 +280,15 @@ class DetailSession:
         self.downloader.close()
 
 
+# Topic names come from the start of each comment, as in the published library.
+NAME_CHARS = 20_000
+
+
 class AnalysisSession:
     def __init__(self, records):
         self.comments = tuple(Comment(**record) for record in records)
         self.by_id = {record.id: record for record in self.comments}
+        self.title = ""
         self.duplicates = None
         self.topics = None
         self.embeddings = None
@@ -290,6 +296,7 @@ class AnalysisSession:
         self.statistics = StatisticsIndex(self.comments)
 
     def group(self, title):
+        self.title = title
         self.duplicates = group_similar_comments(self.comments)
         self.statistics = StatisticsIndex(self.comments, duplicates=self.duplicates)
         return {
@@ -353,7 +360,17 @@ class AnalysisSession:
         self.statistics = StatisticsIndex(
             self.comments, duplicates=self.duplicates, topics=self.topics.assignments
         )
-        return asdict(self.topics)
+        result = asdict(self.topics)
+        row = {key: index for index, key in enumerate(self.topics.fitted_ids)}
+        names = name_topics(
+            [(self.by_id[key].text or "")[:NAME_CHARS] for key in self.topics.fitted_ids],
+            [[row[key] for key in topic.distinct_message_ids] for topic in self.topics.topics],
+            context=self.title,
+        )
+        for topic, name in zip(result["topics"], names, strict=True):
+            if name:
+                topic["name"] = name
+        return result
 
     def projection_vectors(self):
         import numpy as np

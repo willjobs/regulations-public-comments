@@ -29,7 +29,7 @@ type Groups = {
 }
 
 type Topics = {
-  topics: Pick<Topic, 'id' | 'keywords'>[]
+  topics: Pick<Topic, 'id' | 'keywords' | 'name'>[]
   assignments: Record<string, string | null>
   projection: {
     method: string

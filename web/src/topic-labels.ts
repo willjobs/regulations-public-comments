@@ -22,6 +22,17 @@ function terms(topic: Topic): Term[] {
   })
 }
 
+/** Number a name that another topic already has. */
+export function distinctLabel(name: string, taken: Set<string>) {
+  let label = name
+  for (let next = 2; taken.has(label.toLowerCase()); next++) label = `${name} (${next})`
+  taken.add(label.toLowerCase())
+  return label
+}
+
+/** Put a label in quotation marks, unless it is a quoted sentence already. */
+export const quotedLabel = (label = '') => (label.startsWith('“') ? label : `“${label}”`)
+
 function build(topics: Topic[]) {
   const lists = topics.map(terms)
   const shared = new Map<string, number>()
@@ -33,6 +44,10 @@ function build(topics: Topic[]) {
   const labels = new Map<string, string>()
   const taken = new Set<string>()
   topics.forEach((topic, i) => {
+    if (topic.name) {
+      labels.set(topic.id, distinctLabel(topic.name, taken))
+      return
+    }
     const chosen: Term[] = []
     const used = new Set<string>()
     const add = (term: Term) => {
@@ -52,15 +67,12 @@ function build(topics: Topic[]) {
       if (!taken.has(join().toLowerCase())) break
       if (!words.includes(keyword) && words.length < 4) words.push(keyword)
     }
-    let label = join()
-    for (let number = 2; taken.has(label.toLowerCase()); number++) label = `${join()} (${number})`
-    taken.add(label.toLowerCase())
-    labels.set(topic.id, label)
+    labels.set(topic.id, distinctLabel(join(), taken))
   })
   return labels
 }
 
-/** Short display names for topics, derived from their keywords and unique within the set. */
+/** Display names for topics, unique within the set. Older analyses have only keywords to build one from. */
 export function topicLabels(topics: Topic[]) {
   let labels = cache.get(topics)
   if (!labels) cache.set(topics, (labels = build(topics)))

@@ -36,6 +36,19 @@ describe('topic labels', () => {
     expect(topicLabels([topic('a', 'rule', 'rules', 'rule changes', 'water')]).get('a')).toBe('rule · water')
   })
 
+  test('uses the names that the analysis gives', () => {
+    const named = [
+      { ...topic('a', 'water'), name: 'Duration of status' },
+      { ...topic('b', 'water'), name: 'Duration of status' },
+      topic('c', 'water'),
+    ]
+    expect([...topicLabels(named).values()]).toEqual([
+      'Duration of status',
+      'Duration of status (2)',
+      'water',
+    ])
+  })
+
   test('is never empty and never identical between topics', () => {
     const same = [topic('a', 'water'), topic('b', 'water'), topic('c', 'just', 'like')]
     const labels = [...topicLabels(same).values()]

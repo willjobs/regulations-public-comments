@@ -124,6 +124,13 @@ describe('full analysis contract', () => {
     const full = dataset.fullAnalysis as FullAnalysis
     full.topics[1].keywords = full.topics[0].keywords
     expect([...fullTopicLabels(full).values()]).toEqual(['water access', 'water access (2)'])
+    full.topics[0].name = 'Safe wells'
+    full.topics[1].name = '“Every home needs safe water”'
+    expect([...fullTopicLabels(full).values()]).toEqual(['Safe wells', '“Every home needs safe water”'])
+    full.topics[1].submissions = full.topics[0].submissions + 1
+    expect(fullFindings(full).find((finding) => finding.id === 'full-topic')?.text).toContain(
+      'The largest topic, “Every home needs safe water”, has',
+    )
     const state = readSelection(new URLSearchParams(), dataset)
     expect(state.distinct).toBe(false)
     expect(selectionParams('snapshot', state, true).has('distinct')).toBe(false)

@@ -109,7 +109,9 @@ this document**, under **About this dataset**, loads from the archive without a 
 synthetic example when discovery and featured analyses are unavailable or empty.
 
 Overview quotes comments that mention personal experience, chosen by a fixed rule in the browser
-(`src/quotes.ts`). Sentences that name a town or street address or state an age are left out. Topic names are derived from topic keywords (`src/topic-labels.ts`). Neither uses a
+(`src/quotes.ts`). Sentences that name a town or street address or state an age are left out. Topics are named with one or two phrases from
+their comments, or with a sentence in quotation marks when many of the comments share one
+(`analytics/_topic_names.py`). Older snapshots without names use keywords (`src/topic-labels.ts`). Neither uses a
 language model, and neither describes opinion. An open wording group reports identical submissions and
 the differences among the rest. **Copy quote with citation** and **Surprise me** are available for comments.
 

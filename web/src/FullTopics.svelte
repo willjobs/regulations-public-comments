@@ -58,6 +58,8 @@
       Ranked by share of {total.toLocaleString()}
       {distinct ? 'distinct messages' : 'comments with text'}. Each message has one primary topic and may
       discuss several issues. Comments with nearly the same wording count as one distinct message.
+      {#if rows.some((topic) => topic.label.startsWith('“'))}A name in quotation marks is a sentence that many
+        of the topic’s comments share.{/if}
     </p>
   </div>
   <div class="count-switch" role="group" aria-label="Count by">

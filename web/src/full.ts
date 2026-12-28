@@ -1,6 +1,7 @@
 import type { CommentRecord, FullAnalysis, PostedCounts } from './contracts'
 import { postedNote } from './coverage'
 import { formatDay } from './docket'
+import { distinctLabel, quotedLabel } from './topic-labels'
 import { wordsFinding, type Finding } from './findings'
 import { excerpt } from './excerpt'
 import { dominantTexts, percent, textCount, wholePercent } from './selectors'
@@ -62,17 +63,12 @@ export function unassignedLabel(full: FullAnalysis) {
     : 'No clear topic'
 }
 
-/** The builder chooses a few distinct terms for each topic, so all of them make its name. */
+/** The builder names each topic. Older analyses have a few distinct terms instead, which all make its name. */
 export function fullTopicLabels(full: FullAnalysis) {
   const labels = new Map<string, string>()
   const taken = new Set<string>()
-  for (const topic of full.topics) {
-    const name = topic.keywords.slice(0, 4).join(' · ')
-    let label = name
-    for (let next = 2; taken.has(label.toLowerCase()); next++) label = `${name} (${next})`
-    taken.add(label.toLowerCase())
-    labels.set(topic.id, label)
-  }
+  for (const topic of full.topics)
+    labels.set(topic.id, distinctLabel(topic.name ?? topic.keywords.slice(0, 4).join(' · '), taken))
   return labels
 }
 
@@ -134,7 +130,7 @@ export function fullFindings(
       id: 'full-topic',
       family: 'topics',
       score: 50,
-      text: `The largest topic, “${fullTopicLabels(full).get(largest.id)}”, has ${number(largest.submissions)} of ${comments(
+      text: `The largest topic, ${quotedLabel(fullTopicLabels(full).get(largest.id))}, has ${number(largest.submissions)} of ${comments(
         full.analyzed,
       )} with text (${percent(largest.submissions, full.analyzed)}%).`,
       method: 'Each comment has at most one primary topic and may discuss several issues.',

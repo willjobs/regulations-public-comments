@@ -340,7 +340,13 @@ continues in the official record.
   sentences of the cleaned text found in at least five members and at least half of them, if it
   has 40 characters or more. Otherwise the group has a count and no `representative`.
 - Topic `examples` come only from comments without contact details and can be empty.
-- A topic keyword must occur in at least five distinct messages.
+- A topic keyword must occur in at least five distinct messages, and so must a topic's `name`.
+
+A topic's optional `name` is one or two phrases that set its comments apart from the others. Where
+many of its comments share a sentence, as in a form letter, that sentence is the name, in quotation
+marks. `analytics/_topic_names.py` chooses both by counting words, for the library and for
+collections analyzed in the browser. The docket's title and a general stop list are its only other
+inputs.
 
 ### Signatures
 

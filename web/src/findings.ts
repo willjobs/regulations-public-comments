@@ -3,7 +3,7 @@ import { postedNote, type SampleKind } from './coverage'
 import { formatDay } from './docket'
 import { excerpt } from './excerpt'
 import { dominantTexts, percent, textCount, unassigned, wholePercent } from './selectors'
-import { topicLabels } from './topic-labels'
+import { quotedLabel, topicLabels } from './topic-labels'
 
 type Evidence =
   | { kind: 'records' | 'groups' | 'topics' | 'attachments' | 'dates' }
@@ -239,14 +239,14 @@ export function summarizeFindings({
         byMessage.keys.length > 1
           ? ` ${byMessage.keys.length} categories tie for first when counting distinct messages (${distinctCount} each).`
           : distinctLeader
-            ? ` “${topicLabels(topics).get(distinctLeader.id)}” leads by distinct messages (${distinctCount}).`
+            ? ` ${quotedLabel(topicLabels(topics).get(distinctLeader.id))} leads by distinct messages (${distinctCount}).`
             : ` The largest share of distinct messages has no clear topic (${distinctCount}).`
       candidates.push({
         id: 'topic-ranking',
         family: 'topics',
         score: 74,
         text:
-          `“${topicLabels(topics).get(leading.id)}” leads by volume (${byVolume.max} of ${inline} ${comments} with text).` +
+          `${quotedLabel(topicLabels(topics).get(leading.id))} leads by volume (${byVolume.max} of ${inline} ${comments} with text).` +
           distinctFinding,
         method:
           'Uses existing topic assignments, with one primary topic per message. Both totals include text with no clear topic.',
@@ -258,7 +258,7 @@ export function summarizeFindings({
         id: 'leading-topic',
         family: 'topics',
         score: 54,
-        text: `${percent(byVolume.max, inline)}% of ${comments} with ${textLabel} have “${topicLabels(topics).get(leading.id)}” as their primary topic (${byVolume.max} of ${inline}).`,
+        text: `${percent(byVolume.max, inline)}% of ${comments} with ${textLabel} have ${quotedLabel(topicLabels(topics).get(leading.id))} as their primary topic (${byVolume.max} of ${inline}).`,
         method: 'Uses the assigned primary topic. Includes text with no clear topic in the denominator.',
         evidence: { kind: 'topic', value: leading.id },
         action: `View ${plural(byVolume.max, `${sampled}comment`)} on this topic`,
