@@ -280,10 +280,6 @@ class DetailSession:
         self.downloader.close()
 
 
-# Topic names come from the start of each comment, as in the published library.
-NAME_CHARS = 20_000
-
-
 class AnalysisSession:
     def __init__(self, records):
         self.comments = tuple(Comment(**record) for record in records)
@@ -363,7 +359,7 @@ class AnalysisSession:
         result = asdict(self.topics)
         row = {key: index for index, key in enumerate(self.topics.fitted_ids)}
         names = name_topics(
-            [(self.by_id[key].text or "")[:NAME_CHARS] for key in self.topics.fitted_ids],
+            [self.by_id[key].text or "" for key in self.topics.fitted_ids],
             [[row[key] for key in topic.distinct_message_ids] for topic in self.topics.topics],
             context=self.title,
         )

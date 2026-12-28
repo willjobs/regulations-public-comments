@@ -8,6 +8,7 @@ one docket, and no language model is involved.
 
 import html
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
@@ -17,11 +18,17 @@ from math import log
 from .duplicates import normalize_text
 
 TOPIC_NAMES_VERSION = "topic-names-1"
-# A phrase is used by this many distinct messages, so that no name or town can become a label.
+# Distinct messages that must share a name, so that no one person's words become a label. It does
+# not keep out a person or a town that several commenters write about.
 MIN_MESSAGES = 5
+# In a smaller topic that floor is most of the messages, and what they share is close to chance.
+MIN_TOPIC = 10
 MIN_SHARE = 0.12
 # A sentence names a form letter, so far more of the topic has to share it.
 MIN_SENTENCE_SHARE = 0.3
+# Half of the messages with one sentence are a form letter, which a passing phrase misdescribes.
+LETTER_SHARE = 0.5
+LETTER_WEIGHT = 2.0
 MAX_WORDS = 5
 NAME_PHRASES = 2
 MIN_SENTENCE = 6
@@ -29,9 +36,13 @@ MAX_SENTENCE_CHARS = 96
 # A second phrase must be worth at least this much of the first.
 SECOND_PHRASE = 0.4
 CUT_WEIGHT = 0.8
-# Two or three words say more than one, while longer phrases are often fragments.
-_LENGTH_WEIGHTS = {1: 0.55, 2: 1.1, 3: 1.25}
-_LONG_WEIGHT = 1.2
+# What is read of each message, which bounds the memory that long attachments take.
+MAX_TEXT = 8_000
+MAX_WORD = 30
+# Past this many phrases, those seen once so far are forgotten. They could seldom have mattered.
+MAX_COUNTED = 1_000_000
+MAX_NAME = 120
+LONG_WEIGHT = 1.1
 FRAGMENT_SHARE = 0.6
 FRAGMENT_WEIGHT = 0.25
 NESTED_WEIGHT = 0.4
@@ -42,48 +53,64 @@ CLOSE_SENTENCE = 0.85
 _SMOOTHING = 0.02
 _LINK = frozenset("a an and for in of on or the to with".split())
 _EDGE = frozenset(
-    """able according act actually additional additionally administration agencies agency ago allow allowed allows
-    already amp appreciate ask asking asks attached based believe believes better bring bullet care
-    case cause chance change changes citizen citizens come comes commenter comment comments commenting concern concerned
-    concerning concerns consider consideration continue could create current currently day days dear
-    department didn different directly do docket document does doesn doing don done effect ensure
-    ensures especially essential even existing fact far federal feel file final finally following follow gets
-    getting give given gives go goes going furthermore good government great happen happens hard having help helps
-    high hold idea im impact impacts implement important include included includes including instead
-    issue issues just keep know known lack large lead let letter like likely long look lot low made maintain
-    make makes making mandate matter matters mean means million moreover move much nbsp need needed needs new
-    number offer old one opportunity oppose opposed opposition order part past people percent person
-    place play please point possible potential prevent provide provided provides proposal proposals
-    propose proposed proposing protect protected protecting protections protection put question
-    reasons read really reason receive recent recently reduce regard regarding regulation regulations
-    regulatory related require required requirement requirements requires respectfully result results
-    right role rule rulemaking rules said say saying says section secretary see seen sent set share
-    should show similar simply sincerely small something state states stop strong strongly submit
-    submitted submitting subject suggest support supporter supporting supports sure take taken takes
-    taking tell thank thanks thing things think time times today true try trying two united unless
-    urge urges use used uses using various view voter voters want wants way ways went work works working world would
-    write writing written wrong year years yes""".split()
+    """able according actually additional additionally ago allow allowed allows already amp
+    appreciate ask asking asks attached based believe believes better bring bullet case cause
+    chance come comes commenter comment comments commenting concern concerned concerning
+    concerns consider consideration continue could create current currently dear didn
+    different directly do docket document does doesn doing don done effect ensure ensures
+    especially essential even existing fact far feel file final finally following follow gets
+    getting give given gives go goes going furthermore good great happen happens hard having
+    help helps hold idea im impact impacts implement important include included includes
+    including instead issue issues just keep know known lack lead let letter like likely long
+    look lot made maintain make makes making mandate matter matters mean means million
+    moreover move much nbsp need needed needs number offer one opportunity oppose opposed
+    opposition order part past percent play please point possible potential prevent provide
+    provided provides proposal proposals propose proposed proposing protect protected
+    protecting put question reasons read really reason receive recent recently reduce regard
+    regarding regulation regulations regulatory related require required requirement
+    requirements requires respectfully result results role rule rulemaking rules said say
+    saying says secretary see seen sent set share should show similar simply sincerely
+    something stop strong strongly submit submitted submitting subject suggest support
+    supporter supporting supports sure take taken takes taking tell thank thanks thing things
+    think time times true try trying two united unless urge urges used using various view want
+    wants way ways went works working would write writing written wrong year years yes""".split()
+)
+# These say nothing alone, but complete a subject such as climate change or right to repair.
+_WEAK = frozenset(
+    """act administration agencies agency care change changes citizen citizens day days department
+    federal government high large low new old people person place protection protections right
+    section small state states today use uses voter voters work world""".split()
 )
 # scikit-learn's stop words include these, but they name subjects such as puppy mills.
-_SUBJECTS = frozenset("bill computer cry fire interest mill system".split())
+_SUBJECTS = frozenset("bill computer cry fire interest mill mine system".split())
 # A sentence that opens this way leans on the one before it, or says nothing about the subject.
 _LEANING = re.compile(
     r"(?:they|them|it|its|this|that|these|those|he|she|his|her|and|but|or|so|if so|also|such|however|therefore|"
-    r"additionally|furthermore|moreover|finally|thank|dear|sincerely|please|as an?|my name|"
-    r"(?:i|we)(?: strongly| am| are)? (?:writing|write|oppose|support|urge|ask|request))(?![\w])",
+    r"additionally|furthermore|moreover|finally|thank|dear|sincerely|please|as an?|"
+    r"my|our|(?:i|we)(?: strongly| am| are| respectfully)* (?:writ|oppos|support|urg|ask|request|comment)\w*)(?![\w])",
     re.IGNORECASE,
 )
 LEANING_WEIGHT = 0.3
-_NOUNS = frozenset("bed breed feed need seed shed speed watershed weed".split())
+_NOUNS = frozenset(
+    "assembly bed breed elderly family feed fly monopoly need seed shed speed supply watershed weed".split()
+)
 _BREAK = re.compile(r"[^\w\s'’&-]+|\s-+\s|--+|\n+|_+")
 _PROPER = re.compile(r"[A-Z][a-z][^\s]*(?: [A-Z][a-z][^\s]*)*")
 _TOKEN = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
 _TAG = re.compile(r"<[^<>]{0,200}>")
-_SENTENCE = re.compile(r"(?<=[.!?])[\s\"”’)]+|\n+")
+_SENTENCE = re.compile(
+    r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b(?:Dr|Mr|Ms|No|St|vs)\.)(?<!\bMrs\.)[\s\"”’)]+|\n+"
+)
+_LINK_OR_CONTACT = re.compile(r"\S*(?:@|://|www\.)\S*|\(?\b\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b")
+# Short names of things, such as AI, 5G and 340B, but not the pf01anjh of leaked markup.
+_CODE = re.compile(r"[A-Z]{2,}|\d{1,3}[A-Z]+")
+_JUNK = re.compile(r"\d{3}|[a-z]\d+[a-z]", re.IGNORECASE)
 
 
 def _clean(text: str) -> str:
-    return _TAG.sub("\n", html.unescape(html.unescape(text)))
+    text = _TAG.sub("\n", html.unescape(html.unescape(text[:MAX_TEXT])))
+    # A sentence with a contact detail is broken in two and so cannot be quoted.
+    return unicodedata.normalize("NFC", _LINK_OR_CONTACT.sub("\n", text))
 
 
 def _fold(word: str) -> str:
@@ -109,12 +136,17 @@ def _words(part: str, stops: frozenset[str]) -> tuple[list[str], list[str], list
     edge = [
         word not in stops
         and fold not in stops
-        and len(fold) > 2
-        and not word.endswith("ly")
-        and not word[0].isdigit()
-        # A docket number, such as FNA-2026-0661.
-        and not re.search(r"\d{3}", word)
-        for word, fold in zip(lower, folded, strict=True)
+        and len(word) <= MAX_WORD
+        and (
+            _CODE.fullmatch(written) is not None
+            or (
+                len(fold) > 2
+                and not word[0].isdigit()
+                and not _JUNK.search(word)
+                and (not word.endswith("ly") or word in _NOUNS)
+            )
+        )
+        for written, word, fold in zip(words, lower, folded, strict=True)
     ]
     return words, folded, edge, [word in _LINK for word in lower]
 
@@ -135,15 +167,16 @@ def _phrases(text: str, stops: frozenset[str], known: frozenset[str]) -> dict[st
                 # "water to satisfy" and "dogs in licensed" stop before their noun.
                 last = folded[end - 1]
                 if end - start > 1 and (
-                    folded[end - 2] == "to" or (last.endswith("ed") and last not in _NOUNS)
+                    (folded[end - 2] == "to" and folded[start] != "right")
+                    or (last.endswith("ed") and last not in _NOUNS)
                 ):
                     continue
+                content = {
+                    fold for fold, joins in zip(folded[start:end], link[start:end]) if not joins
+                }
                 phrase = " ".join(folded[start:end])
-                if phrase in found or all(
-                    fold in known
-                    for fold, joins in zip(folded[start:end], link[start:end])
-                    if not joins
-                ):
+                # One word alone may be a surname or a state, and says less than the keywords.
+                if phrase in found or len(content) < 2 or content <= known or content <= _WEAK:
                     continue
                 before = folded[start - 1] if start else ""
                 after = folded[end] if end < len(folded) else ""
@@ -159,6 +192,10 @@ def _sentences(text: str) -> dict[str, str]:
         words = _TOKEN.findall(sentence)
         # A line that stops without punctuation may be half of a wrapped sentence.
         if len(words) >= MIN_SENTENCE and sentence[0].isupper() and sentence[-1] in ".!":
+            # A cut parenthesis or a heading in capitals is no sentence.
+            plain = sum(word[0].islower() for word in words)
+            if sentence.count("(") != sentence.count(")") or 2 * plain < len(words):
+                continue
             found.setdefault(" ".join(_forms(word)[0] for word in words[:60]), sentence)
     return found
 
@@ -196,10 +233,13 @@ class _Cluster:
         for index in members:
             phrases.update(_phrases(texts[index], stops, known).keys())
             sentences.update(_sentences(texts[index]).keys())
+            if len(phrases) > MAX_COUNTED:
+                phrases = Counter({key: count for key, count in phrases.items() if count > 1})
         least = max(MIN_MESSAGES, MIN_SHARE * self.size)
         self.phrases = {key: count for key, count in phrases.items() if count >= least}
         least = max(MIN_MESSAGES, MIN_SENTENCE_SHARE * self.size)
         self.sentences = {key: count for key, count in sentences.items() if count >= least}
+        self.letter = max(sentences.values(), default=0) >= max(least, LETTER_SHARE * self.size)
         self.forms: dict[str, Counter[str]] = defaultdict(Counter)
         self.around: dict[str, Counter[str]] = defaultdict(Counter)
 
@@ -222,10 +262,10 @@ class _Cluster:
         for key, count in self.phrases.items():
             score = self.score(count, totals[key], messages)
             content = sum(word not in _LINK for word in key.split())
-            score *= _LENGTH_WEIGHTS.get(content, _LONG_WEIGHT)
+            score *= LONG_WEIGHT if content > 2 else 1
             around, same = self.around[key].most_common(1)[0]
             # The same words on both sides nearly every time mean a longer passage was cut.
-            if same >= FRAGMENT_SHARE * count and around != "|":
+            if same >= FRAGMENT_SHARE * count and (around != "|" or self.letter):
                 score *= FRAGMENT_WEIGHT
             if content < 3 and all(_PROPER.fullmatch(form) for form in self.forms[key]):
                 score *= PROPER_WEIGHT
@@ -252,7 +292,10 @@ class _Cluster:
             score = self.score(count, totals[key], messages)
             form = _written(self.forms[f"“{key}”"])
             score *= CUT_WEIGHT if form.endswith("…") else 1
-            score *= LEANING_WEIGHT if _LEANING.match(form) else 1
+            if _LEANING.match(form):
+                score *= LEANING_WEIGHT
+            elif count >= LETTER_SHARE * self.size:
+                score *= LETTER_WEIGHT
             scores[key] = score
         best = max(scores.values(), default=0)
 
@@ -291,6 +334,9 @@ def name_topics(
     names = []
     taken: set[str] = set()
     for group in groups:
+        if group.size < MIN_TOPIC:
+            names.append("")
+            continue
         ranked = [
             item for item in group.rank_phrases(phrase_totals, len(cleaned)) if item[1] not in taken
         ]
@@ -310,14 +356,14 @@ def name_topics(
             content = {word for word in key.split() if word not in _LINK}
             if score < SECOND_PHRASE * ranked[0][0] or len(chosen) == NAME_PHRASES:
                 break
-            # A single word after a phrase adds little to it.
-            if not content & used and (len(content) > 1 or not chosen):
+            if not content & used:
                 chosen.append(key)
                 used |= content
-        # One word alone may be a surname or a state, and says less than the topic's keywords.
-        if len(chosen) == 1 and " " not in chosen[0]:
-            chosen = []
         taken.update(chosen)
         forms = [_written(group.forms[key]) for key in chosen]
-        names.append(" · ".join(form[0].upper() + form[1:] for form in forms))
+        # Only an ordinary word takes a capital, so that mRNA keeps its spelling.
+        name = " · ".join(
+            form[0].upper() + form[1:] if form.split()[0].islower() else form for form in forms
+        )
+        names.append(name if len(name) <= MAX_NAME else "")
     return names

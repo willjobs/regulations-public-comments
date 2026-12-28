@@ -345,7 +345,8 @@ continues in the official record.
 A topic's optional `name` is one or two phrases that set its comments apart from the others. Where
 many of its comments share a sentence, as in a form letter, that sentence is the name, in quotation
 marks. `analytics/_topic_names.py` chooses both by counting words, for the library and for
-collections analyzed in the browser. The docket's title and a general stop list are its only other
+collections analyzed in the browser. A topic of fewer than ten distinct messages, or one that
+nothing sets apart, has no `name` and is shown by its keywords. The docket's title and a general stop list are its only other
 inputs.
 
 ### Signatures

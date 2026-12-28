@@ -7,6 +7,7 @@ import pytest
 
 pytest.importorskip("sklearn")
 
+from regulations_public_comments.analytics import _topic_names  # noqa: E402
 from regulations_public_comments.analytics._topic_names import name_topics  # noqa: E402
 
 FILLER = ("orchard", "lantern", "marble", "copper", "saddle", "violet", "harbor", "timber")
@@ -51,18 +52,71 @@ def test_a_long_sentence_is_cut_at_a_word():
     assert len(name) <= 100
 
 
-def test_words_in_few_messages_or_in_the_title_do_not_name_a_topic():
-    texts = varied("Zelda Quimby", 4) + varied("tidal flooding", 8, 4) + varied("ferry docks", 12)
-    names = name_topics(texts, [range(12), range(12, 24)], context="Ferry docks")
-    assert names == ["Tidal flooding", ""]
+@pytest.mark.parametrize(("count", "name"), [(4, ""), (5, "Zelda Quimby")])
+def test_a_phrase_needs_five_messages(count, name):
+    # Nothing else here is shared, so only the floor keeps the phrase out.
+    texts = varied("Zelda Quimby", count) + [f"{word} {word}" for word in FILLER]
+    texts += varied("bus fares", 12)
+    size = count + len(FILLER)
+    assert name_topics(texts, [range(size), range(size, size + 12)])[0] == name
+
+
+def test_the_title_and_a_small_topic_give_no_name():
+    texts = varied("ferry docks", 12) + varied("tidal flooding", 9)
+    assert name_topics(texts, [range(12), range(12, 21)], context="Ferry docks") == ["", ""]
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "climate change",
+        "health care",
+        "right to repair",
+        "coal mines",
+        "water supply",
+        "people with disabilities",
+        "generative AI",
+        "5G towers",
+        "mRNA vaccines",
+    ],
+)
+def test_subjects_that_end_in_a_common_word(subject):
+    texts = varied(subject, 12) + varied("bus fares", 12)
+    assert name_topics(texts, [range(12), range(12, 24)])[0].lower() == subject.lower()
+
+
+def test_a_list_in_a_form_letter_does_not_name_it():
+    letter = (
+        "Sprays from resistant crops drift across fields and leave tougher weeds behind. "
+        "They harm bees, home gardens, songbirds, and creeks."
+    )
+    texts = [f"{letter} {FILLER[n % 8]} {n}." for n in range(12)] + varied("bus fares", 12)
+    name = name_topics(texts, [range(12), range(12, 24)])[0]
+    assert (
+        name == "“Sprays from resistant crops drift across fields and leave tougher weeds behind”"
+    )
+
+
+def test_links_and_contact_details_stay_out_and_names_are_short():
+    link = "https://example.org/" + "a-long-slug-" * 20
+    contact = "Reach the committee about ponds at 555-010-1234 or ponds@example.org today."
+    texts = [f"{text} {link} {'x' * 200} {contact}" for text in varied("river ice", 12)]
+    texts += varied("bus fares", 12)
+    assert name_topics(texts, [range(12), range(12, 24)])[0] == "River ice"
+
+
+def test_forgetting_rare_phrases_keeps_the_name(monkeypatch):
+    monkeypatch.setattr(_topic_names, "MAX_COUNTED", 3)
+    texts = varied("river ice", 12) + varied("bus fares", 12)
+    assert name_topics(texts, [range(12), range(12, 24)]) == ["River ice", "Bus fares"]
 
 
 def test_names_differ_and_markup_is_ignored():
     texts = [
-        text.replace("river ice", "&lt;br/&gt;river ice&rsquo;") for text in varied("river ice", 16)
+        text.replace("river ice", "&lt;br/&gt;river ice&rsquo;") for text in varied("river ice", 24)
     ]
-    texts += varied("bus fares", 8)
-    first, second, _ = name_topics(texts, [range(8), range(8, 16), range(16, 24)])
+    texts += varied("bus fares", 12)
+    first, second, _ = name_topics(texts, [range(12), range(12, 24), range(24, 36)])
     assert first == "River ice" and second != first
     assert "rsquo" not in first + second and "br" not in second.split()
 
