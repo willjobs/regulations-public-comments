@@ -5,7 +5,9 @@ description: Download or inspect Regulations.gov dockets, documents, and public 
 
 # Using the Regulations.gov downloader
 
-From the repository root, read [the quick start](../../../README.md#quick-start) for installation and [the examples](../../../docs/examples.md) for commands and Python calls. Use [the API reference](../../../documentation.html) for signatures and [the export column list](../../../docs/export-columns.md) for SQL.
+For package usage, install from PyPI in the user's Python environment with `python -m pip install regulations-public-comments`. For an isolated CLI install, use `uv tool install regulations-public-comments`. Use the checkout's development environment for work that changes source code.
+
+Read [the examples](../../../docs/examples.md) for commands and Python calls, [the API reference](../../../documentation.html) for signatures, and [the export column list](../../../docs/export-columns.md) for SQL. [Installation guide](../../../docs/installation.md)
 
 - Identify whether the user supplied a docket ID, document ID, or search filters. Pass public IDs to the docket and document helpers. A direct `filter[commentOnId]` query uses the document's internal `objectId`.
 - Use the CLI for a single CSV. Use `gather_*` for explicit output paths or SQLite and `iter_*` to process rows in Python. Use `get_items_count` to size a filtered query before fetching details. Headers have search metadata. Fetch details for the `comment` text.

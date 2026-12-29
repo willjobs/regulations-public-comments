@@ -82,12 +82,12 @@ See the citation below if you use the archive.
 
 The comment detail export saves attachment URLs in `attachmentLinks` and format metadata in
 `attachments`. The CLI uses those fields to download public comment files from the
-Mirrulations mirror. Run these commands from the current source checkout with uv installed:
+Mirrulations mirror. Run these commands after installing the CLI. [Installation guide](installation.md)
 
 ```sh
-uv run regulations-public-comments --document EPA-HQ-OAR-2004-0082-0001 --attachments-dir files
-uv run regulations-public-comments --from-csv comments.csv --attachments-dir files
-uv run regulations-public-comments --from-sqlite comments.db --attachments-dir files
+regulations-public-comments --document EPA-HQ-OAR-2004-0082-0001 --attachments-dir files
+regulations-public-comments --from-csv comments.csv --attachments-dir files
+regulations-public-comments --from-sqlite comments.db --attachments-dir files
 ```
 
 The first command also works with `--docket`. It needs a Regulations.gov API key to
