@@ -1,6 +1,6 @@
 [project]
 name = "regulations-public-comments"
-version = "3.0.0"
+version = "3.0.1"
 description = "Download public comments, documents, and dockets from Regulations.gov."
 readme = "README.pypi.md"
 license = "MIT"

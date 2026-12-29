@@ -12,7 +12,7 @@ python -m pip install regulations-public-comments
 
 On Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` in place of the `source` command.
 
-To pin a release, use a requirement such as `regulations-public-comments==3.0.0`.
+To pin a release, use a requirement such as `regulations-public-comments==3.0.1`.
 
 ## Install with uv
 
