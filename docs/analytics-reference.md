@@ -3,20 +3,18 @@
 `regulations_public_comments.analytics` analyzes one docket, document, or imported collection. The functions consume in-memory records and vectors. Grouping and counts use the standard library. Keyword search requires the SQLite FTS5 and JSON functions provided by the tested runtimes.
 
 Use your existing virtual environment, or create one using the steps in the
-[quick start](analytics.md). The install commands below use the core analytics extra
-and the optional local model. To install without cloning, use the default branch directly
-from GitHub.
+[quick start](analytics.md). Install the core analytics tools and support for the optional local model from PyPI.
 
 **pip**
 
 ```sh
-python -m pip install "regulations-public-comments[analytics,inference] @ https://github.com/willjobs/regulations-public-comments/archive/refs/heads/master.zip"
+python -m pip install "regulations-public-comments[analytics,inference]"
 ```
 
 **uv**
 
 ```sh
-uv pip install "regulations-public-comments[analytics,inference] @ https://github.com/willjobs/regulations-public-comments/archive/refs/heads/master.zip"
+uv pip install "regulations-public-comments[analytics,inference]"
 ```
 
 From a checkout, use `python -m pip install '.[analytics]'` or `uv sync --extra analytics` for

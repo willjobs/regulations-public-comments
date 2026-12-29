@@ -2,7 +2,7 @@
 name = "regulations-public-comments"
 version = "3.0.0"
 description = "Download public comments, documents, and dockets from Regulations.gov."
-readme = "README.md"
+readme = "README.pypi.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.15"
@@ -24,6 +24,7 @@ projection = ["umap-learn>=0.5.7,<0.6"]
 inference = ["numpy>=2.2,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
 
 [project.urls]
+Documentation = "https://willjobs.com/regulations-public-comments/docs/"
 Repository = "https://github.com/willjobs/regulations-public-comments"
 Issues = "https://github.com/willjobs/regulations-public-comments/issues"
 

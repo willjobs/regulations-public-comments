@@ -34,18 +34,18 @@ The CLI and Python package can also read comments from the Mirrulations archive,
 ### Python analytics
 
 Start with three sample comments or analyze your own CSV export. The quick start covers
-installation directly from GitHub and a one-command download for the optional local text model.
+installation from PyPI and a one-command download for the optional local text model.
 [Analytics quick start](docs/analytics.md) · [Advanced reference](docs/analytics-reference.md)
 
 ### Quick start
 
-With Git and Python 3.11 through 3.14, run this in a virtual environment:
+With Python 3.11 through 3.14, install from PyPI in a virtual environment.
 
 ```sh
-python -m pip install git+https://github.com/willjobs/regulations-public-comments.git@3.0.0
+python -m pip install regulations-public-comments
 ```
 
-See [Installation](docs/installation.md) for uv, Windows setup, and editable installs. Upgrading from 1.x? See the [migration guide](docs/migration.md).
+See [Installation](docs/installation.md) for uv, Windows setup, and editable installs. Upgrading from 1.x? See the [migration guide](docs/migration.md). [PyPI project](https://pypi.org/project/regulations-public-comments/)
 
 If you have a document ID, you can download its comments from the command line:
 
