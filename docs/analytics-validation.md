@@ -111,7 +111,7 @@ npm install --ignore-scripts --prefix "$scratch" pyodide@0.28.3 umap-js@1.4.0 \
   @huggingface/transformers@3.7.2 playwright-core@1.66.1
 uv build --wheel --out-dir "$scratch"
 ANALYTICS_SPIKE_BENCHMARK=1 node scripts/analytics_spike/run.mjs "$scratch" \
-  "$scratch/regulations_public_comments-3.0.0-py3-none-any.whl" "$scratch/model" \
+  "$scratch/regulations_public_comments-3.0.1-py3-none-any.whl" "$scratch/model" \
   > "$scratch/browser.json"
 uv run --no-sync python scripts/analytics_example.py > "$scratch/native.json"
 uv run --no-sync python scripts/analytics_spike/compare.py "$scratch/native.json" \
@@ -131,7 +131,7 @@ scratch=build/analytics-spike
 uv build --wheel --out-dir "$scratch"
 ANALYTICS_SPIKE_WORKLOADS=scripts/analytics_spike/workloads.json \
   node scripts/analytics_spike/run.mjs "$scratch" \
-  "$scratch/regulations_public_comments-3.0.0-py3-none-any.whl" > "$scratch/workloads.json"
+  "$scratch/regulations_public_comments-3.0.1-py3-none-any.whl" > "$scratch/workloads.json"
 ```
 
 Use the browser dependencies from the setup above. The worker workload suite does
